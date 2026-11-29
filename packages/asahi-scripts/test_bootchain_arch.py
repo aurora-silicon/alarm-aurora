@@ -401,6 +401,18 @@ class ArchTrial(unittest.TestCase):
         self.apply()
         self.assertEqual(self.marker.read_bytes(), b'armed\nm1n1/boot.bin.next\n')
 
+    def test_stale_trial_is_withdrawn_once_the_live_image_matches(self):
+        # bootchain.Update.apply() withdraws a trial this updater armed when the
+        # target already holds the payload; ArchUpdate.apply() must do the same.
+        self.trial_setup()
+        self.apply()
+        self.assertEqual(self.marker.read_bytes(), b'armed\nm1n1/boot.bin.next\n')
+        self.target.write_bytes(self.candidate.read_bytes())
+        with patch('builtins.print'):
+            self.apply()
+        self.assertFalse(self.marker.exists())
+        self.assertFalse(self.candidate.exists())
+
     def test_direct_replacement_needs_the_same_proof_and_no_downgrade(self):
         self.trial_setup()
         self.put('/proc/device-tree/chosen/aura,stage1-version', b'1.0.0b3\0')  # No aura-try.
