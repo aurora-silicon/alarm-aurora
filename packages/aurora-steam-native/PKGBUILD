@@ -20,8 +20,8 @@ source=("aurora-steam-native-$_commit.tar.gz::https://codeload.github.com/aurora
 sha256sums=("$_sha256"
             '31c09ecbf11a2a45ce7a128fbe1888f9d887a475e47f8b5e278093b193671bf2'
             '1e2f858be0c8d365131cd1fc7072df68f3a1a8b990a2ba479aa82b1f8e692b6b'
-            'ab8f419ef346fc298dfc555df6d0f7dbe01032a9ceec67103ca6066aaad58936'
-            'e38115c0a01aae48e1eaebf0eb751dc1550b9dbee46cf72a9fae0da1efb4de71'
+            'e915ae6a222da5161933dda695abc6871a301c6199656579c6e68869af5251ca'
+            '7699c37b4441565398ce2ed8e296c7628354d2d25097a347fe1582ed6a67e4b0'
             '059c9a77ceda77ff330377f64e0354b836ef7f4df011a06bec49cde15868ca50'
             '382eff45020a935eccb7f17fa910a015c0e84da01ac40502e49a3afd1674ba61'
             '218a7274b4c71b03e95c8c95af20cd29a26833292489f7322fef1d775f7c7f89'
@@ -60,10 +60,11 @@ package_aurora-steam-native() {
   # Valve's runtime bundles libibus and lsof for x86 only; the ARM64 client
   # takes them from the host (steamwebhelper links libibus-1.0.so.5, the
   # client runs lsof for its web UI transport).
-  depends=('aurora-userpages' 'python' 'gtk2' 'fex-emu' 'libibus' 'lsof' 'aurora-proton'
+  depends=('aurora-userpages' 'python' 'gtk2' 'fex-emu' 'libibus' 'lsof'
            'python-gobject' 'gtk4' 'libadwaita')
   optdepends=('mesa-aurora-fex-guest: Aurora Mesa for x86 titles run by FEX'
               'vulkan-aurora: Vulkan for Steam and native titles'
+              'aurora-proton: native ARM64 GE-Proton for Steam and Play, prepared on first launch (~620 MiB download)'
               'mangohud: optional native Vulkan statistics in Aurora Play'
               'libnotify: start-up errors as desktop notifications')
   cd "aurora-steam-native-$_commit"

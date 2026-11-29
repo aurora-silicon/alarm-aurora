@@ -1,6 +1,13 @@
 # SPDX-License-Identifier: MIT
 # Sourced by both public launchers, with their installed lib directory set.
+# aurora-proton is optional: without it the launchers start as before.
 if [[ ${AURORA_STEAM_PROTON:-1} != 0 && -z ${STEAM_EXTRA_COMPAT_TOOLS_PATHS:-} ]]; then
-  STEAM_EXTRA_COMPAT_TOOLS_PATHS=$("$lib/prepare-proton") || exit 1
-  export STEAM_EXTRA_COMPAT_TOOLS_PATHS
+  proton_status=0
+  proton_tools=$("$lib/prepare-proton") || proton_status=$?
+  if (( proton_status == 0 )); then
+    export STEAM_EXTRA_COMPAT_TOOLS_PATHS="$proton_tools"
+  elif (( proton_status != 3 )); then
+    printf '%s\n' 'Aurora Proton preparation failed. Continuing without Aurora Proton.' >&2
+  fi
+  unset proton_tools proton_status
 fi

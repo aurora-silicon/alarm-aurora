@@ -44,6 +44,18 @@ def installation_lock(root):
         os.close(descriptor)
 
 
+def report_progress(message):
+    print(message, file=sys.stderr)
+    if not (os.environ.get('WAYLAND_DISPLAY') or os.environ.get('DISPLAY')):
+        return
+    try:
+        subprocess.run(['notify-send', 'Aurora Proton', message], timeout=2,
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    except (OSError, subprocess.TimeoutExpired):
+        # A desktop notification is optional, even when running under a display.
+        pass
+
+
 def verified_archive(manifest, cache, offline=None):
     if offline:
         archive = Path(offline)
@@ -54,9 +66,10 @@ def verified_archive(manifest, cache, offline=None):
     archive = cache / (manifest['archive_sha256'] + '.tar.gz')
     if archive.is_file() and digest(archive) == manifest['archive_sha256']:
         return archive
-    print(f"Downloading {manifest['archive_name']} for Aurora Proton...", file=sys.stderr)
+    report_progress(f"Downloading {manifest['archive_name']} for Aurora Proton…")
     descriptor, temporary = tempfile.mkstemp(prefix='.download.', dir=cache)
     temporary = Path(temporary)
+    checksum = hashlib.sha256()
     try:
         with os.fdopen(descriptor, 'wb') as output, urllib.request.urlopen(
                 manifest['archive_url'], timeout=60) as source:
@@ -66,12 +79,13 @@ def verified_archive(manifest, cache, offline=None):
                 if remaining < 0:
                     raise ValueError('GE download exceeds its pinned archive size')
                 output.write(chunk)
+                checksum.update(chunk)
             if remaining:
                 raise ValueError('GE download is shorter than its pinned archive size')
+            if checksum.hexdigest() != manifest['archive_sha256']:
+                raise ValueError('GE download does not match its pinned SHA256')
             output.flush()
             os.fsync(output.fileno())
-        if digest(temporary) != manifest['archive_sha256']:
-            raise ValueError('GE download does not match its pinned SHA256')
         os.replace(temporary, archive)
         return archive
     finally:
@@ -120,7 +134,7 @@ def prepare(source, data, cache, offline=None):
         if digest(replacement) != manifest['ntdll_sha256']:
             raise ValueError('packaged ntdll does not match its recorded SHA256')
         archive = verified_archive(manifest, Path(cache) / 'aurora-proton', offline)
-        print('Preparing the writable Aurora Proton tool...', file=sys.stderr)
+        report_progress('Preparing the writable Aurora Proton tool…')
         with tempfile.TemporaryDirectory(prefix='.install.', dir=root) as temporary:
             payload = extract(archive, Path(temporary), manifest['archive_root'])
             required = ['proton', 'compatibilitytool.vdf', 'files/lib/wine/aarch64-unix/ntdll.so']

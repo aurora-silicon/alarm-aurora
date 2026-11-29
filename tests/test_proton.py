@@ -122,6 +122,32 @@ class ProtonPreparation(unittest.TestCase):
         self.assertEqual(result.stdout, 'absent')
         self.assertFalse((self.home / 'data').exists())
 
+    def test_preparation_failure_does_not_stop_the_launcher(self):
+        target = self.home / 'data/aurora-proton' / self.source.name
+        target.mkdir(parents=True)
+        (target / 'personal').write_text('preserve')
+        result = self.run_environment()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout, 'absent')
+        self.assertIn('Continuing without Aurora Proton.', result.stderr)
+        self.assertEqual((target / 'personal').read_text(), 'preserve')
+
+    def test_absent_optional_package_starts_quietly_without_tool(self):
+        self.current.unlink()
+        result = self.run_environment()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout, 'absent')
+        self.assertEqual(result.stderr, '')
+        self.assertFalse((self.home / 'data').exists())
+
+    def test_steam_lists_aurora_proton_as_optional(self):
+        rows = subprocess.check_output(['bash', '-c', 'source "$1"; package_aurora-steam-native() { :; }; '
+                                        'sed -n "/^package_aurora-steam-native/,/^}/p" "$1"', 'fixture',
+                                        str(ROOT / 'packages/aurora-steam-native/PKGBUILD')], text=True)
+        depends = rows[rows.index('depends=('):rows.index('optdepends=(')]
+        self.assertNotIn('aurora-proton', depends)
+        self.assertIn("'aurora-proton: ", rows[rows.index('optdepends=('):])
+
     def test_empty_custom_paths_prepare_the_default(self):
         result = self.run_environment(STEAM_EXTRA_COMPAT_TOOLS_PATHS='')
         self.assertEqual(result.returncode, 0, result.stderr)
@@ -167,6 +193,16 @@ class ProtonPreparation(unittest.TestCase):
             bootstrap.extract(malicious, self.root / 'staging', 'GE-Proton11-9-aarch64')
         self.assertFalse((self.home / 'should-not-exist').exists())
 
+    def test_desktop_notification_failure_keeps_terminal_progress(self):
+        stderr = io.StringIO()
+        with (mock.patch.dict(os.environ, {'WAYLAND_DISPLAY': 'wayland-fixture'}, clear=True),
+              mock.patch.object(bootstrap.sys, 'stderr', stderr),
+              mock.patch.object(bootstrap.subprocess, 'run', side_effect=FileNotFoundError) as notify):
+            bootstrap.report_progress('Preparing Aurora Proton')
+        self.assertIn('Preparing Aurora Proton', stderr.getvalue())
+        self.assertEqual(notify.call_args.args[0],
+                         ['notify-send', 'Aurora Proton', 'Preparing Aurora Proton'])
+
     def test_failed_tampered_truncated_and_oversized_downloads_do_not_publish_cache(self):
         manifest = json.loads((self.source / 'manifest.json').read_text())
         content = self.archive.read_bytes()
@@ -184,6 +220,22 @@ class ProtonPreparation(unittest.TestCase):
         self.assertEqual(list(cache.iterdir()), [])
         with mock.patch.object(bootstrap.urllib.request, 'urlopen', return_value=io.BytesIO(content)):
             archive = bootstrap.verified_archive(manifest, cache)
+        self.assertEqual(bootstrap.digest(archive), manifest['archive_sha256'])
+
+    def test_corrupt_cached_archive_is_replaced_only_by_verified_download(self):
+        manifest = json.loads((self.source / 'manifest.json').read_text())
+        cache = self.root / 'corrupt-cache'
+        cache.mkdir()
+        archive = cache / (manifest['archive_sha256'] + '.tar.gz')
+        archive.write_bytes(b'corrupt cache')
+        with mock.patch.object(bootstrap.urllib.request, 'urlopen', return_value=io.BytesIO(b'bad')):
+            with self.assertRaises(ValueError):
+                bootstrap.verified_archive(manifest, cache)
+        self.assertEqual(archive.read_bytes(), b'corrupt cache')
+        self.assertEqual(list(cache.iterdir()), [archive])
+        with mock.patch.object(bootstrap.urllib.request, 'urlopen',
+                               return_value=io.BytesIO(self.archive.read_bytes())):
+            self.assertEqual(bootstrap.verified_archive(manifest, cache), archive)
         self.assertEqual(bootstrap.digest(archive), manifest['archive_sha256'])
 
     def test_simultaneous_steam_and_play_preparation_is_safe(self):
@@ -266,15 +318,21 @@ class ProtonSources(unittest.TestCase):
     def test_recipe_matches_all_seven_pinned_sources_and_local_digests(self):
         pin = json.loads((ROOT / 'sources.json').read_text())['aurora-proton']
         expected = {pin['archive_file'] + '::' + pin['source_url']: pin['sha256']}
-        expected.update({record['archive_file'] + '::' + record['source_url']: record['sha256']
-                         for record in pin['extra_sources'].values()})
+        for kind, record in pin['extra_sources'].items():
+            name = record['archive_file']
+            if kind != 'restore-configure':
+                name += '::' + record['source_url']
+            expected[name] = record['sha256']
         self.assertEqual(len(expected), 7)
         directory = ROOT / 'packages/aurora-proton'
         rows = subprocess.check_output(['bash', '-c', 'source "$1"; for i in "${!source[@]}"; do '
                                         'printf "%s %s\\n" "${source[$i]}" "${sha256sums[$i]}"; done',
                                         'fixture', str(directory / 'PKGBUILD')], text=True).splitlines()
         actual = dict(row.split() for row in rows)
-        self.assertEqual({key: value for key, value in actual.items() if '::' in key}, expected)
+        self.assertEqual({key: value for key, value in actual.items() if '::' in key},
+                         {key: value for key, value in expected.items() if '::' in key})
+        for name, digest in expected.items():
+            self.assertEqual(actual.get(name), digest, name)
         for name, digest in actual.items():
             if '::' not in name:
                 self.assertEqual(hashlib.sha256((directory / name).read_bytes()).hexdigest(), digest, name)

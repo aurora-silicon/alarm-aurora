@@ -5,7 +5,9 @@ pkgrel=1
 pkgdesc='Native ARM64 Proton ntdll fix with verified first-launch GE preparation'
 arch=('aarch64')
 url='https://github.com/GloriousEggroll/proton-ge-custom'
-license=('BSD-3-Clause' 'LGPL-2.1-or-later' 'OFL-1.1')
+# Shipped: Wine's ntdll.so and the SVE guard (LGPL-2.1-or-later), prepare-proton.py
+# and the packaging (MIT). GE's own files are downloaded by each user, not packaged.
+license=('LGPL-2.1-or-later' 'MIT')
 depends=('glibc' 'python' 'coreutils' 'ca-certificates')
 makedepends=('autoconf' 'bison' 'flex' 'perl' 'python' 'pkgconf' 'clang' 'lld' 'llvm' 'patchelf')
 # Retain the checked ntdll bytes; inherited hardening/LTO must not alter Wine's asm ABI.
@@ -20,7 +22,7 @@ source=(
   "981e2f0b9007fd70a6e0ed6119cb18f4164e26f9.tar.gz::https://github.com/ValveSoftware/wine/archive/981e2f0b9007fd70a6e0ed6119cb18f4164e26f9.tar.gz"
   "GE-Proton11-9.tar.gz::https://github.com/GloriousEggroll/proton-ge-custom/archive/refs/tags/GE-Proton11-9.tar.gz"
   "6cc805ea57132eeaf44764e9213823c9b8d0d300.tar.gz::https://github.com/wine-staging/wine-staging/archive/6cc805ea57132eeaf44764e9213823c9b8d0d300.tar.gz"
-  "e813ca5771658b00875924ab88d525322e50d39f.patch::https://github.com/ValveSoftware/wine/commit/e813ca5771658b00875924ab88d525322e50d39f.patch"
+  e813ca5771658b00875924ab88d525322e50d39f.patch
   "vk.xml::https://raw.githubusercontent.com/KhronosGroup/Vulkan-Docs/v1.4.357/xml/vk.xml"
   "video.xml::https://raw.githubusercontent.com/KhronosGroup/Vulkan-Docs/v1.4.357/xml/video.xml"
   build-ntdll.sh
@@ -40,8 +42,8 @@ sha256sums=(
   '6a5fcac14170282a649df4523539a67522fa915ffe5e286f108dcaf925292a4b'
   '138aaf422b35cb679f326c300d355ddff88f0b2c5b9fb500a59b79056b142d0e'
   'e01a7c998ed5b265ddbdd2eec2088ab2024741f4898763f884867da29b10a12f'
-  '44b658795a28ba1eec3150cf2d5b9c702a18ae3215e0c0c73f76293bdf0bfcd9'
-  'fd6065f6691fdc06b680c1bd13ba9715284950699dd7e946363902e288ddb8c5'
+  '378d80ebb73935e21c491b1d94650671b0c719bbd88735e8813f0408b0490942'
+  '42544983c54aba9bd3e6ccf8c2989e407467b46d405b0f3d8316113ea425cb56'
 )
 noextract=('GE-Proton11-9-aarch64.tar.gz' "$_wine_commit.tar.gz" 'GE-Proton11-9.tar.gz' "$_staging_commit.tar.gz")
 

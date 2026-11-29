@@ -8,6 +8,9 @@ libraries or a GLIBC requirement above GE's original library, and retains
 its original RPATH/RUNPATH. The seven source hashes and exact GE, Wine and
 Wine-Staging commits are recorded in `sources.json` and the installed manifest.
 
+`aurora-proton` is optional: `aurora-steam-native` lists it as an optional
+dependency, so Steam and Play only prepare it after `pacman -S aurora-proton`.
+
 The package is small: GE's full runtime is downloaded on first use, not included
 in the pacman archive. Before starting Steam or Play, the launcher verifies the
 pinned archive SHA256, extracts safely in a private staging directory, replaces
@@ -21,7 +24,10 @@ The writable tool lives under
 `${XDG_DATA_HOME:-$HOME/.local/share}/aurora-proton/<revision>`; the verified
 archive is cached under `${XDG_CACHE_HOME:-$HOME/.cache}/aurora-proton`.
 Allow about 620 MiB for the download plus roughly 2 GiB for the writable tool.
-Preparation is serialized between Steam and Play. Failed downloads/extractions
+Preparation is serialized between Steam and Play. Download and extraction
+progress appears on stderr and in a desktop notification when available. If
+preparation fails, Steam and Play can still start without Aurora Proton.
+Failed downloads/extractions
 never publish a partial tool, and the next launch can retry. Older revisions
 and personal `user_settings.py` are retained; unmanaged targets are not replaced.
 
@@ -41,6 +47,20 @@ may have older overrides in `~/.local/bin` or a desktop file in
 `~/.local/share/applications`; review those if they shadow packaged launchers,
 preserving personal modifications. Normal package installations already use
 the private per-user client prefix and need no launcher migration.
+
+## Corresponding source
+
+The package ships a binary `ntdll.so` built from Wine (LGPL-2.1-or-later). Its
+complete corresponding source is published next to the package as the release
+asset
+[`aurora-proton-11.9-1-source.tar`](https://github.com/aurora-silicon/alarm-aurora/releases/download/source-cache/aurora-proton-11.9-1-source.tar):
+this recipe with every file it uses (`build-ntdll.sh`, `wine-sve-guard.patch`,
+the vendored `e813ca57` reversal) and the exact upstream inputs (Valve Wine
+981e2f0b, GE-Proton11-9's source tree, Wine-Staging 6cc805ea, Vulkan-Docs
+v1.4.357 `vk.xml`/`video.xml`), with a `SHA256SUMS` list. `makepkg` in the
+extracted directory rebuilds the package; it fetches only GE's binary release
+archive, which the build reads to check the rebuilt library's ABI and which each
+user downloads from GE's release page in any case.
 
 The build helpers derive from `nixos-aurora/pkgs/proton`; packaging follows this
 repository's MIT licence. The Wine guard retains Ryan Murray's attribution
