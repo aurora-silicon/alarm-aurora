@@ -49,6 +49,8 @@ class LoadDriverWaitTest(unittest.TestCase):
         tmp = Path(self.tmpdir.name)
         self.sysfs = tmp / 'devices'
         self.sysfs.mkdir()
+        self.driver = tmp / 'drivers' / 'apple_sep'
+        self.driver.mkdir(parents=True)
         self.bin_dir = tmp / 'bin'
         self.bin_dir.mkdir()
         self.keyctl_log = tmp / 'keyctl.log'
@@ -165,6 +167,55 @@ class LoadDriverWaitTest(unittest.TestCase):
         done, _ = self.run_load_driver()
         self.assertEqual(done.returncode, 2)
         self.assertIn('whole seconds', done.stderr)
+
+    def bind_sep(self, **attrs):
+        diag = self.diag(**attrs)
+        (self.driver / diag.parent.name).symlink_to(diag.parent)
+        return diag
+
+    def check_keystore_profile(self, expected):
+        self.env['AURORA_SEP_SESSION'] = '0'
+        done = subprocess.run(['sh', str(LOAD_DRIVER), '--check-keystore-profile'],
+                              env=self.env, capture_output=True, text=True, timeout=5)
+        self.assertEqual(done.returncode, expected, done.stderr)
+        self.assertEqual(self.keyctl_log.read_text(), '')
+        if expected == 1:
+            self.assertEqual(done.stderr.splitlines(),
+                             ['aurora-sep-load: sleep-only SEP profile active; skipping keystore check'])
+        else:
+            self.assertEqual(done.stderr, '')
+
+    def test_a_sleep_only_profile_skips_after_modprobe_binds_the_device(self):
+        diag = self.diag(profile='T6030/J516s (sleep only)')
+        self.stub('modprobe', '[ "$*" = apple_sep ] && '
+                  f'ln -s {shlex.quote(str(diag.parent))} '
+                  f'{shlex.quote(str(self.driver / diag.parent.name))}')
+        self.check_keystore_profile(1)
+
+    def test_sleep_only_attribute_without_profile_skips(self):
+        self.bind_sep(sleep_only='1')
+        self.check_keystore_profile(1)
+
+    def test_an_already_bound_touch_id_profile_continues(self):
+        self.bind_sep(profile='T8103/J313', sleep_only='0')
+        self.check_keystore_profile(0)
+
+    def test_a_bound_device_without_profile_continues(self):
+        self.bind_sep(keystore='open')
+        self.check_keystore_profile(0)
+
+    def test_an_unreadable_profile_continues(self):
+        profile = self.bind_sep() / 'profile'
+        profile.symlink_to(profile.name)
+        self.check_keystore_profile(0)
+
+    def test_an_unbound_sleep_only_platform_device_continues(self):
+        self.diag(profile='T6030/J516s (sleep only)')
+        self.check_keystore_profile(0)
+
+    def test_module_load_failure_is_a_failed_condition(self):
+        self.stub('modprobe', 'exit 1')
+        self.check_keystore_profile(255)
 
 
 if __name__ == '__main__':

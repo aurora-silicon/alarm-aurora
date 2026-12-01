@@ -1,9 +1,32 @@
 #!/bin/sh
 set -eu
 
+devices=${AURORA_SEP_SYSFS:-/sys/bus/platform/devices}
+
+log() {
+    echo "aurora-sep-load: $*" >&2
+}
+
+if [ "${1:-}" = --check-keystore-profile ]; then
+    # A sleep-only SEP still needs the driver for suspend and resume.
+    modprobe apple_sep || exit 255
+    for diag in "$devices"/../drivers/apple_sep/*/diag; do
+        [ -d "$diag" ] || continue
+        sleep_only=$(cat "$diag/sleep_only" 2>/dev/null) || sleep_only=
+        profile=$(cat "$diag/profile" 2>/dev/null) || profile=
+        case "$sleep_only:$profile" in
+            1:* | *'(sleep only)'*)
+                log "sleep-only SEP profile active; skipping keystore check"
+                exit 1
+                ;;
+        esac
+    done
+    # Older kernels and systems without a bound SEP use the normal start path.
+    exit 0
+fi
+
 keybag=/var/lib/aurora-sep-keybag.bin
 refkey=/var/lib/aurora-sep-refkey.bin
-devices=${AURORA_SEP_SYSFS:-/sys/bus/platform/devices}
 
 # Seconds to wait for the enclave's bring-up to end. On the J700 the key store
 # has arrived around 43 s after boot, and the driver waits up to 90 s for it
@@ -15,10 +38,6 @@ ready_timeout=${AURORA_SEP_READY_TIMEOUT:-120}
 # ends 1.5 to 4 s after the driver loads (diag/ready_ms on the J700, M1 Pro,
 # M2 and J616s), so this adds at most a tenth of a second.
 poll_interval=0.1
-
-log() {
-    echo "aurora-sep-load: $*" >&2
-}
 
 case "$ready_timeout" in
     '' | *[!0-9]*)

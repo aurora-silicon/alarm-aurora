@@ -94,9 +94,9 @@ class SepWritesAlwaysOnTests(unittest.TestCase):
 
     def test_load_driver_passes_no_options(self):
         text = (SEP / 'load-driver').read_text()
-        calls = [w for w in map(lambda l: shlex.split(l, comments=True), text.splitlines())
-                 if w[:1] == ['modprobe'] and 'apple_sep' in w]
-        self.assertEqual(calls, [['modprobe', 'apple_sep']])
+        calls = [shlex.split(line.split(' || ', 1)[0], comments=True)
+                 for line in text.splitlines() if line.lstrip().startswith('modprobe ')]
+        self.assertEqual(calls, [['modprobe', 'apple_sep'], ['modprobe', 'apple_sep']])
         for name in REMOVED:
             self.assertNotIn(name, text)
 

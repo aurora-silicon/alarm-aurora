@@ -9,7 +9,8 @@ Wants=aurora-sep-ready.service aurora-touchid-setup.service
 Type=oneshot
 RemainAfterExit=yes
 ExecCondition=/bin/sh -c 'modinfo -F filename apple_sep 2>/dev/null | grep -Eq "[.]ko([.](gz|xz|zst))?$"'
+ExecCondition=/usr/local/sbin/aurora-sep-load --check-keystore-profile
+# StateDirectory= is also set up for ExecCondition=, before a sleep-only SEP can skip.
+ExecStartPre=/usr/bin/install -d -o root -g root -m 0700 /var/lib/aurora-sep
 ExecStart=/usr/local/sbin/aurora-sep-load
-StateDirectory=aurora-sep
-StateDirectoryMode=0700
 TimeoutStartSec=180
