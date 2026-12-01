@@ -7,16 +7,23 @@ log() {
     echo "aurora-sep-load: $*" >&2
 }
 
-if [ "${1:-}" = --check-keystore-profile ]; then
+case "${1:-}" in
+--check-keystore-profile) profile_check='keystore check' ;;
+--check-touchid-profile) profile_check='Touch ID setup' ;;
+*) profile_check= ;;
+esac
+
+if [ -n "$profile_check" ]; then
     # A sleep-only SEP still needs the driver for suspend and resume.
-    modprobe apple_sep || exit 255
+    # Touch ID can prepare calibration even if the driver did not load.
+    modprobe apple_sep || [ "$1" = --check-touchid-profile ] || exit 255
     for diag in "$devices"/../drivers/apple_sep/*/diag; do
         [ -d "$diag" ] || continue
         sleep_only=$(cat "$diag/sleep_only" 2>/dev/null) || sleep_only=
         profile=$(cat "$diag/profile" 2>/dev/null) || profile=
         case "$sleep_only:$profile" in
             1:* | *'(sleep only)'*)
-                log "sleep-only SEP profile active; skipping keystore check"
+                log "sleep-only SEP profile active; skipping $profile_check"
                 exit 1
                 ;;
         esac

@@ -24,7 +24,9 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-LOAD_DRIVER = ROOT / 'packages/aurora-sep/load-driver'
+PACKAGE = ROOT / 'packages/aurora-sep'
+LOAD_DRIVER = PACKAGE / 'load-driver'
+BWRAP = shutil.which('bwrap')
 
 # keyctl that seals and loads keys, as on a Mac whose key store is open.
 KEYCTL_WORKS = '''
@@ -216,6 +218,69 @@ class LoadDriverWaitTest(unittest.TestCase):
     def test_module_load_failure_is_a_failed_condition(self):
         self.stub('modprobe', 'exit 1')
         self.check_keystore_profile(255)
+
+    def unit_conditions(self, unit, sandbox=()):
+        scripts = {'aurora-sep-load': LOAD_DRIVER,
+                   'touchid-setup-needed': PACKAGE / 'touchid-setup-needed'}
+        lines = (PACKAGE / unit).read_text().split('[Service]', 1)[1].splitlines()
+        # systemd sets up StateDirectory before running any conditions.
+        self.assertFalse(any(line.startswith('StateDirectory=') for line in lines))
+        for line in lines:
+            if not line.startswith('ExecCondition='):
+                continue
+            argv = shlex.split(line.split('=', 1)[1])
+            script = scripts.get(Path(argv[0]).name)
+            if script:
+                argv = ['sh', str(script), *argv[1:]]
+            result = subprocess.run([*sandbox, *argv], env=self.env,
+                                    capture_output=True, text=True, timeout=5)
+            if result.returncode != 0:
+                return result.returncode, result.stderr
+        return 0, ''
+
+    @unittest.skipUnless(BWRAP, 'needs bubblewrap for a read-only /var/lib')
+    def test_sleep_only_units_skip_on_first_boot_with_read_only_var_lib(self):
+        tmp = Path(self.tmpdir.name)
+        var_lib = tmp / 'var-lib'
+        var_lib.mkdir()
+        self.env['AURORA_TOUCHID_FILES'] = '/var/lib/aurora-sep/touchid-files'
+        self.env['AURORA_SEP_RUN'] = str(tmp / 'run')
+        diag = self.diag(profile='T6030/J516s (sleep only)', sleep_only='1')
+        binding = self.driver / diag.parent.name
+        self.stub('modinfo', "printf '%s\\n' /modules/apple_sep.ko")
+        self.stub('modprobe', '[ "$*" = apple_sep ] && '
+                  f'ln -sfn {shlex.quote(str(diag.parent))} {shlex.quote(str(binding))}')
+
+        sandbox = [BWRAP, '--unshare-user', '--uid', '0', '--gid', '0',
+                   '--ro-bind', '/', '/', '--bind', str(tmp), str(tmp),
+                   '--ro-bind', str(var_lib), '/var/lib', '--dev', '/dev']
+        probe = subprocess.run([*sandbox, 'true'], capture_output=True, text=True, timeout=5)
+        if probe.returncode:
+            self.skipTest(probe.stderr.strip())
+        for fingerprint in (False, True):
+            devices = ['--dev-bind', '/dev/null', '/dev/sep-bio'] if fingerprint else []
+            for unit, operation in [('aurora-sep.service', 'keystore check'),
+                                    ('aurora-touchid-setup.service', 'Touch ID setup')]:
+                with self.subTest(fingerprint=fingerprint, unit=unit):
+                    binding.unlink(missing_ok=True)
+                    code, stderr = self.unit_conditions(unit, [*sandbox, *devices, '--'])
+                    self.assertEqual(code, 1, stderr)
+                    self.assertIn(f'skipping {operation}', stderr)
+                    self.assertTrue(binding.is_symlink())
+                    self.assertEqual(list(var_lib.iterdir()), [])
+
+    def test_touchid_setup_first_boot_checks_the_bound_profile(self):
+        self.env['AURORA_TOUCHID_FILES'] = str(Path(self.tmpdir.name) / 'touchid-files')
+        self.env['AURORA_SEP_RUN'] = str(Path(self.tmpdir.name) / 'run')
+        diag = self.bind_sep(sleep_only='1')
+        code, stderr = self.unit_conditions('aurora-touchid-setup.service')
+        self.assertEqual(code, 1, stderr)
+        self.assertIn('skipping Touch ID setup', stderr)
+        (diag / 'sleep_only').write_text('0\n')
+        self.assertEqual(self.unit_conditions('aurora-touchid-setup.service'), (0, ''))
+        (self.driver / diag.parent.name).unlink()
+        self.stub('modprobe', 'exit 1')
+        self.assertEqual(self.unit_conditions('aurora-touchid-setup.service'), (0, ''))
 
 
 if __name__ == '__main__':
