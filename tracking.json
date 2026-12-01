@@ -81,6 +81,11 @@
       "repository": "aurora-silicon/aurora-steam-native",
       "branch": "main",
       "merge": "auto"
+    },
+    "uboot-aurora": {
+      "repository": "aurora-silicon/u-boot",
+      "branch": "aurora-wip",
+      "merge": "manual"
     }
   }
 }

@@ -15,6 +15,13 @@ channel=${3:-testing}
 edge_tag=${AURORA_EDGE_SNAPSHOT:-}
 if [[ $channel == edge ]]; then
   [[ -n $edge_tag && -f ${AURORA_EDGE_SOURCES:?} ]]
+  python3 - "$root/scripts" "$AURORA_EDGE_SOURCES" "$tag" <<'PY'
+import json, sys
+from pathlib import Path
+sys.path.insert(0, sys.argv[1])
+import edgelib
+edgelib.image_base(json.loads(Path(sys.argv[2]).read_text()), sys.argv[3])
+PY
 else
   [[ -z $edge_tag ]]
 fi
@@ -124,6 +131,20 @@ until chroot "$mountroot" pacman -Sy; do
   (( attempt++ < 3 ))
   sleep 30
 done
+if [[ -n $edge_tag ]]; then
+  python3 - "$root/scripts" "$AURORA_EDGE_SOURCES" "$tag" "$mountroot/var/lib/pacman/sync/aurora.db" <<'PY'
+import hashlib, json, sys
+from pathlib import Path
+sys.path.insert(0, sys.argv[1])
+import edgelib
+base = edgelib.image_base(json.loads(Path(sys.argv[2]).read_text()), sys.argv[3])
+if base is not None:
+    with Path(sys.argv[4]).open('rb') as stream:
+        actual = hashlib.file_digest(stream, 'sha256').hexdigest()
+    if actual != base['database_sha256']:
+        raise ValueError(f"synced [aurora] database {actual} differs from Edge base {base['database_sha256']}")
+PY
+fi
 chroot "$mountroot" pacman -Sup --noconfirm --needed "${packages[@]}" >/dev/null
 attempt=1
 until chroot "$mountroot" pacman -Suw --noconfirm --needed "${packages[@]}"; do

@@ -21,7 +21,7 @@ SINGLE_ARCHIVE_RECIPES = (
     'aurora-camera-denoise', 'aurora-diag', 'aurora-firstboot', 'aurora-kbd-light', 'aurora-neo-platform-config',
     'aurora-xart', 'speakerguardd-v2', 'upower-aurora',
 )
-GIT_RECIPES = ('alsa-ucm-conf-aurora', 'aurora-bless', 'aurora-speaker-upgrade')
+GIT_RECIPES = ('alsa-ucm-conf-aurora', 'aurora-bless', 'aurora-speaker-upgrade', 'uboot-aurora')
 RECIPES = {'kernel-aurora': 'linux-aurora', 'aura': 'aura', 'mesa-aurora': 'mesa-aurora',
            'fex-emu': 'fex-emu', 'aurora-steam-native': 'aurora-steam-native',
            **{name: name for name in SINGLE_ARCHIVE_RECIPES + GIT_RECIPES}}

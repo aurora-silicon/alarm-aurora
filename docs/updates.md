@@ -188,7 +188,7 @@ Edge is offered to the Macs whose chip family the adopted Edge train's rows qual
 |---|---|
 | Edge packages | `edge-staging/<pair>` branch changing only `sources.json` and the `linux-aurora`, `mesa-aurora`, `mesa-aurora-fex-guest` and `aurora-flatpak-gl` recipes (never merged), `packages.yml` dispatched on it |
 | Edge overlay | `publish-edge.yml -f build-run=<that run>`: checks the staging diff, the packaged aurora-edge pair and every package attestation; signs the packages and `aurora-edge.db` in `testing-signing` (`sign-repository.py --repository-name aurora-edge`); release `edge-YYYYMMDD.N` with `edge-sources.json` |
-| Images | `images.yml -f channel=edge -f release-tag=testing-… -f edge-snapshot=edge-…`: `[aurora-edge]` ahead of `[aurora]` while building and after sealing; `edge-image-proof.json` (schema 2) is attested and shipped |
+| Images | `images.yml -f channel=edge -f release-tag=testing-… -f edge-snapshot=edge-…`: authenticates the overlay and requires `release-tag` to match `edge-sources.json`'s `base` record (and verifies its signed digests) when present; installs `[aurora-edge]` ahead of `[aurora]` while building and after sealing; `edge-image-proof.json` (schema 2) is attested and shipped |
 | Payloads | `publish-edge-payload.yml` per profile, after the train record is on aurora-distributions main |
 | Feed | `deploy-snapshot.yml -f channel=edge -f release-tag=edge-…`: serves only the overlay the adopted aurora-distributions Edge train names |
 

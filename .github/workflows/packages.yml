@@ -79,7 +79,7 @@ jobs:
           PY
       - run: |
           python3 -m unittest discover -s tests -p 'test_*.py'
-          for file in packages/*/PKGBUILD scripts/*; do
+          for file in packages/*/PKGBUILD scripts/* .github/ci/*.sh; do
             [[ $file == *.py ]] || bash -n "$file"
           done
       # This runner has no pacman, so the unit tests above skip the check of
@@ -149,7 +149,7 @@ jobs:
   build:
     needs: metadata
     if: needs.metadata.outputs.packages != '[]'
-    runs-on: ${{ matrix.package == 'mesa-aurora-fex-guest' && 'ubuntu-24.04' || 'ubuntu-24.04-arm' }}
+    runs-on: ${{ matrix.package == 'mesa-aurora-fex-guest' && 'ubuntu-24.04' || (vars.AURORA_ALARM_GCP_ARM64 == 'on' && github.repository == 'aurora-silicon/alarm-aurora' && github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && contains(fromJSON('["mesa-aurora","linux-aurora","aura"]'), matrix.package) && 'aurora-gcp-arm64' || 'ubuntu-24.04-arm') }}
     timeout-minutes: 360
     permissions:
       contents: read
@@ -173,8 +173,13 @@ jobs:
           sudo fallocate -l 24G /swapfile && sudo chmod 600 /swapfile && sudo mkswap /swapfile && sudo swapon /swapfile
           free -g
           df -h "$GITHUB_WORKSPACE"
+      - name: Build package on the 32-vCPU GCP Spot pool
+        if: runner.environment != 'github-hosted' && contains(fromJSON('["mesa-aurora","linux-aurora","aura"]'), matrix.package)
+        env:
+          PACKAGE: ${{ matrix.package }}
+        run: bash .github/ci/build-alarm-on-gcp.sh "$PACKAGE" 2>&1 | tee build.log
       - name: Build package in signed ALARM root filesystem
-        if: matrix.package != 'mesa-aurora-fex-guest' && matrix.package != 'aurora-flatpak-gl'
+        if: runner.environment == 'github-hosted' && matrix.package != 'mesa-aurora-fex-guest' && matrix.package != 'aurora-flatpak-gl'
         run: |
           set -euo pipefail
           docker run --rm --privileged -v "$PWD:/src" -w /src \

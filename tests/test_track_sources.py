@@ -92,7 +92,7 @@ class AlarmRecipeTests(unittest.TestCase):
 
     def test_git_sources_preserve_checkout_layout_and_increment_pkgrel(self):
         tracking = module.tl.load_tracking(ROOT)['sources']
-        for name in ('alsa-ucm-conf-aurora', 'aurora-bless'):
+        for name in ('alsa-ucm-conf-aurora', 'aurora-bless', 'uboot-aurora'):
             with self.subTest(name=name):
                 before = int(self.field(name, 'pkgrel'))
                 source = self.field(name, 'source')

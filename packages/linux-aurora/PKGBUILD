@@ -6,13 +6,13 @@
 
 _auroraver=7.3.0
 _aurorarel=1
-pkgrel=47
+pkgrel=48
 
 # Immutable pin on aurora-silicon/linux main. Every bump is a
 # PR that moves _commit; its cold-boot qualification is recorded in
 # the PR's attached qualification evidence before channel publication.
-_commit=844781f1b56b588d20a67a4f3616ca034ab7e411
-_sha256=12a5055081ab4cc4786d954f54c79cd5a275471f667390fa698c20826028b8bd
+_commit=ca5ea532b8c9c796e001bb68c7ddf44713127fa8
+_sha256=27fcadfcda1048b5433765b2ffd0dfd4b83e1033110d01ac96636d7ded5f2da2
 
 # 1 with a kernel pin whose configuration resolves CONFIG_ARM64_CTXR_EXECMEM=y
 # (aurora-silicon/linux#985), which keeps every kernel code page inside the
@@ -31,9 +31,11 @@ if (( _ctxr_execmem )); then _ctxr_provides=('aurora-ctxr-execmem'); fi
 # video encoder for aura to enable from the ADT (aura/pull/167), and its
 # DisplayPort audio needs the T8140 SIO tables (aura/pull/122). 1.0.0b12:
 # with the T8140 fabric power states (linux#1298) only aura/pull/190 enables
-# the encoder's whole power-domain chain. 1.0.0b17: the device trees of the
-# previous 4a42f310 pin were qualified with the b17 Stage 2 this repository ships.
-_aura_version=1.0.0b17
+# the encoder's whole power-domain chain. 1.0.0b18: the J473 device tree of
+# this pin (linux#3405) runs HDMI from the primary display processor, which
+# needs aura/pull/544; b18 in turn hands the DCP over with a byte-sized OSLog
+# buffer that only kernels with linux#3689 accept.
+_aura_version=1.0.0b18
 
 # The DT ABI generation this kernel's trees use and need (dtb-abi, installed as
 # /usr/lib/modules/<release>/dtb-abi). update-m1n1 refuses to put newer-
@@ -60,10 +62,10 @@ source=(validate-config.py "linux-${_commit}.tar.gz::https://codeload.github.com
         rust-toolchain.toml bindgen-kernel.py config 50-aurora-user4k.cfg aurora-userpages.hook
         dtb-abi)
 sha256sums=('534214d07ad388822b3d7ca2b63efce988c1424131329775479ebbd7552715b0'
-            '12a5055081ab4cc4786d954f54c79cd5a275471f667390fa698c20826028b8bd'
+            '27fcadfcda1048b5433765b2ffd0dfd4b83e1033110d01ac96636d7ded5f2da2'
             '76cef34049e1e22be3abc0c9a457c381f8cdcf7ac419322c928555d269f0be08'
             '84a03d5fea19cae243c89f50c1736c639622d25d4d1de8d7d53ebd8f603c0f62'
-            'b26f7fd0ef0fa6b1695ceb244218707c4b29ddba21954db19669196a57db156d'
+            '78e02ceaac3a372b57a58bf917a657d99f8c855e301432a4971923550b9726ec'
             '26293576b6b9091cc8a725a85326b945f32fc87127878c8704d2f3927d58bd69'
             '85455ba75cdbb6ffbe90871154100f1d2bc271ec18071b5b98acf5bc7b1ec6b6'
             '4355a46b19d348dc2f57c046f8ef63d4538ebb936000f3c9ee954a27460dd865')

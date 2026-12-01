@@ -1,0 +1,96 @@
+# Limine as the boot menu
+
+Org decision: Limine on every Mac. `aurora-boot` ships the move from GRUB to Limine as an opt-in command,
+`aurora-limine-migrate`, for one release. Automatic migration follows once the packaged scripts have passed
+rows on more Macs. GRUB stays installed and its `grub.cfg` current throughout, and stays reachable from
+Limine's menu.
+
+Only the `limine` package from Arch's repositories is needed (never pinned). No UKIs, no
+limine-mkinitcpio-hook, no limine-entry-tool: alarm-aurora's mkinitcpio and kernel packages are unchanged.
+
+## Layout
+
+Limine reads only FAT, so the kernels it boots are copies on the ESP:
+
+```
+ESP/limine.conf                              the menu, written by aurora-limine-update
+ESP/Aurora/limine/<pkgbase>/Image            copy of /boot/vmlinuz-<pkgbase>
+ESP/Aurora/limine/<pkgbase>/initramfs.img    copy of /boot/initramfs-<pkgbase>.img
+ESP/Aurora/limine/state                      pending or switched (absent: not moved)
+ESP/EFI/limine/BOOTAA64.EFI                  Limine while the move is pending
+ESP/EFI/BOOT/BOOTAA64.EFI                    U-Boot's loader slot: GRUB, then Limine once switched
+ESP/EFI/grub/grubaa64.efi                    GRUB once switched, chainloaded from Limine's menu
+```
+
+One entry per installed kernel (`/usr/lib/modules/*/pkgbase` with its `/boot` files), `linux-aurora` first and
+the default. Each entry is `protocol: linux` with `path` and `module_path` on `boot():`, and **no `dtb_path`**:
+the kernel takes the devicetree Aura and U-Boot hand over, with its runtime fixups. A DTB loaded from a file
+lacks them (J413: black screen). The last entry, `GRUB (previous boot menu)`, is `protocol: efi`.
+
+The command line comes from the inputs grub-mkconfig reads (`aurora-limine-cmdline`, the same logic as
+omarchy-aurora's `limine-cmdline`): `root=UUID=` and the subvolume from fstab's `/` row, `rw`, one `rootflags=`,
+then `GRUB_CMDLINE_LINUX` and `GRUB_CMDLINE_LINUX_DEFAULT` after `/etc/default/grub` and every
+`/etc/default/grub.d/*.cfg` (aurora-boot's console and MTE drop-ins, aurora-userpages' `user4k=on`), without
+repeats. `GRUB_TIMEOUT` becomes Limine's `timeout`, and `GRUB_TIMEOUT_STYLE=hidden` becomes `quiet: yes`
+(the menu shows on a key press during the timeout). If the root filesystem cannot be told, the menu is left
+as it was.
+
+## The move
+
+`aurora-limine-migrate` (run as root):
+
+1. **Stage** (no argument). Puts Limine at `EFI/limine/BOOTAA64.EFI`, copies the kernels, writes
+   `limine.conf` (its GRUB entry chainloads `EFI/BOOT/BOOTAA64.EFI`, still GRUB), and sets U-Boot's own
+   one-shot in its variable store `ESP/ubootefi.var`: `Boot<NNNN>` = short-form `File(\EFI\limine\BOOTAA64.EFI)`
+   at the first unused number, and `BootNext=<NNNN>`. It enables `aurora-limine-confirm.service`.
+   U-Boot's boot manager deletes `BootNext` before it loads that option, loads the file from the first
+   filesystem that has it, and falls back to `BootOrder` (GRUB) if the load fails. Nothing else changes:
+   any later boot is GRUB until the move is confirmed.
+2. **Confirm** (`--confirm`, run by the unit after `multi-user.target` on the next boot). If that boot came
+   through Limine (`LoaderEntrySelected`, vendor GUID `4a67b082-0a4c-41cf-b6c7-440b29bb8c4f`, is in
+   `/sys/firmware/efi/efivars`): GRUB is copied to `EFI/grub/grubaa64.efi`, the menu's GRUB entry is pointed at
+   it, and Limine is staged beside `EFI/BOOT/BOOTAA64.EFI` and renamed over it. If not, GRUB stays the
+   loader; the move can be staged again or backed out. Either way `Boot<NNNN>` is removed and the unit
+   disabled.
+3. **Undo** (`--undo`). Puts the saved GRUB back in `EFI/BOOT/BOOTAA64.EFI` (stage and rename), removes any
+   pending one-shot, and takes `limine.conf`, `Aurora/limine` and `EFI/limine` off the ESP.
+
+`--status` prints `none`, `pending` or `switched`. Staging refuses an ESP that is not mounted, has no
+`ubootefi.var`, or already holds a `limine.conf` it did not write (`ESP/limine.conf`, or one beside a Limine
+binary, which Limine reads first).
+
+Every file on the ESP is written beside its target, flushed and renamed. After writing, the ESP is synced,
+unmounted, checked with `fsck.vfat -a` and mounted again: the vfat driver sets the FAT dirty bit while the
+ESP is mounted read-write.
+
+## Keeping it current
+
+`99-aurora-limine.hook` runs `aurora-limine-update` after every `limine` install or upgrade and after any
+change to kernels, initramfs inputs (`usr/lib/initcpio`, firmware, modprobe.d, mkinitcpio config) or GRUB's
+drop-ins. It is named to run after `90-mkinitcpio-install` and the `95-*` hooks that rebuild the initramfs.
+It refreshes Limine's binary where it lives, the changed kernel copies (after checking the ESP has room), and
+`limine.conf`, and removes copies of kernels that are gone. On an install that has not run the migration it
+does nothing.
+
+## One-shot boots
+
+`aurora-limine-oneshot get | set ID | clear` edits Limine's `LoaderEntryOneShot` in `ubootefi.var`. Limine
+boots that entry once and clears it, so any reset falls back to `default_entry`. ID is the entry's name with
+spaces and parentheses as `-` (`Aurora-Linux--linux-aurora-`).
+
+Both one-shots go through `aurora-ubootvar`, which rebuilds the store with every other variable, its padding
+and its CRC unchanged, reads it back, and renames it over the original.
+
+## Proven so far (J413, Limine 12.11.3, U-Boot 2026.07 Stage 2)
+
+- Limine boots the ESP copies with the handed-over devicetree; a `dtb_path` entry does not.
+- The menu keyboard works under U-Boot; `LoaderEntryOneShot` selects an entry once.
+- U-Boot's `BootNext` to a short-form `File()` path starts Limine with GRUB not involved; the store editor
+  round-trips U-Boot's file byte-identical.
+- Not yet run on hardware: the packaged scripts themselves, and Limine in `EFI/BOOT/BOOTAA64.EFI` permanently.
+
+## Later
+
+- Automatic migration from the package once rows on more Macs pass; then GRUB is removed a release later.
+- Image builds that install Limine directly.
+- fedora-aurora and nixos-aurora get the same layout, each in its own PR.
