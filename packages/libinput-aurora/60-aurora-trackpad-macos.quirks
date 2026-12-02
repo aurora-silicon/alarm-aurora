@@ -1,0 +1,10 @@
+# Enable macOS-matched parametric pointer/scroll acceleration, click-jitter
+# pinning, and calibrated edge palm zones on Apple MTP Force Touch trackpads.
+# Intentionally leaves AttrPalmSizeThreshold untouched so per-controller rules
+# in 60-aurora-trackpad-palms.quirks keep taking precedence.
+[Apple MTP Trackpad macOS Feel]
+MatchUdevType=touchpad
+MatchName=Apple*MTP*
+MatchVendor=0x05AC
+ModelAppleTouchpad=1
+ModelAppleMacOSTrackpad=1

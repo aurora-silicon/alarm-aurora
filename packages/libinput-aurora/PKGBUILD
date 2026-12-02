@@ -1,0 +1,106 @@
+# Arch's libinput 1.32.0 recipe with one Aurora patch: parametric pointer and
+# two-finger scroll acceleration, kinetic decay, click-jitter pinning, and
+# calibrated edge palm zones for Apple MTP Force Touch trackpads.
+pkgbase=libinput-aurora
+pkgname=('libinput-aurora' 'libinput-tools-aurora')
+_tag=1.32.0
+pkgver=${_tag}.aurora1
+pkgrel=1
+pkgdesc='Input device management and event handling library (with Apple MTP trackpad feel)'
+url='https://wayland.freedesktop.org/libinput/doc/latest/'
+arch=(aarch64)
+license=(MIT)
+depends=(
+  glibc
+  libevdev
+  lua
+  mtdev
+  systemd-libs
+)
+makedepends=(
+  check
+  doxygen
+  git
+  graphviz
+  gtk4
+  libwacom
+  meson
+  wayland-protocols
+)
+source=(
+  "https://gitlab.freedesktop.org/libinput/libinput/-/archive/${_tag}/libinput-${_tag}.tar.gz"
+  0001-touchpad-add-apple-mtp-macos-acceleration-and-feel.patch
+  60-aurora-trackpad-macos.quirks
+)
+sha512sums=(
+  '62658cfb8626ba653127e711ec69f7209451aa679e585152f99eef014bb8598fd52eaffedeefbb97ab8ea401322ce7549c7a701f52cf9ed83db564a80ec29ba5'
+  'd7e1481d1ca019f2dddaf8bd33bdc713724c37190e1f806e254064cac2ee0b764939a36ba4080a4d71b7651d745a57cac2891c598a01a09be11da552c3ea01a0'
+  '93042cc5f298d0bf4ef760b94d7143754d27b0a32d3a3973a3d237e7e19ac86e49da75e33b0af79ed08216cb06a7f1014cefc8b092fc7430a86272c96add136c'
+)
+
+prepare() {
+  cd "libinput-${_tag}"
+  patch -Np1 -i ../0001-touchpad-add-apple-mtp-macos-acceleration-and-feel.patch
+}
+
+build() {
+  arch-meson "libinput-${_tag}" build \
+    -Ddebug-gui=false \
+    -Ddocumentation=false \
+    -Dtests=true \
+    -Dinstall-tests=false
+  meson compile -C build
+}
+
+check() {
+  meson test -C build --print-errorlogs \
+    leftover-rules \
+    validate-quirks \
+    tools-builddir-lookup \
+    symbols-leak-test \
+    test-library-version \
+    test-utils \
+    libinput-test-deviceless
+  ./build/libinput-quirks validate --data-dir="$srcdir/libinput-${_tag}/quirks"
+}
+
+package_libinput-aurora() {
+  provides=("libinput=${_tag}")
+  conflicts=(libinput)
+  replaces=(libinput)
+  optdepends=(
+    'gtk4: libinput debug-gui'
+    'python-pyudev: libinput measure'
+    'python-libevdev: libinput measure'
+    'python-yaml: used by various tools'
+  )
+
+  meson install -C build --destdir "$pkgdir"
+  install -Dm0644 "$srcdir/60-aurora-trackpad-macos.quirks" \
+    "$pkgdir/usr/share/libinput/60-aurora-trackpad-macos.quirks"
+  install -Dm0644 "libinput-${_tag}/COPYING" \
+    "$pkgdir/usr/share/licenses/$pkgname/COPYING"
+
+  # Split tools into libinput-tools-aurora (matches Arch Linux packaging)
+  mkdir -p "$srcdir/tools-pkg/usr/bin" "$srcdir/tools-pkg/usr/lib/libinput" "$srcdir/tools-pkg/usr/share/man/man1"
+  mv "$pkgdir/usr/bin/libinput" "$srcdir/tools-pkg/usr/bin/"
+  mv "$pkgdir/usr/lib/libinput/"libinput-* "$srcdir/tools-pkg/usr/lib/libinput/"
+  mv "$pkgdir/usr/share/man/man1/"libinput*.1 "$srcdir/tools-pkg/usr/share/man/man1/"
+}
+
+package_libinput-tools-aurora() {
+  pkgdesc='libinput command-line tools (Aurora)'
+  depends=(
+    glibc
+    libevdev
+    "libinput-aurora=${pkgver}-${pkgrel}"
+    systemd-libs
+  )
+  provides=("libinput-tools=${_tag}")
+  conflicts=(libinput-tools)
+  replaces=(libinput-tools)
+
+  cp -r --no-preserve=ownership "$srcdir/tools-pkg/usr" "$pkgdir/"
+  install -Dm0644 "libinput-${_tag}/COPYING" \
+    "$pkgdir/usr/share/licenses/$pkgname/COPYING"
+}

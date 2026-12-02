@@ -1,0 +1,1183 @@
+diff -ruN a/meson.build b/meson.build
+--- a/meson.build	2026-09-17 04:22:22.000000000 +0000
++++ b/meson.build	2026-12-02 07:28:00.991490912 +0000
+@@ -370,6 +370,7 @@
+ 		'src/filter-low-dpi.c',
+ 		'src/filter-mouse.c',
+ 		'src/filter-touchpad.c',
++		'src/filter-touchpad-macos.c',
+ 		'src/filter-touchpad-flat.c',
+ 		'src/filter-touchpad-x230.c',
+ 		'src/filter-tablet.c',
+diff -ruN a/src/evdev-mt-touchpad.c b/src/evdev-mt-touchpad.c
+--- a/src/evdev-mt-touchpad.c	2026-09-17 04:22:22.000000000 +0000
++++ b/src/evdev-mt-touchpad.c	2026-12-02 07:28:01.029436374 +0000
+@@ -187,6 +187,9 @@
+ 	int dx, dy;
+ 	const struct device_coords *prev_point;
+ 
++	if (tp->is_apple_macos)
++		return;
++
+ 	if (tp->nfingers_down != 1 || tp->nfingers_down != tp->old_nfingers_down)
+ 		return;
+ 
+@@ -371,6 +374,11 @@
+ 	t->speed.exceeded_count = 0;
+ 	t->dwt.cumulative_distance_mm = 0.0;
+ 	t->dwt.distance_exceeded = false;
++	t->macos.last_pressure = t->pressure;
++	t->macos.pressure_pinned = false;
++	t->macos.pressure_pin_until = usec_from_uint64_t(0);
++	t->macos.initial_point = t->point;
++	t->macos.broke_deadzone = false;
+ 	assert(tp->nfingers_down >= 1);
+ 	tp->hysteresis.last_motion_time = time;
+ }
+@@ -764,8 +772,8 @@
+ 
+ 	mm = evdev_device_unit_delta_to_mm(tp->device, &delta);
+ 
+-	/* 1.5mm movement -> unpin */
+-	if (hypot(mm.x, mm.y) >= 1.5) {
++	/* Apple MTP Force Touch uses a crisp 1.0mm unpin breakaway for effortless click-drag */
++	if (hypot(mm.x, mm.y) >= (tp->is_apple_macos ? 1.0 : 1.5)) {
+ 		t->pinned.is_pinned = false;
+ 		return;
+ 	}
+@@ -779,9 +787,47 @@
+ 	tp_for_each_touch(tp, t) {
+ 		t->pinned.is_pinned = true;
+ 		t->pinned.center = t->point;
++		t->macos.pressure_pinned = false;
+ 	}
+ }
+ 
++/*
++ * macOS JitterNoClick (Trackpad Jitter Milliseconds = 192):
++ * On Force Touch trackpads, finger flattening during pressure ramp-up (before
++ * the physical haptic click threshold at pressure ~120) or right after release
++ * causes subtle cursor drift. Pin stationary touches during rapid pressure
++ * ramp-up and immediately release on deliberate drag (>=1.5mm) or timeout.
++ */
++static void
++tp_macos_handle_click_jitter(struct tp_dispatch *tp, struct tp_touch *t, usec_t time)
++{
++	int dp;
++
++	if (!tp->is_apple_macos)
++		return;
++
++	if (t->macos.pressure_pinned) {
++		if (!t->pinned.is_pinned ||
++		    usec_cmp(time, t->macos.pressure_pin_until) >= 0 ||
++		    (!tp->buttons.state && t->pressure < 60)) {
++			t->macos.pressure_pinned = false;
++			t->pinned.is_pinned = false;
++		}
++	} else if (tp->nfingers_down == 1 && !tp->buttons.state &&
++		   t->state == TOUCH_UPDATE && !t->pinned.is_pinned) {
++		dp = t->pressure - t->macos.last_pressure;
++		if (t->pressure >= 75 && dp >= 18 && t->speed.last_speed < 35.0) {
++			t->pinned.is_pinned = true;
++			t->pinned.center = t->point;
++			t->macos.pressure_pinned = true;
++			t->macos.pressure_pin_until =
++				usec_add(time, usec_from_millis(192));
++		}
++	}
++
++	t->macos.last_pressure = t->pressure;
++}
++
+ bool
+ tp_touch_active(const struct tp_dispatch *tp, const struct tp_touch *t)
+ {
+@@ -1725,6 +1771,7 @@
+ 		tp_calculate_motion_speed(tp, t, time);
+ 
+ 		tp_unpin_finger(tp, t);
++		tp_macos_handle_click_jitter(tp, t, time);
+ 
+ 		if (t->state == TOUCH_BEGIN) {
+ 			have_new_touch = true;
+@@ -1732,6 +1779,10 @@
+ 		}
+ 	}
+ 
++	if (tp->is_apple_macos &&
++	    (have_new_touch || (tp->queued & TOUCHPAD_EVENT_BUTTON_PRESS)))
++		tp_scroll_momentum_stop(tp, time);
++
+ 	if (tp->thumb.detect_thumbs && have_new_touch && tp->nfingers_down >= 2)
+ 		tp_thumb_update_multifinger(tp);
+ 
+@@ -1751,6 +1802,19 @@
+ 	if ((tp->queued & TOUCHPAD_EVENT_BUTTON_PRESS) && tp->buttons.is_clickpad)
+ 		tp_pin_fingers(tp);
+ 
++	if (tp->is_apple_macos && (tp->queued & TOUCHPAD_EVENT_BUTTON_RELEASE) &&
++	    tp->buttons.is_clickpad) {
++		tp_for_each_touch(tp, t) {
++			if (t->state == TOUCH_BEGIN || t->state == TOUCH_UPDATE) {
++				t->pinned.is_pinned = true;
++				t->pinned.center = t->point;
++				t->macos.pressure_pinned = true;
++				t->macos.pressure_pin_until =
++					usec_add(time, usec_from_millis(120));
++			}
++		}
++	}
++
+ 	tp_gesture_update_finger_state(tp, time);
+ }
+ 
+@@ -2002,6 +2066,7 @@
+ 	libinput_timer_destroy(&tp->gesture.hold_timer);
+ 	libinput_timer_destroy(&tp->gesture.drag_3fg_timer);
+ 	libinput_timer_destroy(&tp->gesture.drag_3fg_or_swipe_timer);
++	libinput_timer_destroy(&tp->scroll.momentum.timer);
+ 	free(tp->touches);
+ 	free(tp);
+ }
+@@ -2031,6 +2096,7 @@
+ 	 * Then reset thumb state.
+ 	 *
+ 	 */
++	tp_scroll_momentum_stop(tp, now);
+ 	tp_release_all_buttons(tp, now);
+ 	tp_release_all_taps(tp, now);
+ 
+@@ -2313,6 +2379,9 @@
+ 	if (tp_key_ignore_for_dwt(key))
+ 		return;
+ 
++	if (tp->is_apple_macos && tp->scroll.momentum.active)
++		tp_scroll_momentum_stop(tp, time);
++
+ 	/* modifier keys don't trigger disable-while-typing so things like
+ 	 * ctrl+zoom or ctrl+click are possible.
+ 	 * The exception is shift which we don't trigger DWT for on its own
+@@ -3065,6 +3134,9 @@
+ 		filter = create_pointer_accelerator_filter_touchpad_flat(dpi);
+ 	} else if (which == LIBINPUT_CONFIG_ACCEL_PROFILE_CUSTOM) {
+ 		filter = create_custom_accelerator_filter();
++	} else if (tp->is_apple_macos) {
++		filter = create_pointer_accelerator_filter_apple_macos(dpi,
++								       (double)res_x);
+ 	} else if (evdev_device_has_model_quirk(device, QUIRK_MODEL_LENOVO_X230) ||
+ 		   tp->device->model_flags & EVDEV_MODEL_LENOVO_X220_TOUCHPAD_FW81) {
+ 		filter = create_pointer_accelerator_filter_lenovo_x230(dpi, use_v_avg);
+@@ -3256,7 +3328,7 @@
+ 
+ 	/* In mm for touchpads with valid resolution, see tp_init_accel() */
+ 	tp->device->scroll.threshold = 0.0;
+-	tp->device->scroll.direction_lock_threshold = 5.0;
++	tp->device->scroll.direction_lock_threshold = tp->is_apple_macos ? 1.8 : 5.0;
+ }
+ 
+ static int
+@@ -3462,7 +3534,9 @@
+ 	tp->dwt.config.get_timeout = tp_dwt_config_get_timeout;
+ 	tp->dwt.config.get_default_timeout = tp_dwt_config_get_default_timeout;
+ 	tp->dwt.dwt_enabled = tp_dwt_default_enabled(tp);
+-	tp->dwt.timeout = tp_dwt_config_get_default_timeout(&device->base);
++	tp->dwt.timeout = tp->is_apple_macos
++				  ? usec_from_millis(450)
++				  : tp_dwt_config_get_default_timeout(&device->base);
+ 	device->base.config.dwt = &tp->dwt.config;
+ }
+ 
+@@ -3496,8 +3570,10 @@
+ 	    !tp_is_tpkb_combo_below(device))
+ 		return;
+ 
+-	/* Edge palm detection hurts more than it helps on Apple touchpads. */
+-	if (evdev_device_has_model_quirk(device, QUIRK_MODEL_APPLE_TOUCHPAD))
++	/* Edge palm detection hurts more than it helps on older Apple touchpads,
++	 * but Apple MTP Force Touch trackpads use calibrated side/top palm edges. */
++	if (evdev_device_has_model_quirk(device, QUIRK_MODEL_APPLE_TOUCHPAD) &&
++	    !tp->is_apple_macos)
+ 		return;
+ 
+ 	evdev_device_get_size(device, &width, &height);
+@@ -3507,18 +3583,19 @@
+ 	if (width < 70.0)
+ 		return;
+ 
+-	/* palm edges are 8% of the width on each side */
+-	mm.x = min(8, width * 0.08);
++	/* palm edges: 12mm sides / 7mm top on Apple MTP trackpads,
++	 * 8% sides / 5% top on generic touchpads */
++	double side_mm = tp->is_apple_macos ? 12.0 : min(8, width * 0.08);
++	mm.x = side_mm;
+ 	edges = evdev_device_mm_to_units(device, &mm);
+ 	tp->palm.left_edge = edges.x;
+ 
+-	mm.x = width - min(8, width * 0.08);
++	mm.x = width - side_mm;
+ 	edges = evdev_device_mm_to_units(device, &mm);
+ 	tp->palm.right_edge = edges.x;
+ 
+ 	if (!tp->buttons.has_topbuttons && height > 55) {
+-		/* top edge is 5% of the height */
+-		mm.y = height * 0.05;
++		mm.y = tp->is_apple_macos ? 7.0 : (height * 0.05);
+ 		edges = evdev_device_mm_to_units(device, &mm);
+ 		tp->palm.upper_edge = edges.y;
+ 	}
+@@ -3706,6 +3783,15 @@
+ 	const struct input_absinfo *ax = tp->device->abs.absinfo_x,
+ 				   *ay = tp->device->abs.absinfo_y;
+ 
++	if (tp->is_apple_macos) {
++		/* macOS JitterNoMove: subtle ~0.08mm micro-deadzone eliminates
++		 * resting-finger cursor jitter without sticky breakaway feel. */
++		tp->hysteresis.margin.x = max(1, ax->resolution / 12);
++		tp->hysteresis.margin.y = max(1, ay->resolution / 12);
++		tp->hysteresis.enabled = true;
++		return;
++	}
++
+ 	if (ax->fuzz)
+ 		xmargin = ax->fuzz;
+ 	else
+@@ -3871,6 +3957,9 @@
+ 	   to when needed*/
+ 	device->dpi = device->abs.absinfo_x->resolution * 25.4;
+ 
++	tp->is_apple_macos =
++		evdev_device_has_model_quirk(device, QUIRK_MODEL_APPLE_MACOS_TRACKPAD);
++
+ 	tp_init_hysteresis(tp);
+ 
+ 	if (!tp_init_accel(tp, LIBINPUT_CONFIG_ACCEL_PROFILE_ADAPTIVE))
+diff -ruN a/src/evdev-mt-touchpad-gestures.c b/src/evdev-mt-touchpad-gestures.c
+--- a/src/evdev-mt-touchpad-gestures.c	2026-09-17 04:22:22.000000000 +0000
++++ b/src/evdev-mt-touchpad-gestures.c	2026-12-02 07:28:01.030426704 +0000
+@@ -162,6 +162,9 @@
+ 	tp->scroll.duration.v = usec_from_uint64_t(0);
+ 	tp->scroll.vector = zero;
+ 	tp->scroll.time_prev = usec_from_uint64_t(0);
++	tp->scroll.momentum.vx = 0.0;
++	tp->scroll.momentum.vy = 0.0;
++	tp->scroll.momentum.has_velocity = false;
+ }
+ 
+ static inline struct device_float_coords
+@@ -216,6 +219,21 @@
+ {
+ 	struct device_float_coords raw;
+ 
++	if (tp->is_apple_macos && tp->nfingers_down == 1 && !tp->buttons.state) {
++		struct tp_touch *t = tp->gesture.touches[0];
++		if (t && !t->macos.broke_deadzone) {
++			struct device_coords d = {
++				.x = abs(t->point.x - t->macos.initial_point.x),
++				.y = abs(t->point.y - t->macos.initial_point.y),
++			};
++			struct phys_coords mm =
++				evdev_device_unit_delta_to_mm(tp->device, &d);
++			if (hypot(mm.x, mm.y) < 0.25)
++				return;
++			t->macos.broke_deadzone = true;
++		}
++	}
++
+ 	if (tp_has_pending_pointer_motion(tp, time, &raw)) {
+ 		struct normalized_coords delta = tp_filter_motion(tp, &raw, time);
+ 		struct device_float_coords unaccel;
+@@ -846,13 +864,147 @@
+ }
+ 
+ static void
++tp_scroll_momentum_timeout(usec_t now, void *data)
++{
++	struct tp_dispatch *tp = data;
++	struct normalized_coords delta;
++	double dt_s, decay;
++
++	if (!tp->scroll.momentum.active)
++		return;
++
++	dt_s = usec_as_uint64_t(usec_delta(now, tp->scroll.momentum.last_tick_time)) /
++	       1000000.0;
++	tp->scroll.momentum.last_tick_time = now;
++
++	if (dt_s < 0.002)
++		dt_s = 0.008333;
++	else if (dt_s > 0.05)
++		dt_s = 0.05;
++
++	delta.x = tp->scroll.momentum.vx * dt_s;
++	delta.y = tp->scroll.momentum.vy * dt_s;
++
++	/* macOS TrackpadMomentumScroll controlled exponential decay (tau = 0.26s)
++	 * settling smoothly to <6 u/s (~0.05 u/frame) so Wayland clients (Firefox/Qt)
++	 * never stack a duplicate second kinetic scroll on axis_stop. */
++	decay = exp(-dt_s / 0.26);
++	tp->scroll.momentum.vx *= decay;
++	tp->scroll.momentum.vy *= decay;
++
++	if (hypot(tp->scroll.momentum.vx, tp->scroll.momentum.vy) < 6.0) {
++		tp_scroll_momentum_stop(tp, now);
++		return;
++	}
++
++	evdev_post_scroll(tp->device,
++			  now,
++			  LIBINPUT_POINTER_AXIS_SOURCE_FINGER,
++			  &delta);
++
++	libinput_timer_set(&tp->scroll.momentum.timer,
++			   usec_add(now, usec_from_uint64_t(8333)));
++}
++
++void
++tp_scroll_momentum_stop(struct tp_dispatch *tp, usec_t time)
++{
++	libinput_timer_cancel(&tp->scroll.momentum.timer);
++	tp->scroll.momentum.vx = 0.0;
++	tp->scroll.momentum.vy = 0.0;
++	tp->scroll.momentum.has_velocity = false;
++
++	if (tp->scroll.momentum.active) {
++		tp->scroll.momentum.active = false;
++		evdev_stop_scroll(tp->device,
++				  time,
++				  LIBINPUT_POINTER_AXIS_SOURCE_FINGER);
++	}
++}
++
++static void
++tp_gesture_finish_twofinger_scroll(struct tp_dispatch *tp,
++				   usec_t time,
++				   bool allow_momentum)
++{
++	if (tp->scroll.method != LIBINPUT_CONFIG_SCROLL_2FG)
++		return;
++
++	if (tp->is_apple_macos && allow_momentum && tp->scroll.momentum.has_velocity &&
++	    tp->device->scroll.direction != 0) {
++		uint64_t since_us = usec_as_uint64_t(
++			usec_delta(time, tp->scroll.momentum.last_scroll_time));
++		double vx = (tp->device->scroll.direction &
++			     bit(LIBINPUT_POINTER_AXIS_SCROLL_HORIZONTAL))
++				    ? tp->scroll.momentum.vx
++				    : 0.0;
++		double vy = (tp->device->scroll.direction &
++			     bit(LIBINPUT_POINTER_AXIS_SCROLL_VERTICAL))
++				    ? tp->scroll.momentum.vy
++				    : 0.0;
++		double speed = hypot(vx, vy);
++
++		if (since_us <= 45000 && speed >= 22.0) {
++			/* Gentle macOS HIDScrollCount consecutive-flick boost (up to 1.45x
++			 * within 500ms), capped cleanly at 900 Wayland units/s so browsers
++			 * and Qt apps (Kate) stay crisp and never launch into orbit. */
++			int sx = (vx > 10.0) ? 1 : (vx < -10.0 ? -1 : 0);
++			int sy = (vy > 10.0) ? 1 : (vy < -10.0 ? -1 : 0);
++			uint64_t between_us = usec_as_uint64_t(
++				usec_delta(time, tp->scroll.momentum.last_flick_time));
++			bool same_dir =
++				(sy != 0 && sy == tp->scroll.momentum.last_flick_sign_y) ||
++				(sx != 0 && sx == tp->scroll.momentum.last_flick_sign_x);
++
++			if (between_us <= 500000 && same_dir) {
++				if (tp->scroll.momentum.consecutive_flicks < 3)
++					tp->scroll.momentum.consecutive_flicks++;
++			} else {
++				tp->scroll.momentum.consecutive_flicks = 0;
++			}
++			tp->scroll.momentum.last_flick_time = time;
++			tp->scroll.momentum.last_flick_sign_x = sx;
++			tp->scroll.momentum.last_flick_sign_y = sy;
++
++			double flick_boost =
++				1.0 + 0.15 * (double)tp->scroll.momentum.consecutive_flicks;
++			if (flick_boost > 1.45)
++				flick_boost = 1.45;
++			vx *= flick_boost;
++			vy *= flick_boost;
++			speed = hypot(vx, vy);
++
++			if (speed > 900.0) {
++				double s = 900.0 / speed;
++				vx *= s;
++				vy *= s;
++			}
++			tp->scroll.momentum.vx = vx;
++			tp->scroll.momentum.vy = vy;
++			tp->scroll.momentum.active = true;
++			tp->scroll.momentum.last_tick_time = time;
++			libinput_timer_set(&tp->scroll.momentum.timer,
++					   usec_add(time, usec_from_uint64_t(8333)));
++			return;
++		}
++	}
++
++	tp_scroll_momentum_stop(tp, time);
++	evdev_stop_scroll(tp->device, time, LIBINPUT_POINTER_AXIS_SOURCE_FINGER);
++}
++
++static void
+ tp_gesture_handle_event_on_state_scroll(struct tp_dispatch *tp,
+ 					enum gesture_event event,
+ 					usec_t time)
+ {
+ 	switch (event) {
+-	case GESTURE_EVENT_RESET:
+ 	case GESTURE_EVENT_END:
++		tp_gesture_finish_twofinger_scroll(tp, time, true);
++		libinput_timer_cancel(&tp->gesture.hold_timer);
++		tp->gesture.state = GESTURE_STATE_NONE;
++		break;
++	case GESTURE_EVENT_RESET:
+ 	case GESTURE_EVENT_CANCEL:
+ 		tp_gesture_stop_twofinger_scroll(tp, time);
+ 		libinput_timer_cancel(&tp->gesture.hold_timer);
+@@ -1736,6 +1888,39 @@
+ 			  time,
+ 			  LIBINPUT_POINTER_AXIS_SOURCE_FINGER,
+ 			  &delta);
++
++	if (tp->is_apple_macos) {
++		double dt_s = 0.0;
++		if (tp->scroll.momentum.has_velocity) {
++			dt_s = usec_as_uint64_t(
++				       usec_delta(time,
++						  tp->scroll.momentum.last_scroll_time)) /
++			       1000000.0;
++		}
++		if (!tp->scroll.momentum.has_velocity || dt_s <= 0.0 || dt_s > 0.06) {
++			const double dt_nom = 1.0 / 120.0;
++			tp->scroll.momentum.vx = delta.x / dt_nom;
++			tp->scroll.momentum.vy = delta.y / dt_nom;
++			tp->scroll.momentum.has_velocity = true;
++		} else {
++			double dt_eff = (dt_s < (1.0 / 240.0)) ? (1.0 / 240.0) : dt_s;
++			double ivx = delta.x / dt_eff;
++			double ivy = delta.y / dt_eff;
++
++			if (ivx * tp->scroll.momentum.vx < 0.0)
++				tp->scroll.momentum.vx = ivx;
++			else
++				tp->scroll.momentum.vx =
++					0.45 * ivx + 0.55 * tp->scroll.momentum.vx;
++
++			if (ivy * tp->scroll.momentum.vy < 0.0)
++				tp->scroll.momentum.vy = ivy;
++			else
++				tp->scroll.momentum.vy =
++					0.45 * ivy + 0.55 * tp->scroll.momentum.vy;
++		}
++		tp->scroll.momentum.last_scroll_time = time;
++	}
+ }
+ 
+ static void
+@@ -2084,6 +2269,7 @@
+ 	if (tp->scroll.method != LIBINPUT_CONFIG_SCROLL_2FG)
+ 		return;
+ 
++	tp_scroll_momentum_stop(tp, time);
+ 	evdev_stop_scroll(tp->device, time, LIBINPUT_POINTER_AXIS_SOURCE_FINGER);
+ }
+ 
+@@ -2479,6 +2665,16 @@
+ 			    timer_name,
+ 			    tp_gesture_3fg_drag_or_swipe_timeout,
+ 			    tp);
++
++	snprintf(timer_name,
++		 sizeof(timer_name),
++		 "%s scroll_momentum",
++		 evdev_device_get_sysname(tp->device));
++	libinput_timer_init(&tp->scroll.momentum.timer,
++			    tp_libinput_context(tp),
++			    timer_name,
++			    tp_scroll_momentum_timeout,
++			    tp);
+ }
+ 
+ void
+@@ -2488,4 +2684,6 @@
+ 	libinput_timer_cancel(&tp->gesture.hold_timer);
+ 	libinput_timer_cancel(&tp->gesture.drag_3fg_timer);
+ 	libinput_timer_cancel(&tp->gesture.drag_3fg_or_swipe_timer);
++	libinput_timer_cancel(&tp->scroll.momentum.timer);
++	tp->scroll.momentum.active = false;
+ }
+diff -ruN a/src/evdev-mt-touchpad.h b/src/evdev-mt-touchpad.h
+--- a/src/evdev-mt-touchpad.h	2026-09-17 04:22:22.000000000 +0000
++++ b/src/evdev-mt-touchpad.h	2026-12-02 07:28:01.030815957 +0000
+@@ -246,6 +246,14 @@
+ 		struct device_coords center;
+ 	} pinned;
+ 
++	struct {
++		int last_pressure;
++		usec_t pressure_pin_until;
++		bool pressure_pinned;
++		struct device_coords initial_point;
++		bool broke_deadzone;
++	} macos;
++
+ 	/* Software-button state and timeout if applicable */
+ 	struct {
+ 		enum button_state state;
+@@ -454,8 +462,25 @@
+ 			int32_t dead_zone_radius_sq;   /* squared distance, device units
+ 							*/
+ 		} circular;
++
++		struct {
++			struct libinput_timer timer;
++			bool active;
++			double vx; /* logical px / s */
++			double vy; /* logical px / s */
++			usec_t last_scroll_time;
++			usec_t last_tick_time;
++			bool has_velocity;
++			/* Consecutive-flick momentum boost */
++			unsigned int consecutive_flicks;
++			usec_t last_flick_time;
++			int last_flick_sign_x;
++			int last_flick_sign_y;
++		} momentum;
+ 	} scroll;
+ 
++	bool is_apple_macos;
++
+ 	enum touchpad_event queued;
+ 
+ 	struct {
+@@ -803,6 +828,9 @@
+ tp_gesture_stop_twofinger_scroll(struct tp_dispatch *tp, usec_t time);
+ 
+ void
++tp_scroll_momentum_stop(struct tp_dispatch *tp, usec_t time);
++
++void
+ tp_gesture_tap_timeout(struct tp_dispatch *tp, usec_t time);
+ 
+ void
+diff -ruN a/src/filter.h b/src/filter.h
+--- a/src/filter.h	2026-09-17 04:22:22.000000000 +0000
++++ b/src/filter.h	2026-12-02 07:28:01.031090948 +0000
+@@ -155,6 +155,9 @@
+ 					   bool use_velocity_averaging);
+ 
+ struct motion_filter *
++create_pointer_accelerator_filter_apple_macos(int dpi, double xres_upmm);
++
++struct motion_filter *
+ create_pointer_accelerator_filter_touchpad_flat(int dpi);
+ 
+ struct motion_filter *
+diff -ruN a/src/filter-touchpad-macos.c b/src/filter-touchpad-macos.c
+--- a/src/filter-touchpad-macos.c	1970-01-01 00:00:00.000000000 +0000
++++ b/src/filter-touchpad-macos.c	2026-12-02 07:28:01.031528004 +0000
+@@ -0,0 +1,579 @@
++/*
++ * Apple MTP Trackpad Parametric Pointer & Scroll Filter
++ *
++ * Clean-room parametric pointer and two-finger scroll acceleration filter
++ * for Apple MTP Force Touch trackpads, parameterized from public ioreg
++ * curve and resolution measurements (400 CPI, 120 Hz nominal report rate).
++ *
++ * MIT License (matching libinput)
++ */
++
++#include "config.h"
++
++#include <assert.h>
++#include <math.h>
++#include <stdbool.h>
++#include <stdint.h>
++#include <stdlib.h>
++#include <string.h>
++
++#include "filter-private.h"
++#include "filter.h"
++#include "libinput-util.h"
++
++#define FIXED_TO_DOUBLE(x) ((double)(x) / 65536.0)
++
++/* Nominal screen/frame reference constants (96 PPI / 67 Hz reference base) */
++#define APPLE_FRAME_RATE                67.0
++#define APPLE_SCREEN_RESOLUTION         96.0
++#define APPLE_CURSOR_SCALE              (APPLE_SCREEN_RESOLUTION / APPLE_FRAME_RATE)
++
++/* Apple MTP trackpad nominal resolution and report-rate constants (ioreg) */
++#define APPLE_MTP_POINTER_RESOLUTION   400.0  /* HIDPointerResolution = 26214400 / 65536 */
++#define APPLE_MTP_POINTER_REPORT_RATE  120.0  /* HIDPointerReportRate = 120 Hz */
++#define APPLE_MTP_POINTER_DEFAULT_IDX  FIXED_TO_DOUBLE(45056) /* 0.6875 */
++
++#define APPLE_MTP_SCROLL_RESOLUTION    400.0  /* HIDScrollResolution = 26214400 / 65536 */
++#define APPLE_MTP_SCROLL_REPORT_RATE   120.0  /* Native 120 Hz MTP report rate */
++#define APPLE_MTP_SCROLL_DEFAULT_IDX   FIXED_TO_DOUBLE(20480) /* 0.3125 */
++/* Wayland wl_pointer.axis uses 15.0 units per wheel detent (~50-60 pt in browsers/Qt),
++ * i.e. 1 Wayland scroll unit ~ 3.5 Apple logical points. */
++#define APPLE_SCROLL_TO_WAYLAND         0.28
++
++/* Two-finger scroll sliding-window velocity estimator constants */
++#define SCROLL_EVENT_AVERAGE_LENGTH     9
++#define SCROLL_CLEAR_THRESHOLD_MS       500.0
++#define SCROLL_EVENT_THRESHOLD_MS       150.0
++#define SCROLL_MULTIPLIER_A             FIXED_TO_DOUBLE(0x00000002)
++#define SCROLL_MULTIPLIER_B             FIXED_TO_DOUBLE(0x000003bb)
++#define SCROLL_MULTIPLIER_C             FIXED_TO_DOUBLE(0x00018041)
++
++struct apple_accel_curve {
++	double index;
++	double gain_linear;
++	double gain_parabolic;
++	double gain_cubic;
++	double gain_quartic;
++	double tangent_speed_linear;
++	double tangent_speed_parabolic_root;
++};
++
++struct apple_parametric_state {
++	struct apple_accel_curve curve;
++	double tangent[2];
++	double m[2];
++	double b[2];
++	double resolution;
++	double rate;
++};
++
++struct apple_scroll_event {
++	double delta_time_ms;
++	double scroll_counts;
++};
++
++struct apple_scroll_axis {
++	struct apple_scroll_event events[SCROLL_EVENT_AVERAGE_LENGTH];
++	int head;
++	int tail;
++	bool direction;
++	usec_t last_timestamp;
++	bool initialized;
++};
++
++#define PTR_VEL_WINDOW_SIZE 3
++
++struct apple_ptr_sample {
++	double dx;
++	double dy;
++	usec_t time;
++};
++
++struct apple_macos_accelerator {
++	struct motion_filter base;
++
++	int dpi;
++	double xres_upmm; /* device units per mm along x-axis */
++
++	/* Pointer acceleration state (3-frame sliding velocity window, 0ms pos lag) */
++	struct apple_parametric_state ptr_param;
++	struct apple_ptr_sample ptr_hist[PTR_VEL_WINDOW_SIZE];
++	size_t ptr_hist_count;
++	size_t ptr_hist_head;
++	usec_t ptr_last_time;
++	double ptr_prev_dx;
++	double ptr_prev_dy;
++	bool ptr_has_prev;
++
++	/* Scroll acceleration state (0 = X, 1 = Y) */
++	struct apple_parametric_state scroll_param;
++	struct apple_scroll_axis scroll_axis[2];
++};
++
++/*
++ * 10-tier parametric pointer acceleration curves measured via ioreg on Apple MTP.
++ */
++static const struct apple_accel_curve apple_mtp_pointer_curves[] = {
++	{ FIXED_TO_DOUBLE(0),      FIXED_TO_DOUBLE(65536), FIXED_TO_DOUBLE(0),      FIXED_TO_DOUBLE(0),     0.0, FIXED_TO_DOUBLE(484966), FIXED_TO_DOUBLE(1376256) },
++	{ FIXED_TO_DOUBLE(8192),   FIXED_TO_DOUBLE(64881), FIXED_TO_DOUBLE(32768),  FIXED_TO_DOUBLE(5243),  0.0, FIXED_TO_DOUBLE(478413), FIXED_TO_DOUBLE(1310720) },
++	{ FIXED_TO_DOUBLE(32768),  FIXED_TO_DOUBLE(64225), FIXED_TO_DOUBLE(43254),  FIXED_TO_DOUBLE(6554),  0.0, FIXED_TO_DOUBLE(471859), FIXED_TO_DOUBLE(1245184) },
++	{ FIXED_TO_DOUBLE(45056),  FIXED_TO_DOUBLE(62915), FIXED_TO_DOUBLE(54395),  FIXED_TO_DOUBLE(7864),  0.0, FIXED_TO_DOUBLE(465306), FIXED_TO_DOUBLE(1179648) },
++	{ FIXED_TO_DOUBLE(57344),  FIXED_TO_DOUBLE(61604), FIXED_TO_DOUBLE(65536),  FIXED_TO_DOUBLE(9830),  0.0, FIXED_TO_DOUBLE(458752), FIXED_TO_DOUBLE(1114112) },
++	{ FIXED_TO_DOUBLE(65536),  FIXED_TO_DOUBLE(60293), FIXED_TO_DOUBLE(75366),  FIXED_TO_DOUBLE(11796), 0.0, FIXED_TO_DOUBLE(458752), FIXED_TO_DOUBLE(1048576) },
++	{ FIXED_TO_DOUBLE(98304),  FIXED_TO_DOUBLE(58327), FIXED_TO_DOUBLE(85197),  FIXED_TO_DOUBLE(13763), 0.0, FIXED_TO_DOUBLE(458752), FIXED_TO_DOUBLE(983040)  },
++	{ FIXED_TO_DOUBLE(131072), FIXED_TO_DOUBLE(56361), FIXED_TO_DOUBLE(95027),  FIXED_TO_DOUBLE(15729), 0.0, FIXED_TO_DOUBLE(458752), FIXED_TO_DOUBLE(917504)  },
++	{ FIXED_TO_DOUBLE(163840), FIXED_TO_DOUBLE(54395), FIXED_TO_DOUBLE(108790), FIXED_TO_DOUBLE(18350), 0.0, FIXED_TO_DOUBLE(458752), FIXED_TO_DOUBLE(851968)  },
++	{ FIXED_TO_DOUBLE(196608), FIXED_TO_DOUBLE(65536), FIXED_TO_DOUBLE(123208), FIXED_TO_DOUBLE(23593), 0.0, FIXED_TO_DOUBLE(458752), FIXED_TO_DOUBLE(786432)  },
++};
++
++/*
++ * 10-tier parametric scroll acceleration curves measured via ioreg on Apple MTP.
++ */
++static const struct apple_accel_curve apple_mtp_scroll_curves[] = {
++	{ FIXED_TO_DOUBLE(0),      FIXED_TO_DOUBLE(65536), FIXED_TO_DOUBLE(0),      0.0, 0.0, FIXED_TO_DOUBLE(393216), FIXED_TO_DOUBLE(786432) },
++	{ FIXED_TO_DOUBLE(8192),   FIXED_TO_DOUBLE(62259), FIXED_TO_DOUBLE(39322),  0.0, 0.0, FIXED_TO_DOUBLE(406323), FIXED_TO_DOUBLE(786432) },
++	{ FIXED_TO_DOUBLE(32768),  FIXED_TO_DOUBLE(58982), FIXED_TO_DOUBLE(58982),  0.0, 0.0, FIXED_TO_DOUBLE(419430), FIXED_TO_DOUBLE(786432) },
++	{ FIXED_TO_DOUBLE(45056),  FIXED_TO_DOUBLE(55706), FIXED_TO_DOUBLE(78643),  0.0, 0.0, FIXED_TO_DOUBLE(432538), FIXED_TO_DOUBLE(786432) },
++	{ FIXED_TO_DOUBLE(57344),  FIXED_TO_DOUBLE(52429), FIXED_TO_DOUBLE(91750),  0.0, 0.0, FIXED_TO_DOUBLE(445645), FIXED_TO_DOUBLE(786432) },
++	{ FIXED_TO_DOUBLE(65536),  FIXED_TO_DOUBLE(49152), FIXED_TO_DOUBLE(104858), 0.0, 0.0, FIXED_TO_DOUBLE(458752), FIXED_TO_DOUBLE(786432) },
++	{ FIXED_TO_DOUBLE(98304),  FIXED_TO_DOUBLE(45875), FIXED_TO_DOUBLE(117965), 0.0, 0.0, FIXED_TO_DOUBLE(471859), FIXED_TO_DOUBLE(786432) },
++	{ FIXED_TO_DOUBLE(131072), FIXED_TO_DOUBLE(42598), FIXED_TO_DOUBLE(131072), 0.0, 0.0, FIXED_TO_DOUBLE(484966), FIXED_TO_DOUBLE(786432) },
++	{ FIXED_TO_DOUBLE(163840), FIXED_TO_DOUBLE(39322), FIXED_TO_DOUBLE(144179), 0.0, 0.0, FIXED_TO_DOUBLE(498074), FIXED_TO_DOUBLE(786432) },
++	{ FIXED_TO_DOUBLE(196608), FIXED_TO_DOUBLE(36045), FIXED_TO_DOUBLE(157286), 0.0, 0.0, FIXED_TO_DOUBLE(511181), FIXED_TO_DOUBLE(786432) },
++};
++
++static void
++apple_parametric_init(struct apple_parametric_state *st,
++		      const struct apple_accel_curve *curves,
++		      size_t ncurves,
++		      double accel_index,
++		      double resolution,
++		      double rate)
++{
++	size_t idx = 0;
++
++	if (accel_index < 0.0)
++		accel_index = 0.0;
++
++	for (size_t i = 0; i < ncurves; i++) {
++		if (accel_index >= curves[i].index)
++			idx = i;
++	}
++
++	st->resolution = resolution;
++	st->rate = rate;
++
++	if (curves[idx].index < accel_index && (idx + 1) < ncurves) {
++		const struct apple_accel_curve *lo = &curves[idx];
++		const struct apple_accel_curve *hi = &curves[idx + 1];
++		double ratio = (accel_index - lo->index) / (hi->index - lo->index);
++
++		st->curve.index = lo->index + ratio * (hi->index - lo->index);
++		st->curve.gain_linear =
++			lo->gain_linear + ratio * (hi->gain_linear - lo->gain_linear);
++		st->curve.gain_parabolic =
++			lo->gain_parabolic +
++			ratio * (hi->gain_parabolic - lo->gain_parabolic);
++		st->curve.gain_cubic =
++			lo->gain_cubic + ratio * (hi->gain_cubic - lo->gain_cubic);
++		st->curve.gain_quartic =
++			lo->gain_quartic + ratio * (hi->gain_quartic - lo->gain_quartic);
++		st->curve.tangent_speed_linear =
++			lo->tangent_speed_linear +
++			ratio * (hi->tangent_speed_linear - lo->tangent_speed_linear);
++		st->curve.tangent_speed_parabolic_root =
++			lo->tangent_speed_parabolic_root +
++			ratio * (hi->tangent_speed_parabolic_root -
++				 lo->tangent_speed_parabolic_root);
++	} else {
++		st->curve = curves[idx];
++	}
++
++	st->tangent[0] = 1e30;
++	st->tangent[1] = 1e30;
++	st->m[0] = st->b[0] = 0.0;
++	st->m[1] = st->b[1] = 0.0;
++
++	if (st->curve.tangent_speed_linear != 0.0) {
++		double x0 = st->curve.tangent_speed_linear;
++		double y0 = st->curve.gain_linear * x0 +
++			    pow(st->curve.gain_parabolic * x0, 2.0) +
++			    pow(st->curve.gain_cubic * x0, 3.0) +
++			    pow(st->curve.gain_quartic * x0, 4.0);
++
++		st->m[0] = st->curve.gain_linear +
++			   2.0 * x0 * pow(st->curve.gain_parabolic, 2.0) +
++			   3.0 * pow(x0, 2.0) * pow(st->curve.gain_cubic, 3.0) +
++			   4.0 * pow(x0, 3.0) * pow(st->curve.gain_quartic, 4.0);
++		st->b[0] = y0 - st->m[0] * x0;
++		st->tangent[0] = x0;
++
++		if (st->curve.tangent_speed_parabolic_root != 0.0) {
++			double x1 = st->curve.tangent_speed_parabolic_root;
++			double y1 = st->m[0] * x1 + st->b[0];
++			st->m[1] = 2.0 * y1 * st->m[0];
++			st->b[1] = y1 * y1 - st->m[1] * x1;
++			st->tangent[1] = x1;
++		}
++	} else if (st->curve.tangent_speed_parabolic_root != 0.0) {
++		double x1 = st->curve.tangent_speed_parabolic_root;
++		double y0 = st->curve.gain_linear * x1 +
++			    pow(st->curve.gain_parabolic * x1, 2.0) +
++			    pow(st->curve.gain_cubic * x1, 3.0) +
++			    pow(st->curve.gain_quartic * x1, 4.0);
++		double slope = st->curve.gain_linear +
++			       2.0 * x1 * pow(st->curve.gain_parabolic, 2.0) +
++			       3.0 * pow(x1, 2.0) * pow(st->curve.gain_cubic, 3.0) +
++			       4.0 * pow(x1, 3.0) * pow(st->curve.gain_quartic, 4.0);
++		st->m[1] = 2.0 * y0 * slope;
++		st->b[1] = y0 * y0 - st->m[1] * x1;
++		st->tangent[0] = x1;
++	}
++}
++
++static inline double
++apple_parametric_multiplier(const struct apple_parametric_state *st, double velocity)
++{
++	double device_scale = st->resolution / st->rate;
++	double value = velocity / device_scale;
++	double result;
++
++	if (value <= st->tangent[0]) {
++		result = st->curve.gain_linear * value +
++			 pow(st->curve.gain_parabolic * value, 2.0) +
++			 pow(st->curve.gain_cubic * value, 3.0) +
++			 pow(st->curve.gain_quartic * value, 4.0);
++	} else if (value <= st->tangent[1] &&
++		   st->tangent[0] == st->curve.tangent_speed_linear) {
++		result = st->m[0] * value + st->b[0];
++	} else {
++		double arg = st->m[1] * value + st->b[1];
++		result = (arg > 0.0) ? sqrt(arg) : 0.0;
++	}
++
++	return result * APPLE_CURSOR_SCALE;
++}
++
++static struct normalized_coords
++apple_macos_filter_pointer(struct motion_filter *filter,
++			   const struct device_float_coords *unaccelerated,
++			   void *data,
++			   usec_t time)
++{
++	struct apple_macos_accelerator *accel =
++		(struct apple_macos_accelerator *)filter;
++	const double period_ms = 1000.0 / APPLE_MTP_POINTER_REPORT_RATE;
++	double counts_per_unit =
++		APPLE_MTP_POINTER_RESOLUTION / (accel->xres_upmm * 25.4);
++	double dx = unaccelerated->x * counts_per_unit;
++	double dy = unaccelerated->y * counts_per_unit;
++	double raw_dist = hypot(dx, dy);
++	double velocity, mult;
++	struct normalized_coords out = { 0.0, 0.0 };
++
++	if (raw_dist <= 0.0)
++		return out;
++
++	/* Reset velocity history on fresh stroke, pause > 45ms, or sharp reversal (> 60 deg) */
++	bool reset_hist = !accel->ptr_has_prev;
++	if (!reset_hist) {
++		double dt_ms =
++			usec_as_uint64_t(usec_delta(time, accel->ptr_last_time)) / 1000.0;
++		double prev_dist = hypot(accel->ptr_prev_dx, accel->ptr_prev_dy);
++		double cos_angle =
++			(prev_dist > 0.0)
++				? ((dx * accel->ptr_prev_dx + dy * accel->ptr_prev_dy) /
++				   (raw_dist * prev_dist))
++				: 1.0;
++		if (dt_ms > 45.0 || dt_ms <= 0.0 || cos_angle < 0.5)
++			reset_hist = true;
++	}
++
++	if (reset_hist) {
++		accel->ptr_hist_count = 0;
++		accel->ptr_hist_head = 0;
++	}
++
++	accel->ptr_hist[accel->ptr_hist_head].dx = dx;
++	accel->ptr_hist[accel->ptr_hist_head].dy = dy;
++	accel->ptr_hist[accel->ptr_hist_head].time = time;
++	accel->ptr_hist_head = (accel->ptr_hist_head + 1) % PTR_VEL_WINDOW_SIZE;
++	if (accel->ptr_hist_count < PTR_VEL_WINDOW_SIZE)
++		accel->ptr_hist_count++;
++
++	if (accel->ptr_hist_count == 1) {
++		double dt_ms = period_ms;
++		if (accel->ptr_has_prev) {
++			double d = usec_as_uint64_t(usec_delta(time, accel->ptr_last_time)) /
++				   1000.0;
++			if (d >= period_ms && d <= 45.0)
++				dt_ms = d;
++		}
++		velocity = raw_dist * (period_ms / dt_ms);
++	} else {
++		/* Sum displacement over the short 2-3 frame (~16-25ms) window to
++		 * eliminate 120Hz quantization noise while keeping 0ms position lag. */
++		double sum_dx = 0.0, sum_dy = 0.0;
++		size_t oldest = (accel->ptr_hist_head + PTR_VEL_WINDOW_SIZE -
++				 accel->ptr_hist_count) %
++				PTR_VEL_WINDOW_SIZE;
++		double span_ms =
++			usec_as_uint64_t(usec_delta(time, accel->ptr_hist[oldest].time)) /
++			1000.0;
++		/* Include one nominal frame duration for the oldest sample */
++		double total_ms = span_ms + period_ms;
++		double min_ms = period_ms * (double)accel->ptr_hist_count;
++		if (total_ms < min_ms)
++			total_ms = min_ms;
++
++		for (size_t i = 0; i < accel->ptr_hist_count; i++) {
++			size_t idx = (oldest + i) % PTR_VEL_WINDOW_SIZE;
++			sum_dx += accel->ptr_hist[idx].dx;
++			sum_dy += accel->ptr_hist[idx].dy;
++		}
++		velocity = hypot(sum_dx, sum_dy) * (period_ms / total_ms);
++	}
++
++	accel->ptr_last_time = time;
++	accel->ptr_prev_dx = dx;
++	accel->ptr_prev_dy = dy;
++	accel->ptr_has_prev = true;
++
++	if (velocity < FIXED_TO_DOUBLE(1))
++		velocity = FIXED_TO_DOUBLE(1);
++
++	mult = apple_parametric_multiplier(&accel->ptr_param, velocity) / velocity;
++
++	out.x = dx * mult;
++	out.y = dy * mult;
++	return out;
++}
++
++static struct normalized_coords
++apple_macos_filter_constant(struct motion_filter *filter,
++			    const struct device_float_coords *unaccelerated,
++			    void *data,
++			    usec_t time)
++{
++	struct apple_macos_accelerator *accel =
++		(struct apple_macos_accelerator *)filter;
++	/* Unaccelerated 1:1 macOS linear gain at 96 logical PPI */
++	double scale = (APPLE_SCREEN_RESOLUTION / (accel->xres_upmm * 25.4)) *
++		       accel->ptr_param.curve.gain_linear;
++
++	return (struct normalized_coords){
++		.x = unaccelerated->x * scale,
++		.y = unaccelerated->y * scale,
++	};
++}
++
++static double
++apple_macos_accelerate_scroll_axis(struct apple_macos_accelerator *accel,
++				   struct apple_scroll_axis *ax,
++				   double scroll_counts,
++				   usec_t time)
++{
++	double delta_t_ms;
++	int head;
++	bool direction;
++	double sum_dt = 0.0;
++	double sum_scroll = 0.0;
++	int event_count = 0;
++	int i;
++	double rate_mult = APPLE_MTP_SCROLL_REPORT_RATE / APPLE_FRAME_RATE;
++	double avg_dt, avg_scroll, velocity, mult;
++
++	if (scroll_counts == 0.0)
++		return 0.0;
++
++	if (!ax->initialized) {
++		delta_t_ms = 1000.0 / APPLE_MTP_SCROLL_REPORT_RATE;
++		ax->last_timestamp = time;
++		ax->head = 0;
++		ax->tail = 0;
++		ax->direction = (scroll_counts > 0.0);
++		ax->initialized = true;
++	} else {
++		delta_t_ms =
++			usec_as_uint64_t(usec_delta(time, ax->last_timestamp)) / 1000.0;
++		ax->last_timestamp = time;
++	}
++
++	head = ax->head;
++	ax->events[head].delta_time_ms = delta_t_ms;
++	ax->events[head].scroll_counts = fabs(scroll_counts);
++
++	ax->head = (ax->head + 1) % SCROLL_EVENT_AVERAGE_LENGTH;
++	if (ax->head == ax->tail)
++		ax->tail = (ax->tail + 1) % SCROLL_EVENT_AVERAGE_LENGTH;
++
++	direction = (scroll_counts > 0.0);
++	if (ax->direction != direction || delta_t_ms > SCROLL_CLEAR_THRESHOLD_MS) {
++		ax->tail = head;
++		ax->direction = direction;
++	}
++
++	i = ax->head;
++	do {
++		i = (i ? i : SCROLL_EVENT_AVERAGE_LENGTH) - 1;
++		sum_scroll += ax->events[i].scroll_counts;
++		event_count++;
++		if (ax->events[i].delta_time_ms > SCROLL_EVENT_THRESHOLD_MS) {
++			sum_dt += SCROLL_EVENT_THRESHOLD_MS;
++			break;
++		} else {
++			sum_dt += ax->events[i].delta_time_ms;
++		}
++		if (sum_dt >= SCROLL_CLEAR_THRESHOLD_MS)
++			break;
++	} while (i != ax->tail);
++
++	avg_dt = (sum_dt / event_count) * rate_mult;
++	if (avg_dt > SCROLL_EVENT_THRESHOLD_MS)
++		avg_dt = SCROLL_EVENT_THRESHOLD_MS;
++	else if (avg_dt < 1.0)
++		avg_dt = 1.0;
++
++	avg_scroll = sum_scroll / event_count;
++
++	velocity = (SCROLL_MULTIPLIER_A * avg_dt * avg_dt -
++		    SCROLL_MULTIPLIER_B * avg_dt +
++		    SCROLL_MULTIPLIER_C) *
++		   avg_scroll * rate_mult;
++
++	if (velocity < FIXED_TO_DOUBLE(1))
++		velocity = FIXED_TO_DOUBLE(1);
++
++	mult = apple_parametric_multiplier(&accel->scroll_param, velocity) / velocity;
++
++	/* Convert Apple logical scroll points to Wayland wl_pointer.axis units
++	 * so browsers (Firefox/Chromium), Qt (Kate), GTK, and terminals all match
++	 * native macOS scroll speed without overshooting. */
++	return scroll_counts * mult * APPLE_SCROLL_TO_WAYLAND;
++}
++
++static struct normalized_coords
++apple_macos_filter_scroll(struct motion_filter *filter,
++			  const struct device_float_coords *unaccelerated,
++			  void *data,
++			  usec_t time,
++			  enum filter_scroll_type type)
++{
++	struct apple_macos_accelerator *accel =
++		(struct apple_macos_accelerator *)filter;
++	double counts_per_unit;
++
++	if (type == FILTER_SCROLL_TYPE_WHEEL) {
++		return (struct normalized_coords){
++			.x = unaccelerated->x,
++			.y = unaccelerated->y,
++		};
++	}
++
++	counts_per_unit =
++		APPLE_MTP_SCROLL_RESOLUTION / (accel->xres_upmm * 25.4);
++
++	return (struct normalized_coords){
++		.x = apple_macos_accelerate_scroll_axis(accel,
++							&accel->scroll_axis[0],
++							unaccelerated->x * counts_per_unit,
++							time),
++		.y = apple_macos_accelerate_scroll_axis(accel,
++							&accel->scroll_axis[1],
++							unaccelerated->y * counts_per_unit,
++							time),
++	};
++}
++
++static bool
++apple_macos_set_speed(struct motion_filter *filter, double speed_adjustment)
++{
++	struct apple_macos_accelerator *accel =
++		(struct apple_macos_accelerator *)filter;
++	double ptr_idx;
++
++	assert(speed_adjustment >= -1.0 && speed_adjustment <= 1.0);
++
++	filter->speed_adjustment = speed_adjustment;
++
++	/* Map libinput speed [-1.0 .. 0.0 .. +1.0] smoothly onto macOS HIDAccelIndex:
++	 *   0.0  -> default Apple MTP acceleration tier (0.6875)
++	 *  -1.0  -> macOS minimum tier (0.0)
++	 *  +1.0  -> macOS maximum tier (3.0)
++	 */
++	if (speed_adjustment <= 0.0) {
++		ptr_idx = APPLE_MTP_POINTER_DEFAULT_IDX * (1.0 + speed_adjustment);
++	} else {
++		ptr_idx = APPLE_MTP_POINTER_DEFAULT_IDX +
++			  speed_adjustment * (3.0 - APPLE_MTP_POINTER_DEFAULT_IDX);
++	}
++
++	apple_parametric_init(&accel->ptr_param,
++			      apple_mtp_pointer_curves,
++			      ARRAY_LENGTH(apple_mtp_pointer_curves),
++			      ptr_idx,
++			      APPLE_MTP_POINTER_RESOLUTION,
++			      APPLE_FRAME_RATE);
++
++	return true;
++}
++
++static void
++apple_macos_restart(struct motion_filter *filter, void *data, usec_t time)
++{
++	struct apple_macos_accelerator *accel =
++		(struct apple_macos_accelerator *)filter;
++
++	accel->ptr_has_prev = false;
++	accel->ptr_hist_count = 0;
++	accel->ptr_hist_head = 0;
++	accel->ptr_prev_dx = 0.0;
++	accel->ptr_prev_dy = 0.0;
++	accel->ptr_last_time = time;
++
++	accel->scroll_axis[0].initialized = false;
++	accel->scroll_axis[1].initialized = false;
++}
++
++static void
++apple_macos_destroy(struct motion_filter *filter)
++{
++	free(filter);
++}
++
++static const struct motion_filter_interface accelerator_interface_apple_macos = {
++	.type = LIBINPUT_CONFIG_ACCEL_PROFILE_ADAPTIVE,
++	.filter = apple_macos_filter_pointer,
++	.filter_constant = apple_macos_filter_constant,
++	.filter_scroll = apple_macos_filter_scroll,
++	.restart = apple_macos_restart,
++	.destroy = apple_macos_destroy,
++	.set_speed = apple_macos_set_speed,
++};
++
++struct motion_filter *
++create_pointer_accelerator_filter_apple_macos(int dpi, double xres_upmm)
++{
++	struct apple_macos_accelerator *filter;
++
++	filter = zalloc(sizeof *filter);
++	filter->dpi = dpi;
++	filter->xres_upmm = (xres_upmm > 0.0) ? xres_upmm : (dpi / 25.4);
++	filter->base.interface = &accelerator_interface_apple_macos;
++
++	apple_parametric_init(&filter->ptr_param,
++			      apple_mtp_pointer_curves,
++			      ARRAY_LENGTH(apple_mtp_pointer_curves),
++			      APPLE_MTP_POINTER_DEFAULT_IDX,
++			      APPLE_MTP_POINTER_RESOLUTION,
++			      APPLE_FRAME_RATE);
++
++	apple_parametric_init(&filter->scroll_param,
++			      apple_mtp_scroll_curves,
++			      ARRAY_LENGTH(apple_mtp_scroll_curves),
++			      APPLE_MTP_SCROLL_DEFAULT_IDX,
++			      APPLE_MTP_SCROLL_RESOLUTION,
++			      APPLE_FRAME_RATE);
++
++	return &filter->base;
++}
+diff -ruN a/src/quirks.c b/src/quirks.c
+--- a/src/quirks.c	2026-09-17 04:22:22.000000000 +0000
++++ b/src/quirks.c	2026-12-02 07:28:01.032004725 +0000
+@@ -248,6 +248,8 @@
+ 	switch (q) {
+ 	case QUIRK_MODEL_ALPS_SERIAL_TOUCHPAD:
+ 		return "ModelALPSSerialTouchpad";
++	case QUIRK_MODEL_APPLE_MACOS_TRACKPAD:
++		return "ModelAppleMacOSTrackpad";
+ 	case QUIRK_MODEL_APPLE_TOUCHPAD:
+ 		return "ModelAppleTouchpad";
+ 	case QUIRK_MODEL_APPLE_TOUCHPAD_ONEBUTTON:
+diff -ruN a/src/quirks.h b/src/quirks.h
+--- a/src/quirks.h	2026-09-17 04:22:22.000000000 +0000
++++ b/src/quirks.h	2026-12-02 07:28:01.032297401 +0000
+@@ -70,6 +70,7 @@
+ 	QUIRK_NONE = 0,
+ 
+ 	QUIRK_MODEL_ALPS_SERIAL_TOUCHPAD = 100,
++	QUIRK_MODEL_APPLE_MACOS_TRACKPAD,
+ 	QUIRK_MODEL_APPLE_TOUCHPAD,
+ 	QUIRK_MODEL_APPLE_TOUCHPAD_ONEBUTTON,
+ 	QUIRK_MODEL_BOUNCING_KEYS,
