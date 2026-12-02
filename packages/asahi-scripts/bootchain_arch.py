@@ -3,8 +3,10 @@
 """Arch Linux ARM layout for Aurora's shared Stage 2 updater.
 
 bootchain.py is fedora-aurora's packages/update-m1n1/bootchain.py, unchanged.
-It owns the DT ABI generation guard, the aura-try trial, the boot-time commit
-and the guard. This file only says where Arch keeps things:
+It owns the DT ABI generation guard, the aura-try trial, the boot-time commit,
+the guard, and the checks that Stage 2 goes only to the file this boot's Stage 1
+loads and is never an older aura than the running one (fedora-aurora#452).
+This file only says where Arch keeps things:
 
 - a kernel package installs /usr/lib/modules/<release>/{vmlinuz,dtbs/,dtb-abi}
   and mkinitcpio copies its image to /boot/vmlinuz-<pkgbase>;
@@ -31,6 +33,18 @@ _DNF = re.compile(r"`sudo dnf remove ((?:'[^']*'(?: |(?=`)))+)`")
 
 
 class ArchUpdate(bootchain.Update):
+    def __init__(self, root=Path('/'), env=None, allow_downgrade=False):
+        super().__init__(root, env, allow_downgrade)
+        # A pacman hook cannot take arguments: AURORA_STAGE2_ALLOW_DOWNGRADE=1
+        # allows one downgrade run, as `update-m1n1 --allow-downgrade` does.
+        if self.env.get('AURORA_STAGE2_ALLOW_DOWNGRADE') == '1':
+            self.allow_downgrade = True
+
+    def downgrade_hold(self, payload):
+        reason = super().downgrade_hold(payload)
+        return reason and reason.replace("'sudo update-aura --allow-downgrade'",
+                                         "'sudo update-m1n1 --allow-downgrade'")
+
     def kernel_images(self):
         modules = {p.parent.name: p for p in self.path('/usr/lib/modules').glob('*/vmlinuz')}
         for version in modules:
@@ -79,12 +93,23 @@ class ArchUpdate(bootchain.Update):
 
     def apply(self):
         selected, _source, _own, payload = self.plan()
+        payload = self.sign(payload)
         target = self.target()
         if target.is_symlink():
             raise Refused('Stage 2 target is a symlink')
         previous = target.read_bytes() if target.exists() else None
-        if previous is not None and previous != payload and self.supports_trial():
-            self.stage_trial(selected, payload)
+        # The same decisions as bootchain.Update.apply(); Arch has no
+        # /boot/dtb-<release> copy or /boot/dtb link to manage.
+        if previous is not None and self.supports_trial():
+            if previous != payload:
+                self.stage_trial(selected, payload)
+            else:
+                unloaded = self.stage1_hold(target)
+                self.withdraw_stale_trial(selected, reason=unloaded)
+                if unloaded:
+                    self.keep(selected, target, unloaded)
+        elif previous != payload and (hold := self.stage2_hold(target, payload)):
+            self.keep(selected, target, hold)
         elif previous != payload:
             # Finish and sync the candidate before changing even the backup.
             fd, name = tempfile.mkstemp(prefix=f'.{target.name}.', dir=target.parent)
@@ -103,7 +128,9 @@ class ArchUpdate(bootchain.Update):
                 bootchain.sync_dir(target.parent)
             finally:
                 staged.unlink(missing_ok=True)
-        print(f'Stage 2 verified at {target}; DTBs from kernel {selected}')
+        elif (unloaded := self.stage1_hold(target)):
+            self.keep(selected, target, unloaded)
+        print(f'Stage 2 {"left unchanged" if self.held else "verified"} at {target}; DTBs from kernel {selected}')
 
 
 def main():
@@ -111,9 +138,10 @@ def main():
     parser.add_argument('--check', action='store_true')
     parser.add_argument('--commit', action='store_true')
     parser.add_argument('--guard', action='store_true')
+    parser.add_argument('--allow-downgrade', action='store_true')
     args = parser.parse_args()
     try:
-        update = ArchUpdate()
+        update = ArchUpdate(allow_downgrade=args.allow_downgrade)
         if args.guard:
             update.guard()
         elif args.commit:

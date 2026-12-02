@@ -1,14 +1,13 @@
-# Arch's gnome-settings-daemon 51.1-1 recipe with one Aurora patch: an
-# ambient white point in the colour plugin, on by default where a light
-# sensor reports colour. The same patch is in
+# Arch's gnome-settings-daemon 51.1-1 recipe with one Aurora patch: an opt-in
+# ambient white point in the colour plugin. The same patch is in
 # fedora-aurora's gnome-settings-daemon package.
 # Maintainer: Fabian Bornschein <fabiscafe@archlinux.org>
 # Maintainer: Jan Alexander Steffens (heftig) <heftig@archlinux.org>
 
 pkgname=gnome-settings-daemon-aurora
 _tag=51.1
-pkgver=51.1.aurora1
-pkgrel=2
+pkgver=51.1.aurora3
+pkgrel=1
 pkgdesc="GNOME Settings Daemon"
 url="https://gitlab.gnome.org/GNOME/gnome-settings-daemon"
 arch=(aarch64)
@@ -70,14 +69,17 @@ source=(
   "git+https://gitlab.gnome.org/GNOME/gnome-settings-daemon.git#tag=$_tag"
   "git+https://gitlab.gnome.org/GNOME/libgnome-volume-control.git"
   0001-color-ambient-white-point.patch
+  0002-power-Normalize-ambient-brightness-to-neutral-50-percent.patch
 )
 b2sums=('52dd4163a11446ad7de40f0ac736dcbed18d72efbdb164bd790c947c375c840adde0d88a2ad2a920b29ed70611b87cf838c07478c228ccbf8cbde618582853f8'
         'SKIP'
-        '50abb37f8178bd7d77fc0120a18d0bb4831eea56eccad1364a40bf5800a2ef29ccbf626d97247b5daf70475164a5fba8267f5bffb25fec4a91f72a6aa7bcb2c8')
+        '8afb6a287e17c3ccec73fc64dbb3b81999cb76301d9cb7a96ba815becac58387db337989eddd9112a82bf2273c99e737743aea28f396f7143470b15e8cbd00bb'
+        '458a19778c1b0ac28905638c50e4eb6877aec712a97fc08687d081f1e3f7d03bdc3887fec4dc033f2c2e975a0fe3748639985dd137e467145543b3fe40b3b4f2')
 
 prepare() {
   cd gnome-settings-daemon
   git apply -v ../0001-color-ambient-white-point.patch
+  git apply -v ../0002-power-Normalize-ambient-brightness-to-neutral-50-percent.patch
 
   git submodule init
   git submodule set-url subprojects/gvc "$srcdir/libgnome-volume-control"

@@ -67,12 +67,12 @@ class UserPagesTests(unittest.TestCase):
         build = (ROOT / 'scripts/build-image').read_text()
         packages = re.search(r'(?s)^packages=\((.*?)\)\n', build, re.M).group(1).split()
         self.assertIn('aurora-userpages', packages)
-        mkconfig = build.index('chroot "$mountroot" grub-mkconfig -o /boot/grub/grub.cfg\n')
-        check = build.index("grep -Eq '^\\s*linux\\s.*\\suser4k=on(\\s|$)' \"$mountroot/boot/grub/grub.cfg\"")
-        self.assertLess(mkconfig, check)
+        limine = build.index('chroot "$mountroot" /usr/lib/aurora/aurora-limine-update --no-clean\n')
+        check = build.index("grep -Eq '^\\s*cmdline:.*\\suser4k=on(\\s|$)' \"$mountroot/boot/efi/limine.conf\"")
+        self.assertLess(limine, check)
         pattern = re.search(r"grep -Eq '([^']+)'", build[check:]).group(1)
-        for line, found in (('\tlinux\t/vmlinuz-linux-aurora root=UUID=r rw rootflags=subvol=root user4k=on quiet', True),
-                            ('\tlinux\t/vmlinuz-linux-aurora root=UUID=r rw quiet', False)):
+        for line, found in (('  cmdline: root=UUID=r rw rootflags=subvol=root user4k=on quiet', True),
+                            ('  cmdline: root=UUID=r rw quiet', False)):
             result = subprocess.run(['grep', '-Eq', pattern], input=line + '\n', text=True)
             self.assertEqual(result.returncode == 0, found, line)
 

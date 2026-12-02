@@ -21,7 +21,7 @@ sha512sums=('815dad2836722c51f1a3639a1586c94350e251082fd609489bcc90d8ea8c6b0727a
             'SKIP'
             'SKIP')
 sha256sums=('SKIP'
-            'f690481fca0a7f411aaaea6d7bb2fa0c986d10e90c70e785d6b39dfa00b6f62f'
+            'e8598d9e6cca950b1635cb121960ed8216590ec753583ee13113439e94111b4e'
             'f29a30224c43b2424ba6b2cfc4e3ec21a14efc6ac669e344c5c7cc2a45fe4399')
 prepare() {
   patch -d lsp-plugins -Np1 < 1000-loud_comp-report-the-latency-of-the-FFT-size-in-use.patch

@@ -11,7 +11,6 @@ use FFmpeg's mode when libavcodec is mapped into the process (found with
 dl_iterate_phdr, so also when it was dlopen()ed with RTLD_LOCAL); other
 clients keep High 10 off, as before. Explicit values are unchanged.
 
-Assisted-by: Claude Opus 5.5
 ---
  src/driver.c | 41 ++++++++++++++++++++++++++++++++++++++---
  1 file changed, 38 insertions(+), 3 deletions(-)

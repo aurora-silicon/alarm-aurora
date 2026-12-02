@@ -1,0 +1,20 @@
+#!/bin/bash
+# mkinitcpio post hook: refresh Limine's ESP kernel and initramfs copies after
+# any mkinitcpio build, including direct mkinitcpio -P invocations outside a
+# pacman transaction (such as aurora-firstboot's console-keymap rebuild).
+# mkinitcpio passes: $1 kernel image, $2 initramfs image, $3 UKI (unused here).
+set -u
+kernel=${1:-} initramfs=${2:-}
+esp=${ESP:-/boot/efi}
+boot=${AURORA_LIMINE_BOOT:-/boot}
+[[ -f $esp/Aurora/limine/state ]] || exit 0
+# Skip fallback images and images written outside /boot (e.g. mkinitcpio -g).
+[[ -n $kernel && -n $initramfs && $initramfs == "$boot"/* && $initramfs != *-fallback.img ]] || exit 0
+updater=${AURORA_LIMINE_UPDATE:-/usr/lib/aurora/aurora-limine-update}
+[[ -x $updater ]] || exit 0
+# Inside an image-build chroot (/run/systemd/system absent), skip unmounting
+# the ESP while still refreshing its copies.
+if [[ ! -d ${AURORA_LIMINE_SYSTEMD_RUN:-/run/systemd/system} ]]; then
+  exec "$updater" --no-clean
+fi
+exec "$updater"

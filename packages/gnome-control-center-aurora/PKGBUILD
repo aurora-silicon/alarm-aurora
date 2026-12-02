@@ -1,6 +1,7 @@
-# Arch's gnome-control-center 51.1-1 recipe with one Aurora patch: a switch
-# for gnome-settings-daemon-aurora's ambient white point on the Night Light
-# page. The same patch is in fedora-aurora's gnome-control-center package.
+# Arch's gnome-control-center 51.1-1 recipe with one Aurora patch: a Scroll
+# Speed slider on the Touchpad page for the touchpad scroll-speed key, which
+# mutter-aurora applies. The same patch is in fedora-aurora's
+# gnome-control-center package.
 # gnome-keybindings, the other package of Arch's split recipe, is unchanged
 # and comes from the stock repository.
 # Maintainer: Fabian Bornschein <fabiscafe@archlinux.org>
@@ -10,7 +11,7 @@
 pkgname=gnome-control-center-aurora
 _pkgname=gnome-control-center
 _tag=51.1
-pkgver=51.1.aurora1
+pkgver=51.1.aurora2
 pkgrel=1
 pkgdesc="GNOME's main interface to configure various aspects of the desktop"
 url="https://apps.gnome.org/Settings/"
@@ -92,11 +93,13 @@ source=(
   "git+https://gitlab.gnome.org/GNOME/libgnome-volume-control.git"
   "git+https://gitlab.gnome.org/GNOME/libgxdp.git#commit=df896e3412b749947bc6f62a91a1aac8e6b6d19b"
   0001-display-ambient-white-point-switch.patch
+  0002-mouse-Add-a-touchpad-scroll-speed-slider.patch
 )
 b2sums=('0ba2f93ad1b1812f90b4afe40fa061b307fa0902502f87cb7ddd2be383949714b2750b32fb47069eafba02e01901e0b5565dd37a4bc2c78f048270cf42021f17'
         'SKIP'
         'f5bd238c316a55784f97b1b7c8b498d3dfa727375cf8a1bf61f4771e306232b36752df8f61edb8d8c5da7c5e1a7acd8c0e85a53725af56e9b18b8dd1a6f284e0'
-        '34a553846335202ad741832989b8f467f5bae1e8ebcf2d0bce1fbf62d5c313c7c083379aa9db4ef00fb95aa0c5d2e98b4b75f9b9716b4684a4f78ed16bdec2ba')
+        '34a553846335202ad741832989b8f467f5bae1e8ebcf2d0bce1fbf62d5c313c7c083379aa9db4ef00fb95aa0c5d2e98b4b75f9b9716b4684a4f78ed16bdec2ba'
+        'a782d21e5af2173b7414fc757ef4e195e12c356cfcd4e1fd8d5c0eeb0d0653cc06b3c718194cee977c4f78c78feb41fc33be5e03d6f16d285eae3a72ed9e26e1')
 provides=("gnome-control-center=$_tag")
 conflicts=('gnome-control-center')
 replaces=(gnome-control-center)
@@ -105,6 +108,7 @@ groups=(gnome)
 prepare() {
   cd $_pkgname
   git apply -v ../0001-display-ambient-white-point-switch.patch
+  git apply -v ../0002-mouse-Add-a-touchpad-scroll-speed-slider.patch
 
   git submodule init
   git submodule set-url subprojects/gvc "$srcdir/libgnome-volume-control"
