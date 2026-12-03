@@ -7,6 +7,10 @@
 # ESP/limine.conf lists them, linux-aurora first. No entry has a
 # dtb_path: every kernel takes the devicetree Aura and U-Boot hand over, with its runtime fixups.
 # The last entry chainloads GRUB, which stays installed and current.
+# On a Mac with a CTXR exec window (a monitor-free aura on an M3 or later), each kernel is also a UKI,
+# ESP/Aurora/limine/<pkgbase>/linux.efi, and its `protocol: efi` entry comes first: the kernel must run from
+# that window or it keeps its secondary CPUs offline, and U-Boot puts it there only for a kernel loaded
+# through LoadImage or from a UKI. Limine's `linux` protocol loads the kernel itself, outside the window.
 # Limine's own EFI binary is refreshed where it lives: EFI/limine/ while the move is pending, U-Boot's slot
 # EFI/BOOT/BOOTAA64.EFI after it. Every file is staged beside its target and renamed over it.
 # Run by 99-aurora-limine.hook after every kernel, initramfs, command line or limine change.
@@ -21,6 +25,9 @@ os_release=${AURORA_LIMINE_OS_RELEASE:-/etc/os-release}
 cmdline_tool=${AURORA_LIMINE_CMDLINE:-/usr/lib/aurora/aurora-limine-cmdline}
 grub_cfg=${AURORA_LIMINE_GRUB_CFG:-/etc/default/grub}
 grub_dropins=${AURORA_LIMINE_GRUB_DROPINS:-/etc/default/grub.d}
+monitor_free=${AURORA_LIMINE_MONITOR_FREE:-/usr/share/aura/monitor-free}
+compatible=${AURORA_LIMINE_COMPATIBLE:-/proc/device-tree/compatible}
+uki_stub=${AURORA_LIMINE_UKI_STUB:-/usr/lib/systemd/boot/efi/linuxaa64.efi.stub}
 state=$ESP/Aurora/limine/state
 dir=$ESP/Aurora/limine
 conf=$ESP/limine.conf
@@ -38,6 +45,37 @@ put() {
   install -m0644 "$1" "$2.new" && sync "$2.new" && mv -f "$2.new" "$2" || { rm -f "$2.new"; fail "cannot write $2"; }
 }
 
+# Whether aura gives this Mac a CTXR exec window: a monitor-free aura on the chips bootchain.py's
+# ctxr_board() names. Without a devicetree to read (an image build), the image may boot on one of them.
+ctxr_window() {
+  [[ -e $monitor_free ]] || return 1
+  [[ -r $compatible ]] || return 0
+  tr '\0' '\n' < "$compatible" | grep -qE '^apple,(t81[3-9a-f].|t8[2-9a-f]..|t60[4-9a-f].|t6[1-9a-f]..)$'
+}
+
+# Build UKI OUT from KERNEL, INITRAMFS, the command line and RELEASE as mkinitcpio does without ukify:
+# systemd's stub with each section added at the next SectionAlignment boundary after the last.
+build_uki() {
+  local out=$1 kernel=$2 initramfs=$3 release=$4 align offset size name file work args=()
+  work=$(mktemp -d) || return 1
+  printf '%s' "$release" > "$work/uname"
+  printf '%s\n\0' "$cmdline" > "$work/cmdline"
+  { printf 'VERSION_ID=%s\n' "$release"; grep -v '^VERSION_ID=' "$os_release"; } > "$work/osrel"
+  align=$(LC_ALL=C objdump -p "$uki_stub" | awk '/SectionAlignment/ { print strtonum("0x" $2) }')
+  offset=$(LC_ALL=C objdump -h "$uki_stub" | awk 'NF == 7 { s = strtonum("0x" $3); v = strtonum("0x" $4) } END { print s + v }')
+  [[ $align =~ ^[1-9][0-9]*$ && $offset =~ ^[0-9]+$ ]] || { rm -rf "$work"; return 1; }
+  for name in osrel:"$work/osrel" uname:"$work/uname" cmdline:"$work/cmdline" linux:"$kernel" initrd:"$initramfs"; do
+    file=${name#*:} name=.${name%%:*}
+    offset=$(( (offset + align - 1) / align * align ))
+    args+=(--add-section "$name=$file" --change-section-vma "$name=$(printf '0x%x' "$offset")")
+    size=$(stat -Lc%s "$file") && offset=$(( offset + size ))
+  done
+  objcopy "$uki_stub" -p "${args[@]}" "$out"
+  local ret=$?
+  rm -rf "$work"
+  return $ret
+}
+
 [[ -f $limine_efi ]] || fail "$limine_efi is missing"
 case $phase in
   pending) grub_efi=/EFI/BOOT/BOOTAA64.EFI ;;
@@ -50,21 +88,31 @@ cmdline=$("$cmdline_tool") || fail "no kernel command line; $conf is unchanged"
 
 # Kernels: every /usr/lib/modules/<release>/pkgbase whose vmlinuz and initramfs are in /boot.
 kernels=()
+declare -A release=()
 for f in "$modules"/*/pkgbase; do
   [[ -f $f ]] || continue
   pkgbase=$(<"$f"); [[ $pkgbase =~ ^[A-Za-z0-9._+-]+$ ]] || continue
   [[ -f $boot/vmlinuz-$pkgbase && -f $boot/initramfs-$pkgbase.img ]] || continue
   [[ " ${kernels[*]-} " == *" $pkgbase "* ]] || kernels+=("$pkgbase")
+  release[$pkgbase]=$(basename "$(dirname "$f")")
 done
 # linux-aurora first, then the others by name.
 IFS=$'\n' read -r -d '' -a kernels < <(printf '%s\n' "${kernels[@]-}" | awk 'NF' | sort | awk '$0 == "linux-aurora" { print; next } { rest = rest $0 "\n" } END { printf "%s", rest }') || true
 (( ${#kernels[@]} )) || fail "no kernel with /boot/vmlinuz-* and /boot/initramfs-*.img; $conf is unchanged"
 
-# Room for what changes, counting the space the old copies free.
+uki=0
+if ctxr_window; then
+  [[ -f $uki_stub ]] || fail "$uki_stub is missing, and this Mac boots its kernels as UKIs; $conf is unchanged"
+  uki=1
+fi
+
+# Room for what changes, counting the space the old copies free. A UKI may change whenever its kernel,
+# initramfs or command line does, so it counts in full.
 need=4194304
 for k in "${kernels[@]}"; do
   for f in vmlinuz-$k:Image initramfs-$k.img:initramfs.img; do
     src=$boot/${f%%:*} dst=$dir/$k/${f##*:}
+    (( uki )) && need=$(( need + $(stat -c%s "$src") ))
     cmp -s "$src" "$dst" && continue
     need=$(( need + $(stat -c%s "$src") ))
   done
@@ -76,6 +124,14 @@ for k in "${kernels[@]}"; do
   install -d "$dir/$k"
   put "$boot/vmlinuz-$k" "$dir/$k/Image"
   put "$boot/initramfs-$k.img" "$dir/$k/initramfs.img"
+  if (( uki )); then
+    built=$(mktemp) || fail "cannot build the UKI of $k"
+    build_uki "$built" "$boot/vmlinuz-$k" "$boot/initramfs-$k.img" "${release[$k]}" || { rm -f "$built"; fail "cannot build the UKI of $k; $conf is unchanged"; }
+    put "$built" "$dir/$k/linux.efi"
+    rm -f "$built"
+  else
+    rm -f "$dir/$k/linux.efi"
+  fi
 done
 
 # In pending, copy the trial EFI binary before publishing the menu so a failed write leaves no menu behind.
@@ -94,6 +150,11 @@ name=$(. "$os_release" 2>/dev/null; printf '%s' "${NAME:-Linux}")
   printf 'timeout: %s\n' "$timeout"
   [[ $style != hidden ]] || printf 'quiet: yes\n'
   printf 'default_entry: 1\nremember_last_entry: no\n'
+  if (( uki )); then
+    for k in "${kernels[@]}"; do
+      printf '\n/%s (%s, UKI)\n  protocol: efi\n  path: boot():/Aurora/limine/%s/linux.efi\n' "$name" "$k" "$k"
+    done
+  fi
   for k in "${kernels[@]}"; do
     printf '\n/%s (%s)\n  protocol: linux\n  path: boot():/Aurora/limine/%s/Image\n' "$name" "$k" "$k"
     printf '  module_path: boot():/Aurora/limine/%s/initramfs.img\n  cmdline: %s\n' "$k" "$cmdline"
