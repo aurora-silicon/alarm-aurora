@@ -136,7 +136,7 @@ for i in "${!src[@]}"; do
   free=$(( free - size + old ))
 done
 
-for k in "${kernels[@]}"; do install -d "$dir/$k"; (( uki )) || rm -f "$dir/$k/linux.efi"; done
+for k in "${kernels[@]}"; do install -d "$dir/$k"; done
 for i in "${!src[@]}"; do put "${src[$i]}" "${dst[$i]}"; done
 
 # In pending, copy the trial EFI binary before publishing the menu so a failed write leaves no menu behind.
@@ -173,6 +173,11 @@ name=$(. "$os_release" 2>/dev/null; printf '%s' "${NAME:-Linux}")
 if [[ $phase == switched || $phase == native ]]; then
   install -d "$ESP/EFI/BOOT"
   put "$limine_efi" "$ESP/EFI/BOOT/BOOTAA64.EFI"
+fi
+
+# UKIs the new menu no longer names: only now, so the old menu keeps working until the new one is in place.
+if (( ! uki )); then
+  for k in "${kernels[@]}"; do rm -f "$dir/$k/linux.efi"; done
 fi
 
 # Copies of kernels that are gone.

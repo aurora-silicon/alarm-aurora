@@ -363,6 +363,45 @@ remember_last_entry: no
                     self.assertEqual((self.esp / 'limine.conf').read_text(), 'previous menu\n')
                 self.assertEqual(list(self.esp.rglob('*.new')), [])
 
+    def test_a_refresh_that_changes_no_copy_needs_no_room(self):
+        self.ctxr('apple,j704', 'apple,t8142')
+        self.update()
+        write(self.bin / 'df', '#!/bin/sh\necho Avail\necho 1048576\n', 0o755)
+        self.update()
+
+    def test_old_ukis_stay_until_the_menu_without_them_is_in_place(self):
+        self.ctxr('apple,j704', 'apple,t8142', monitor_free=False)
+        old = write(self.esp / 'Aurora/limine/linux-aurora/linux.efi', b'old UKI')
+        write(self.bin / 'sync', '#!/bin/sh\ncase "$*" in *limine.conf.new) exit 1 ;; esac\n', 0o755)
+        result = self.update(check=False)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(old.read_bytes(), b'old UKI')
+
+    def test_a_failed_uki_build_replaces_no_uki(self):
+        self.ctxr('apple,j704', 'apple,t8142')
+        self.update()
+        before = {k: (self.esp / f'Aurora/limine/{k}/linux.efi').read_bytes()
+                  for k in ('linux-aurora', 'linux-aurora-trial')}
+        self.grub.write_text(self.grub.read_text().replace('loglevel=3', 'loglevel=4'))
+        objcopy = self.bin / 'objcopy'
+        write(self.bin / 'objcopy.real', objcopy.read_bytes(), 0o755)
+        write(objcopy, '#!/bin/sh\ncase "$*" in *linux-aurora-trial*) exit 1 ;; esac\n'
+              f'exec {self.bin}/objcopy.real "$@"\n', 0o755)
+        result = self.update(check=False)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('cannot build the UKI of linux-aurora-trial', result.stderr)
+        for k, data in before.items():
+            self.assertEqual((self.esp / f'Aurora/limine/{k}/linux.efi').read_bytes(), data)
+
+    def test_built_ukis_are_removed_when_a_write_fails(self):
+        self.ctxr('apple,j704', 'apple,t8142')
+        tmp = self.root / 'tmp'
+        tmp.mkdir()
+        write(self.bin / 'sync', '#!/bin/sh\ncase "$*" in *linux.efi.new) exit 1 ;; esac\n', 0o755)
+        result = run([str(BOOT / 'aurora-limine-update')], dict(self.env, TMPDIR=str(tmp)), check=False)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(list(tmp.iterdir()), [])
+
     def test_a_ctxr_window_without_systemds_stub_leaves_the_menu_alone(self):
         self.ctxr('apple,j704', 'apple,t8142')
         self.uki_stub.unlink()
