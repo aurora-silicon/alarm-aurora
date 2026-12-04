@@ -32,7 +32,7 @@ diff -ruN a/panels/display/cc-night-light-page.c b/panels/display/cc-night-light
  
      GtkAdjustment *adjustment_from_hours;
      GtkAdjustment *adjustment_from_minutes;
-@@ -116,9 +120,48 @@
+@@ -116,9 +120,53 @@
      gtk_stack_set_visible_child (stack, is_pm ? GTK_WIDGET (button_pm) : GTK_WIDGET (button_am));
  }
  
@@ -61,14 +61,19 @@ diff -ruN a/panels/display/cc-night-light-page.c b/panels/display/cc-night-light
 +ambient_white_point_update_visibility (CcNightLightPage *self)
 +{
 +    gboolean available = FALSE;
++    gboolean reported = FALSE;
 +
 +    if (self->ambient_white_point_has_key && self->proxy_color != NULL) {
 +        g_autoptr(GVariant) value = NULL;
 +        value = g_dbus_proxy_get_cached_property (self->proxy_color, "AmbientWhitePointAvailable");
-+        if (value != NULL && g_variant_is_of_type (value, G_VARIANT_TYPE_BOOLEAN))
++        if (value != NULL && g_variant_is_of_type (value, G_VARIANT_TYPE_BOOLEAN)) {
 +            available = g_variant_get_boolean (value);
++            reported = TRUE;
++        }
 +    }
-+    if (self->ambient_white_point_has_key && self->ambient_white_point_sensor)
++    /* The sensor seen when the page opened only stands in for a daemon that
++     * does not report the property yet; a live report always wins. */
++    if (self->ambient_white_point_has_key && !reported && self->ambient_white_point_sensor)
 +        available = TRUE;
 +    gtk_widget_set_visible (GTK_WIDGET (self->ambient_white_point_group), available);
 +}
@@ -81,7 +86,7 @@ diff -ruN a/panels/display/cc-night-light-page.c b/panels/display/cc-night-light
      if (cc_display_config_manager_get_night_light_supported (self->config_manager)) {
          gboolean automatic;
          gboolean disabled_until_tomorrow = FALSE;
-@@ -560,6 +603,8 @@
+@@ -560,6 +608,8 @@
      gtk_widget_class_bind_template_child (widget_class, CcNightLightPage, spinbutton_to_minutes);
      gtk_widget_class_bind_template_child (widget_class, CcNightLightPage, stack_from);
      gtk_widget_class_bind_template_child (widget_class, CcNightLightPage, stack_to);
@@ -90,7 +95,7 @@ diff -ruN a/panels/display/cc-night-light-page.c b/panels/display/cc-night-light
  
      gtk_widget_class_bind_template_callback (widget_class, dialog_am_pm_from_button_clicked_cb);
      gtk_widget_class_bind_template_callback (widget_class, dialog_am_pm_to_button_clicked_cb);
-@@ -596,6 +641,20 @@
+@@ -596,6 +646,20 @@
  
      g_settings_bind_writable (self->settings_display, "night-light-enabled", self->night_light_toggle_row, "sensitive",
                                FALSE);
