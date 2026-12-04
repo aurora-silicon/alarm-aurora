@@ -106,33 +106,38 @@ if ctxr_window; then
   uki=1
 fi
 
-# Room for what changes, counting the space the old copies free. A UKI may change whenever its kernel,
-# initramfs or command line does, so it counts in full.
-need=4194304
-for k in "${kernels[@]}"; do
-  for f in vmlinuz-$k:Image initramfs-$k.img:initramfs.img; do
-    src=$boot/${f%%:*} dst=$dir/$k/${f##*:}
-    (( uki )) && need=$(( need + $(stat -c%s "$src") ))
-    cmp -s "$src" "$dst" && continue
-    need=$(( need + $(stat -c%s "$src") ))
+# Build the UKIs first, off the ESP, so the space check below knows their real size.
+declare -A built=()
+trap 'rm -f "${built[@]}"' EXIT
+if (( uki )); then
+  for k in "${kernels[@]}"; do
+    built[$k]=$(mktemp) || fail "cannot build the UKI of $k; $conf is unchanged"
+    build_uki "${built[$k]}" "$boot/vmlinuz-$k" "$boot/initramfs-$k.img" "${release[$k]}" || fail "cannot build the UKI of $k; $conf is unchanged"
   done
-done
-avail=$(df -B1 --output=avail "$ESP" | tail -n 1)
-(( avail > need )) || fail "the ESP has $avail bytes free, the kernel copies need $need; $conf is unchanged"
+fi
 
+# The copies to write, in order: SRC[i] goes to DST[i].
+src=() dst=()
 for k in "${kernels[@]}"; do
-  install -d "$dir/$k"
-  put "$boot/vmlinuz-$k" "$dir/$k/Image"
-  put "$boot/initramfs-$k.img" "$dir/$k/initramfs.img"
-  if (( uki )); then
-    built=$(mktemp) || fail "cannot build the UKI of $k"
-    build_uki "$built" "$boot/vmlinuz-$k" "$boot/initramfs-$k.img" "${release[$k]}" || { rm -f "$built"; fail "cannot build the UKI of $k; $conf is unchanged"; }
-    put "$built" "$dir/$k/linux.efi"
-    rm -f "$built"
-  else
-    rm -f "$dir/$k/linux.efi"
-  fi
+  src+=("$boot/vmlinuz-$k" "$boot/initramfs-$k.img"); dst+=("$dir/$k/Image" "$dir/$k/initramfs.img")
+  (( uki )) && { src+=("${built[$k]}"); dst+=("$dir/$k/linux.efi"); }
 done
+
+# Room: put() stages each file beside its target and renames it over the target, one file at a time. So each
+# write needs its new file plus a margin free, and afterwards the old copy's space is free again.
+margin=4194304
+avail=$(df -B1 --output=avail "$ESP" | tail -n 1)
+free=$avail
+for i in "${!src[@]}"; do
+  cmp -s "${src[$i]}" "${dst[$i]}" && continue
+  size=$(stat -c%s "${src[$i]}") old=0
+  [[ -f ${dst[$i]} ]] && old=$(stat -c%s "${dst[$i]}")
+  (( free > size + margin )) || fail "the ESP has $avail bytes free; writing ${dst[$i]} needs $(( size + margin )) with $free left by then; $conf is unchanged"
+  free=$(( free - size + old ))
+done
+
+for k in "${kernels[@]}"; do install -d "$dir/$k"; (( uki )) || rm -f "$dir/$k/linux.efi"; done
+for i in "${!src[@]}"; do put "${src[$i]}" "${dst[$i]}"; done
 
 # In pending, copy the trial EFI binary before publishing the menu so a failed write leaves no menu behind.
 if [[ $phase == pending ]]; then

@@ -337,6 +337,32 @@ remember_last_entry: no
                 self.assertNotIn('protocol: efi', conf)
                 self.assertNotIn('UKI', conf)
 
+    def test_a_kernel_update_needs_room_for_one_staged_copy_at_a_time(self):
+        # A kernel update on a near-full ESP: each copy is staged beside the old one and renamed over it, so
+        # the peak is the largest new file (the UKI) plus the 4 MiB margin, not every changed copy at once.
+        mib = 1 << 20
+        self.ctxr('apple,j716s', 'apple,t6050')
+        write(self.root / 'boot/vmlinuz-linux-aurora', b'I' * 3 * mib)
+        write(self.root / 'boot/initramfs-linux-aurora.img', b'R' * 2 * mib)
+        for avail, fits in ((10 * mib, True), (8 * mib, False)):
+            with self.subTest(avail=avail):
+                for name, size in (('Image', 3), ('initramfs.img', 2), ('linux.efi', 5)):
+                    write(self.esp / f'Aurora/limine/linux-aurora/{name}', b'o' * size * mib)
+                write(self.esp / 'limine.conf', 'previous menu\n')
+                write(self.bin / 'df', f'#!/bin/sh\necho Avail\necho {avail}\n', 0o755)
+                result = self.update(check=False)
+                image = (self.esp / 'Aurora/limine/linux-aurora/Image').read_bytes()
+                if fits:
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    self.assertEqual(image, b'I' * 3 * mib)
+                    self.assertIn('protocol: efi', (self.esp / 'limine.conf').read_text())
+                else:
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertIn('linux-aurora/linux.efi needs', result.stderr)
+                    self.assertEqual(image, b'o' * 3 * mib)
+                    self.assertEqual((self.esp / 'limine.conf').read_text(), 'previous menu\n')
+                self.assertEqual(list(self.esp.rglob('*.new')), [])
+
     def test_a_ctxr_window_without_systemds_stub_leaves_the_menu_alone(self):
         self.ctxr('apple,j704', 'apple,t8142')
         self.uki_stub.unlink()
