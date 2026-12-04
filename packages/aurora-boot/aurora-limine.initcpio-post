@@ -7,6 +7,8 @@ set -u
 kernel=${1:-} initramfs=${2:-}
 esp=${ESP:-/boot/efi}
 boot=${AURORA_LIMINE_BOOT:-/boot}
+omarchy_gate=${AURORA_OMARCHY_LIMINE_GATE:-/var/lib/omarchy/limine.enabled}
+[[ ! -e $omarchy_gate ]] || exit 0
 [[ -f $esp/Aurora/limine/state ]] || exit 0
 # Skip fallback images and images written outside /boot (e.g. mkinitcpio -g).
 [[ -n $kernel && -n $initramfs && $initramfs == "$boot"/* && $initramfs != *-fallback.img ]] || exit 0

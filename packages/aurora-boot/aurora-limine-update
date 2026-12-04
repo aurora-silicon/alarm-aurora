@@ -21,6 +21,7 @@ os_release=${AURORA_LIMINE_OS_RELEASE:-/etc/os-release}
 cmdline_tool=${AURORA_LIMINE_CMDLINE:-/usr/lib/aurora/aurora-limine-cmdline}
 grub_cfg=${AURORA_LIMINE_GRUB_CFG:-/etc/default/grub}
 grub_dropins=${AURORA_LIMINE_GRUB_DROPINS:-/etc/default/grub.d}
+omarchy_gate=${AURORA_OMARCHY_LIMINE_GATE:-/var/lib/omarchy/limine.enabled}
 state=$ESP/Aurora/limine/state
 dir=$ESP/Aurora/limine
 conf=$ESP/limine.conf
@@ -29,6 +30,8 @@ HEADER='# Written by aurora-limine-update from /etc/default/grub, /etc/default/g
 log() { echo "aurora-limine-update: $*"; }
 fail() { echo "aurora-limine-update: $*" >&2; exit 1; }
 
+# Yield to Omarchy's Limine UKI manager when it owns the ESP loader.
+[[ ! -e $omarchy_gate ]] || exit 0
 [[ -f $state ]] || exit 0
 phase=$(<"$state")
 
