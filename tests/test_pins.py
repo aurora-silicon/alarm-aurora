@@ -63,14 +63,17 @@ class PinTests(unittest.TestCase):
         for name in ('speakersafetyd', 'speakersafetyd-aurora-profiles', 'speakerguardd'):
             self.assertFalse((ROOT / 'packages' / name).exists(), name)
             self.assertNotIn(name, json.loads((ROOT / 'sources.json').read_text()))
-        audio = (ROOT / 'packages/aurora-audio/PKGBUILD').read_text()
-        deps = re.search(r"(?ms)^\s*depends=\((.*?)\)", audio.split('package() {', 1)[1]).group(1).split()
+        recipe = (ROOT / 'packages/aurora-audio/PKGBUILD').read_text()
+        self.assertRegex(recipe, r"(?m)^pkgname=\('aurora-audio' 'aurora-audio-legacy-speakers'\)$")
+        audio = recipe.split('\npackage_aurora-audio() {\n', 1)[1].split('\n}\n', 1)[0]
+        legacy = recipe.split('\npackage_aurora-audio-legacy-speakers() {\n', 1)[1].split('\n}\n', 1)[0]
+        deps = re.search(r"(?ms)^\s*depends=\((.*?)\)", audio).group(1).split()
         self.assertIn("'speakerguardd-v2>=1.0.0alpha.2-13'", deps)
         self.assertIn("'aurora-speaker-upgrade>=0.1-0.29'", deps)
         self.assertNotIn("'speakersafetyd'", deps)
         self.assertNotIn("'speakerguardd'", deps)
-        conflicts = re.search(r"(?ms)^conflicts=\((.*?)\)", audio).group(1).split()
-        replaces = re.search(r"(?ms)^replaces=\((.*?)\)", audio).group(1).split()
+        conflicts = re.search(r"(?ms)^\s*conflicts=\((.*?)\)", audio).group(1).split()
+        replaces = re.search(r"(?ms)^\s*replaces=\((.*?)\)", audio).group(1).split()
         for name in ("'speakerguardd<0.2'", "'asahi-audio-aurora'", "'speakerguardd-v2<=1.0.0alpha.1-25'"):
             self.assertIn(name, replaces)
         for name in ("'speakerguardd<0.2'", "'asahi-audio-aurora'", "'speakerguardd-v2<=1.0.0alpha.1-25'"):
@@ -84,14 +87,24 @@ class PinTests(unittest.TestCase):
         self.assertNotIn("'speakersafetyd<2.0.1-2'", replaces)
         self.assertFalse([n for n in conflicts if 'speakersafetyd' in n], conflicts)
         self.assertFalse([n for n in replaces if n.strip("'") in ('speakersafetyd', 'speakersafetyd-aurora-profiles')], replaces)
-        self.assertIn("'asahi-audio'", re.search(r"(?ms)^conflicts=\((.*?)\)", audio).group(1).split())
+        self.assertIn("'asahi-audio'", conflicts)
         # A v2 build at that floor exists in this tree.
         self.assertGreaterEqual(updatelib.alpm_vercmp(
             '1.0.0alpha.2-' + re.search(r'(?m)^pkgrel=(\S+)$', text).group(1), '1.0.0alpha.2-13'), 0)
-        # The Asahi speaker graphs are not restored or installed for any Mac.
-        self.assertNotIn('0001-restore-legacy-speaker-graphs.patch', audio)
-        self.assertIn('0001-install-no-speaker-graphs.patch', audio)
-        self.assertIn('99-aurora-speaker-irq.conf', audio)
+        # aurora-audio installs no Asahi speaker graph for any Mac.
+        self.assertNotIn('0001-restore-legacy-speaker-graphs.patch', recipe)
+        self.assertIn('0001-install-no-speaker-graphs.patch', recipe)
+        self.assertIn('99-aurora-speaker-irq.conf', recipe)
+        # The Asahi speaker DSP of the speakersafetyd user opt-out is opt-in:
+        # no group, no replaces/provides, nothing depends on it, and check()
+        # keeps it out of wireplumber.conf.d (aurora-speaker-stack links it).
+        self.assertNotRegex(legacy, r'(?m)^\s*(groups|replaces|provides|conflicts|install)=')
+        self.assertNotRegex(recipe.split('\nprepare() {', 1)[0], r'(?m)^(groups|replaces|provides|conflicts|install|backup)=')
+        self.assertIn('"aurora-audio=$pkgver-$pkgrel"', legacy)
+        self.assertIn("-path '*/wireplumber.conf.d/*'", recipe)
+        for pkg in (ROOT / 'packages').glob('*/PKGBUILD'):
+            for m in re.finditer(r"(?ms)^\s*(?:make)?depends=\((.*?)\)", pkg.read_text()):
+                self.assertNotIn('aurora-audio-legacy-speakers', m.group(1), pkg)
         # User opt-out tool, docs, and upgrade migration hook.
         self.assertIn('install=aurora-audio.install', audio)
         self.assertIn('aurora-speaker-stack', audio)

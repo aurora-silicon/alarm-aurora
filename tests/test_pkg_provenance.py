@@ -119,6 +119,41 @@ class PkgProvenanceTests(unittest.TestCase):
                     {},
                 )
 
+    def test_edge_kernel_requires_pinned_dispatch_and_exact_attempt(self):
+        branch = 'edge-staging/test'
+        revision = f'refs/heads/{branch}@{SHA}'
+        run = _run_meta(head_sha=SHA, head_branch=branch, event='workflow_dispatch', run_attempt=2)
+        job = _gcp_job('linux-aurora', run_attempt=2)
+        uri = f'https://github.com/{REPO}/actions/runs/4200/attempts/2'
+
+        def eligible(meta=run, pkg='linux-aurora', jobs=(job,), pin=revision):
+            return pkg_provenance.gcp_build_invocations(meta, REPO, pkg, jobs=jobs, edge_revision=pin)
+
+        self.assertEqual(eligible(), {uri: 9101})
+        for change in ({'head_sha': 'f' * 40}, {'head_branch': 'edge-staging/other'},
+                       {'event': 'push'}, {'run_attempt': 1}, {'workflow_id': 1}):
+            self.assertEqual(eligible(meta=run | change), {})
+        for package in ('mesa-aurora', 'aura', 'mesa-aurora-fex-guest'):
+            self.assertEqual(eligible(pkg=package), {})
+        for changed in ({'name': 'build (mesa-aurora)'}, {'runner_group_name': 'Default'},
+                        {'labels': []}, {'run_id': 1}, {'conclusion': 'failure'}):
+            self.assertEqual(eligible(jobs=[job | changed]), {})
+        for pin in (None, '', 'refs/heads/' + branch):
+            self.assertEqual(eligible(pin=pin), {})
+        for env, invocation in [('self-hosted', uri), ('self-hosted', uri[:-1] + '1'),
+                                ('github-hosted', uri)]:
+            with patch.object(subprocess, 'check_output', return_value=_attest_json(env, invocation)) as out:
+                args = (Path('kernel.pkg.tar.zst'), REPO, SHA, eligible())
+                if env == 'self-hosted' and invocation == uri:
+                    self.assertEqual(pkg_provenance.verify_package(*args, source_ref='refs/heads/' + branch), uri)
+                else:
+                    with self.assertRaises(ValueError):
+                        pkg_provenance.verify_package(*args, source_ref='refs/heads/' + branch)
+                cmd = out.call_args.args[0]
+                self.assertEqual(cmd[cmd.index('--source-ref') + 1], 'refs/heads/' + branch)
+                for option in ('--source-digest', '--signer-digest'):
+                    self.assertEqual(cmd[cmd.index(option) + 1], SHA)
+
     def test_verify_package_hosted_fallback_denies_self_hosted(self):
         pkg = Path('/tmp/mesa-aurora-1-aarch64.pkg.tar.zst')
         with patch.object(subprocess, 'run') as mock_run:
@@ -283,7 +318,7 @@ class WorkflowGcpWiringTests(unittest.TestCase):
         subprocess.run(['bash', '-n', str(script)], check=True)
         text = script.read_text()
         self.assertIn('Host.Security.Rootless', text)
-        self.assertIn('mesa-aurora|linux-aurora|aura', text)
+        self.assertIn('[[ $package == linux-aurora ]] || exit 2', text)
 
 
 if __name__ == '__main__':

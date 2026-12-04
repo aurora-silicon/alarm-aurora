@@ -39,13 +39,20 @@ def main():
         parser.error('use a fresh output directory')
     files = sorted(path for path in args.packages.rglob('*.pkg.tar.*') if not path.name.endswith('.sig'))
     rows = {path: pkginfo(path) for path in files}
+    for path, (base, name, _) in rows.items():
+        if base != path.relative_to(args.packages).parts[0]:
+            raise ValueError(f'{name}: package base does not match the downloaded artifact')
     names = edgelib.select(list(rows.values()))
-    expected = [name for bases in edgelib.FAMILIES.values() for base in bases
-                for name in edgelib.pkgnames((args.recipes / base / 'PKGBUILD').read_text())]
-    edgelib.check_complete(names, expected)
+    for bases in edgelib.FAMILIES.values():
+        for base in bases:
+            expected = edgelib.pkgnames((args.recipes / base / 'PKGBUILD').read_text())
+            edgelib.check_complete([name for recipe, name, _ in rows.values() if recipe == base], expected)
     args.output.mkdir(parents=True)
     for path in files:
-        shutil.copyfile(path, args.output / path.name)
+        target = args.output / path.name
+        if target.exists():
+            raise ValueError(f'duplicate package filename: {path.name}')
+        shutil.copyfile(path, target)
     trees = json.loads(args.trees.read_text())
     record = {'schema': 1, 'channel': 'edge', 'build_run': args.build_run, 'packages': names,
               'packaged_sources': edgelib.packaged_sources(json.loads(args.sources.read_text()),

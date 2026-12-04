@@ -94,6 +94,7 @@ jobs:
           LINUX: ${{ steps.packaged-sources.outputs.linux }}
           MESA: ${{ steps.packaged-sources.outputs.mesa }}
           LINUX_SOURCE_SHA256: ${{ steps.linux-publication.outputs.source-sha256 }}
+          AURORA_ALARM_GCP_EDGE_REVISION: ${{ vars.AURORA_ALARM_GCP_EDGE_REVISION }}
           BUILD_HEAD: ${{ steps.packaged-sources.outputs.head }}
           BUILD_RUN: ${{ inputs.build-run }}
         run: |
@@ -116,12 +117,7 @@ jobs:
             gh api "repos/$GITHUB_REPOSITORY/contents/packages/$package/PKGBUILD?ref=$head" \
               -H 'Accept: application/vnd.github.raw+json' > "recipes/$package/PKGBUILD"
           done
-          find downloaded -name '*.pkg.tar.*' ! -name '*.sig' -print0 |
-            while IFS= read -r -d '' file; do
-              gh attestation verify "$file" --repo "$GITHUB_REPOSITORY" \
-                --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/packages.yml" \
-                --source-digest "$head" --deny-self-hosted-runners
-            done
+          python3 scripts/verify-edge-packages.py build-run.json downloaded
       - name: Authenticate the immutable ALARM base
         env:
           GH_TOKEN: ${{ github.token }}

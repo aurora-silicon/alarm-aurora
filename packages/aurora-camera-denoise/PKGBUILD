@@ -1,6 +1,6 @@
 pkgname=aurora-camera-denoise
 pkgver=0.1.0
-pkgrel=10
+pkgrel=12
 pkgdesc='PipeWire filter that denoises the built-in camera on Apple silicon laptops, like macOS'
 arch=('aarch64')
 groups=('aurora-platform-apple-silicon')

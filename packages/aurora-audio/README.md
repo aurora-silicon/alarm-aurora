@@ -37,10 +37,30 @@ per-bind kernel interlock is armed on every boot, and starts
 installation, interlock switching, or service startup fails, the prior `sgv2`
 state is kept or restored and the command exits non-zero.
 
-Because `aurora-audio` no longer ships the Asahi speaker DSP graphs, speaker
-FIRs, or the WirePlumber raw speaker volume lock, opting into stock
-`speakersafetyd` runs without those Asahi speaker profiles unless you supply
-them separately.
+`speakersafetyd` protects the amplifiers only. The speaker voicing and the
+raw speaker volume lock come from the Asahi speaker DSP graph in WirePlumber,
+which `aurora-audio` itself no longer ships. The opt-out therefore also
+installs `aurora-audio-legacy-speakers`: the Asahi speaker graphs, their FIRs
+and the raw speaker volume lock, cut from the same asahi-audio tree. That
+package is inert on its own. Its WirePlumber fragment lives in
+`/usr/share/aurora-audio/legacy-speakers/`, and the command links it into
+`/etc/wireplumber/wireplumber.conf.d/` only while `speakersafetyd` is
+selected. `select sgv2` and the upgrade migration of a default install remove
+the link again. Macs with no Asahi speaker graph (for example the 14-inch M4
+MacBook Pros, J604 and J614) cannot use the opt-out. Before switching, the command checks
+that this Mac's complete speaker DSP chain is installed: a WirePlumber rule
+that creates a speaker graph for the Mac's speaker PCM, the graph and every
+FIR it loads, the rule that gives the speaker PCM the node name the graph
+targets, and the loaded `asahi-lock-volume.lua` script. It reads the
+system's WirePlumber configuration the way WirePlumber merges it (search
+path priority, fragment order, `override.` sections, and the last ALSA rule
+that names the speaker PCM); a user's own `~/.config/wireplumber` is not
+checked. If any part is
+missing, it lists what is missing and changes nothing, so `speakerguardd` v2
+stays in charge. The same check runs before `speakersafetyd` starts on every
+boot: if the chain goes missing later, the interlock stays held and the
+speakers stay at the kernel's safe level. `aurora-speaker-stack status` shows
+whether the chain is complete.
 
 To check the active selection or switch back to `speakerguardd` v2:
 

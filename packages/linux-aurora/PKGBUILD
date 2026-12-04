@@ -6,13 +6,13 @@
 
 _auroraver=7.3.0
 _aurorarel=1
-pkgrel=49
+pkgrel=53
 
 # Immutable pin on aurora-silicon/linux main. Every bump is a
 # PR that moves _commit; its cold-boot qualification is recorded in
 # the PR's attached qualification evidence before channel publication.
-_commit=f53f2fe9dd86268ebd07b3f493bc6a95fb894a76
-_sha256=5e85902807ed410152f7af29179d1322f47db72b73802851d690e082edc2c169
+_commit=1675a62307d2a1033e06be35d8b2a97b06600701
+_sha256=9c930618e5ac53786c03ef0e3d68584cde9e645075b5b36e5d7a51c66bb34ddc
 
 # 1 with a kernel pin whose configuration resolves CONFIG_ARM64_CTXR_EXECMEM=y
 # (aurora-silicon/linux#985), which keeps every kernel code page inside the
@@ -34,8 +34,9 @@ if (( _ctxr_execmem )); then _ctxr_provides=('aurora-ctxr-execmem'); fi
 # the encoder's whole power-domain chain. 1.0.0b18: the J473 device tree of
 # this pin (linux#3405) runs HDMI from the primary display processor, which
 # needs aura/pull/544; b18 in turn hands the DCP over with a byte-sized OSLog
-# buffer that only kernels with linux#3689 accept.
-_aura_version=1.0.0b18
+# buffer that only kernels with linux#3689 accept. 1.0.0b19: Aurora Nightly
+# 2026-12-03 trio (aura#652, incl. #650 ANS cold-start fix on J713).
+_aura_version=1.0.0b19
 
 # The DT ABI generation this kernel's trees use and need (dtb-abi, installed as
 # /usr/lib/modules/<release>/dtb-abi). update-m1n1 refuses to put newer-
@@ -62,10 +63,10 @@ source=(validate-config.py "linux-${_commit}.tar.gz::https://codeload.github.com
         rust-toolchain.toml bindgen-kernel.py config 50-aurora-user4k.cfg aurora-userpages.hook
         dtb-abi)
 sha256sums=('534214d07ad388822b3d7ca2b63efce988c1424131329775479ebbd7552715b0'
-            '5e85902807ed410152f7af29179d1322f47db72b73802851d690e082edc2c169'
+            '9c930618e5ac53786c03ef0e3d68584cde9e645075b5b36e5d7a51c66bb34ddc'
             '76cef34049e1e22be3abc0c9a457c381f8cdcf7ac419322c928555d269f0be08'
             '84a03d5fea19cae243c89f50c1736c639622d25d4d1de8d7d53ebd8f603c0f62'
-            '4d27e00b63c930e2e137ce6980eb830ac404a89f96a07999ec89d35dae7a0d61'
+            '16a153e64a26c40fbe9c511e14fc12ab7e27f8f3c984f85db47dd27e342f5170'
             '26293576b6b9091cc8a725a85326b945f32fc87127878c8704d2f3927d58bd69'
             '85455ba75cdbb6ffbe90871154100f1d2bc271ec18071b5b98acf5bc7b1ec6b6'
             '4355a46b19d348dc2f57c046f8ef63d4538ebb936000f3c9ee954a27460dd865')
@@ -195,7 +196,9 @@ _package_kernel() {
   provides=(WIREGUARD-MODULE linux-asahi=${pkgver} "${_ctxr_provides[@]}")
   # sep-key interfaces 3 and 4 (linux#1506, #1544): aurora-fido before 0.2.0-2
   # speaks only 1 and 2 and crash-loops against this kernel.
-  conflicts=(linux-asahi 'aurora-fido<0.2.0-2')
+  # linux#3212 speaker mux grant: speakerguardd-v2 before eccb71c2 (-19) fails
+  # the switch test and leaves speakers muted at the floor.
+  conflicts=(linux-asahi 'aurora-fido<0.2.0-2' 'speakerguardd-v2<1.0.0alpha.2-19')
 
   local kernver="$(<$O/version)"
   local modulesdir="$pkgdir/usr/lib/modules/$kernver"

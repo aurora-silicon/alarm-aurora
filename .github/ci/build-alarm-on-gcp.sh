@@ -2,14 +2,10 @@
 set -euo pipefail
 
 package=${1:?package required}
-case "$package" in
-  mesa-aurora|linux-aurora|aura) ;;
-  *) exit 2 ;;
-esac
+[[ $package == linux-aurora ]] || exit 2
 
 disk=/var/lib/aurora-ci
 mountpoint -q "$disk"
-test -w "$disk/ccache"
 test "$(uname -m)" = aarch64
 test "$(nproc)" = 32
 test "$(podman info --format '{{.Host.Security.Rootless}}')" = true
@@ -138,6 +134,8 @@ podman run --rm --security-opt=no-new-privileges \
       ln -sf /usr/bin/ccache "/tmp/ccache-wrappers/$compiler"
     done
 
+    printf "Persistent kernel compiler cache before build:\n"
+    runuser -u builder -- ccache --show-stats
     printf "Building %s for ALARM with %s jobs\n" "$package" "$OMARCHY_BUILD_JOBS"
     runuser -u builder -- env \
       PATH="/tmp/ccache-wrappers:$PATH" \
@@ -156,7 +154,7 @@ podman run --rm --security-opt=no-new-privileges \
     runuser -u builder -- env \
       CCACHE_DIR="$CCACHE_DIR" \
       CCACHE_STATSLOG=/tmp/aurora-ccache-stats \
-      ccache --show-log-stats || true
+      ccache --show-log-stats
 
     mkdir -p /src/out/packages
     for archive in ./*.pkg.tar.*; do
@@ -164,17 +162,11 @@ podman run --rm --security-opt=no-new-privileges \
       cp "$archive" "/src/out/packages/${name//:/_}"
     done
 
-    if [[ $package == linux-aurora ]]; then
-      for cfg in /tmp/package-build/src/linux-*/build/base/.config; do
-        [[ -f $cfg ]] || continue
-        rel=${cfg#/tmp/package-build/}
-        target="/src/out/container/tmp/package-build/$rel"
-        mkdir -p "$(dirname "$target")"
-        cp "$cfg" "$target"
-      done
-    fi
-
-    if [[ $package == mesa-aurora ]]; then
-      /bin/bash /src/scripts/test-graphics-upgrade /tmp/package-build
-    fi
+    for cfg in /tmp/package-build/src/linux-*/build/base/.config; do
+      [[ -f $cfg ]] || continue
+      rel=${cfg#/tmp/package-build/}
+      target="/src/out/container/tmp/package-build/$rel"
+      mkdir -p "$(dirname "$target")"
+      cp "$cfg" "$target"
+    done
   ' build "$package"

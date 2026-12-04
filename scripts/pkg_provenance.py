@@ -1,5 +1,6 @@
 """Authenticate native ALARM packages before signing and verify their recorded GCP producer."""
 import json
+import re
 import subprocess
 import sys
 
@@ -24,13 +25,25 @@ def attests(root, commit):
     return 'actions/attest-build-provenance' in workflow.stdout
 
 
-def gcp_build_invocations(metadata, repository, package, *, jobs=None, api=None):
+def gcp_build_invocations(metadata, repository, package, *, jobs=None, api=None, edge_revision=None):
     """Return signed invocation URIs mapped to successful, eligible GitHub job IDs."""
     pkg = _package_name(package)
     run = metadata.get('id')
+    # Testing calls this without an Edge revision and trusts only main.
+    branch = metadata.get('head_branch') or ''
+    sha = metadata.get('head_sha') or ''
+    staging = edge_revision is not None
+    if staging:
+        if (pkg != 'linux-aurora' or not branch.startswith('edge-staging/')
+                or not re.fullmatch('[0-9a-f]{40}', sha)
+                or edge_revision != f'refs/heads/{branch}@{sha}'
+                or metadata.get('event') != 'workflow_dispatch'
+                or type(metadata.get('run_attempt')) is not int or metadata['run_attempt'] <= 0):
+            return {}
+    elif branch != 'main':
+        return {}
     if (repository != 'aurora-silicon/alarm-aurora' or pkg not in GCP_PACKAGES
             or type(run) is not int or run <= 0
-            or metadata.get('head_branch') != 'main'
             or metadata.get('workflow_id') != WORKFLOW_ID or metadata.get('path') != WORKFLOW
             or metadata.get('event') not in ('push', 'workflow_dispatch')
             or metadata.get('status') != 'completed' or metadata.get('conclusion') != 'success'
@@ -38,13 +51,16 @@ def gcp_build_invocations(metadata, repository, package, *, jobs=None, api=None)
         return {}
     if jobs is None:
         fetch = api or lib.gh_api
-        pages = fetch(f'repos/{repository}/actions/runs/{run}/jobs?filter=all&per_page=100', paginate=True)
+        route = (f'attempts/{metadata["run_attempt"]}/jobs?per_page=100' if staging
+                 else 'jobs?filter=all&per_page=100')
+        pages = fetch(f'repos/{repository}/actions/runs/{run}/{route}', paginate=True)
         jobs = (job for page in pages for job in page['jobs'])
     job_name = f'build ({pkg})'
     return {
         f'https://github.com/{repository}/actions/runs/{run}/attempts/{job["run_attempt"]}': job['id']
         for job in jobs
         if job.get('name') == job_name and job.get('run_id') == run
+        and (not staging or job.get('run_attempt') == metadata['run_attempt'])
         and job.get('status') == 'completed' and job.get('conclusion') == 'success'
         and job.get('runner_group_name') == GCP_LABEL and GCP_LABEL in (job.get('labels') or ())
         and type(job.get('run_attempt')) is int and job['run_attempt'] > 0
@@ -52,7 +68,7 @@ def gcp_build_invocations(metadata, repository, package, *, jobs=None, api=None)
     }
 
 
-def verify_package(path, repository, commit, gcp_invocations=None):
+def verify_package(path, repository, commit, gcp_invocations=None, *, source_ref='refs/heads/main'):
     """Return the attested GCP invocation, or None for a verified hosted package."""
     # Every snapshot re-attests the packages it carries, so a long-lived package
     # collects more attestations than gh's default 30, and the build's own one,
@@ -63,7 +79,7 @@ def verify_package(path, repository, commit, gcp_invocations=None):
     if not gcp_invocations:
         subprocess.run([*command, '--deny-self-hosted-runners'], check=True, stdout=subprocess.DEVNULL)
         return None
-    verified = subprocess.check_output([*command, '--source-ref', 'refs/heads/main',
+    verified = subprocess.check_output([*command, '--source-ref', source_ref,
                                         '--signer-digest', commit, '--format', 'json'], text=True)
     hosted = False
     for entry in json.loads(verified):
@@ -72,7 +88,7 @@ def verify_package(path, repository, commit, gcp_invocations=None):
         invocation = certificate.get('runInvocationURI')
         if env == 'self-hosted' and invocation in gcp_invocations:
             return invocation
-        if env == 'github-hosted':
+        if env == 'github-hosted' and source_ref == 'refs/heads/main':
             hosted = True
     if hosted:
         return None
