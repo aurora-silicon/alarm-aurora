@@ -324,6 +324,12 @@ remember_last_entry: no
         self.assertTrue((self.esp / 'Aurora/limine/linux-aurora/linux.efi').is_file())
         self.assertIn('/Aurora Linux (linux-aurora, UKI)\n  protocol: efi\n', (self.esp / 'limine.conf').read_text())
 
+    def test_macbook_neo_t8140_boots_ukis(self):
+        self.ctxr('apple,j700', 'apple,t8140', 'apple,arm-platform')
+        self.update()
+        self.assertTrue((self.esp / 'Aurora/limine/linux-aurora/linux.efi').is_file())
+        self.assertIn('/Aurora Linux (linux-aurora, UKI)\n  protocol: efi\n', (self.esp / 'limine.conf').read_text())
+
     def test_no_ctxr_window_keeps_linux_entries_and_drops_old_ukis(self):
         for compatible, monitor_free in ((('apple,j274', 'apple,t8103'), True),
                                          (('apple,j704', 'apple,t8142'), False)):
@@ -665,6 +671,9 @@ class PackageTests(unittest.TestCase):
             self.assertLess(name, '99-aurora-limine.hook')
         hook = (BOOT / 'aurora-limine.hook').read_text()
         self.assertIn('Type = Package\nTarget = limine\n', hook)
+        self.assertIn('Target = usr/share/aura/monitor-free\n', hook)
+        self.assertIn('Target = usr/lib/systemd/boot/efi/linuxaa64.efi.stub\n', hook)
+        self.assertIn('Target = usr/lib/aurora/aurora-limine-*\n', hook)
         self.assertIn('Exec = /usr/lib/aurora/aurora-limine-update\n', hook)
 
     def test_migration_is_opt_in(self):
