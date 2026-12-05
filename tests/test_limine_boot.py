@@ -513,5 +513,31 @@ class PackageTests(unittest.TestCase):
                       (BOOT / 'aurora-limine-confirm.service').read_text())
 
 
+    def test_mte_dropin_silent_without_dt_and_gates_only_t8142(self):
+        cfg = BOOT / '45-aurora-mte.cfg'
+        for shell in ('sh', 'bash'):
+            r = subprocess.run(
+                [shell, '-c', f'GRUB_CMDLINE_LINUX="rootflags=subvol=root"; GRUB_CMDLINE_LINUX_DEFAULT="quiet"; . "{cfg}"; printf "%s" "$GRUB_CMDLINE_LINUX"'],
+                capture_output=True, text=True, check=True,
+            )
+            self.assertEqual(r.stderr, '')
+            self.assertEqual(r.stdout, 'rootflags=subvol=root')
+        text = cfg.read_text()
+        with tempfile.TemporaryDirectory() as d:
+            for compat, expect in (
+                (b'apple,j704\x00apple,t8142\x00', 'rootflags=subvol=root arm64.nomte'),
+                (b'apple,k114s\x00apple,t6050\x00', 'rootflags=subvol=root'),
+            ):
+                fake = Path(d) / 'compatible'
+                fake.write_bytes(compat)
+                patched = Path(d) / '45.cfg'
+                patched.write_text(text.replace('/proc/device-tree/compatible', str(fake)))
+                r = subprocess.run(
+                    ['sh', '-c', f'GRUB_CMDLINE_LINUX="rootflags=subvol=root"; GRUB_CMDLINE_LINUX_DEFAULT="quiet"; . "{patched}"; . "{patched}"; printf "%s" "$GRUB_CMDLINE_LINUX"'],
+                    capture_output=True, text=True, check=True,
+                )
+                self.assertEqual(r.stderr, '')
+                self.assertEqual(r.stdout, expect)
+
 if __name__ == '__main__':
     unittest.main()
