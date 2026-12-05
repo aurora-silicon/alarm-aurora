@@ -1,0 +1,158 @@
+#!/usr/bin/env python3
+"""aurora-ubootvar: edit U-Boot's file-backed EFI variable store (ESP/ubootefi.var) from Linux.
+
+  aurora-ubootvar [--store FILE] show
+  aurora-ubootvar [--store FILE] bootnext-set DESC PATH   add Boot<NNNN> = short-form File(PATH) at the first
+                                                          unused number, set BootNext=NNNN, print NNNN
+  aurora-ubootvar [--store FILE] bootnext-clear NNNN      remove Boot<NNNN>, and BootNext if it names it
+  aurora-ubootvar [--store FILE] oneshot get|set ID|clear Limine's LoaderEntryOneShot
+
+U-Boot's boot manager deletes BootNext before it loads that option, loads a short-form file path from the
+first filesystem that has the file, and falls back to BootOrder when the load fails. Limine reads
+LoaderEntryOneShot from the same store and clears it as it boots the entry.
+
+The store is rebuilt with every other variable, its padding and its CRC unchanged, written beside the
+original, read back, and renamed over it. FILE defaults to $ESP/ubootefi.var (ESP=/boot/efi).
+"""
+import os
+import struct
+import sys
+import uuid
+import zlib
+
+MAGIC = b'UbEfiVa\x01'
+GLOBAL = uuid.UUID('8be4df61-93ca-11d2-aa0d-00e098032b8c').bytes_le
+LOADER = uuid.UUID('4a67b082-0a4c-41cf-b6c7-440b29bb8c4f').bytes_le
+NV_BS_RT = 7          # EFI_VARIABLE_NON_VOLATILE | BOOTSERVICE_ACCESS | RUNTIME_ACCESS
+LOAD_OPTION_ACTIVE = 1
+
+
+def parse(buf):
+    """[(guid, name, attr, time, data, padding)] of a store; padding is kept so a rebuild is byte-identical."""
+    _, magic, length, crc = struct.unpack_from('<Q8sII', buf, 0)
+    if magic != MAGIC or length != len(buf) or zlib.crc32(buf[24:]) != crc:
+        raise ValueError('not a valid ubootefi.var')
+    out, pos = [], 24
+    while pos < length:
+        dlen, attr, time, guid = struct.unpack_from('<IIQ16s', buf, pos)
+        pos += 32
+        end = pos
+        while buf[end:end + 2] != b'\0\0':
+            end += 2
+        name = buf[pos:end].decode('utf-16le')
+        pos = end + 2
+        end = (pos + dlen + 7) & ~7
+        out.append((guid, name, attr, time, buf[pos:pos + dlen], buf[pos + dlen:end]))
+        pos = end
+    return out
+
+
+def build(entries):
+    body = bytearray()
+    for guid, name, attr, time, data, pad in entries:
+        body += struct.pack('<IIQ16s', len(data), attr, time, guid) + (name + '\0').encode('utf-16le') + data
+        gap = ((len(body) + 7) & ~7) - len(body)
+        body += pad if len(pad) == gap else b'\0' * gap
+    return struct.pack('<Q8sII', 0, MAGIC, 24 + len(body), zlib.crc32(body)) + bytes(body)
+
+
+def load_option(desc, path):
+    """EFI_LOAD_OPTION with a short-form device path: one File() node, then End."""
+    file = (path + '\0').encode('utf-16le')
+    dp = struct.pack('<BBH', 4, 4, 4 + len(file)) + file + struct.pack('<BBH', 0x7f, 0xff, 4)
+    return struct.pack('<IH', LOAD_OPTION_ACTIVE, len(dp)) + (desc + '\0').encode('utf-16le') + dp
+
+
+def boot_numbers(entries):
+    nums = set()
+    for guid, name, *_ in entries:
+        if guid == GLOBAL and len(name) == 8 and name.startswith('Boot'):
+            try:
+                nums.add(int(name[4:], 16))
+            except ValueError:
+                pass
+    return nums
+
+
+def free_number(entries):
+    used = boot_numbers(entries)
+    return next(n for n in range(0x10000) if n not in used)
+
+
+def without(entries, guid, *names):
+    return [e for e in entries if not (e[0] == guid and e[1] in names)]
+
+
+def value(entries, guid, name):
+    return next((e[4] for e in entries if e[0] == guid and e[1] == name), None)
+
+
+def write(path, entries):
+    out = build(entries)
+    if [e[:5] for e in parse(out)] != [e[:5] for e in entries]:
+        raise RuntimeError('the rebuilt store does not read back')
+    tmp = path + '.new'
+    with open(tmp, 'wb') as f:
+        f.write(out)
+        f.flush()
+        os.fsync(f.fileno())
+    with open(tmp, 'rb') as f:
+        if f.read() != out:
+            raise RuntimeError(f'{tmp} does not read back')
+    os.replace(tmp, path)
+    fd = os.open(os.path.dirname(os.path.abspath(path)), os.O_RDONLY)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+
+def main(argv):
+    store = os.path.join(os.environ.get('ESP', '/boot/efi'), 'ubootefi.var')
+    if argv[:1] == ['--store']:
+        store, argv = argv[1], argv[2:]
+    if not argv:
+        sys.exit(__doc__)
+    with open(store, 'rb') as f:
+        entries = parse(f.read())
+    cmd, args = argv[0], argv[1:]
+    if cmd == 'show' and not args:
+        for guid, name, attr, _, data, _ in entries:
+            if guid == GLOBAL and name == 'BootNext':
+                print(f'BootNext {struct.unpack("<H", data)[0]:04X}')
+            elif guid == GLOBAL and name.startswith('Boot'):
+                print(name, data.hex())
+            elif guid == LOADER:
+                print(name, data.decode('utf-16le', 'replace').rstrip('\0'))
+    elif cmd == 'bootnext-set' and len(args) == 2:
+        num = free_number(entries)
+        name = f'Boot{num:04X}'
+        write(store, without(entries, GLOBAL, 'BootNext') + [
+            (GLOBAL, name, NV_BS_RT, 0, load_option(*args), b''),
+            (GLOBAL, 'BootNext', NV_BS_RT, 0, struct.pack('<H', num), b'')])
+        print(f'{num:04X}')
+    elif cmd == 'bootnext-clear' and len(args) == 1:
+        num = int(args[0], 16)
+        drop = [f'Boot{num:04X}']
+        if value(entries, GLOBAL, 'BootNext') == struct.pack('<H', num):
+            drop.append('BootNext')
+        new = without(entries, GLOBAL, *drop)
+        if new != entries:
+            write(store, new)
+    elif cmd == 'oneshot' and args in (['get'], ['clear']) or cmd == 'oneshot' and len(args) == 2 and args[0] == 'set' and args[1]:
+        name = 'LoaderEntryOneShot'
+        if args[0] != 'get':
+            keep = without(entries, LOADER, name)
+            new = keep + ([(LOADER, name, NV_BS_RT, 0, (args[1] + '\0').encode('utf-16le'), b'')] if args[0] == 'set' else [])
+            if new != entries:
+                write(store, new)
+                with open(store, 'rb') as f:
+                    entries = parse(f.read())
+        data = value(entries, LOADER, name)
+        print(data.decode('utf-16le').rstrip('\0') if data else '')
+    else:
+        sys.exit(__doc__)
+
+
+if __name__ == '__main__':
+    main(sys.argv[1:])
