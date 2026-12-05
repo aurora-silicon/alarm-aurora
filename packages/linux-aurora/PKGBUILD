@@ -6,13 +6,13 @@
 
 _auroraver=7.3.0
 _aurorarel=1
-pkgrel=54
+pkgrel=55
 
 # Immutable pin on aurora-silicon/linux main. Every bump is a
 # PR that moves _commit; its cold-boot qualification is recorded in
 # the PR's attached qualification evidence before channel publication.
-_commit=1675a62307d2a1033e06be35d8b2a97b06600701
-_sha256=9c930618e5ac53786c03ef0e3d68584cde9e645075b5b36e5d7a51c66bb34ddc
+_commit=24e0e292d9ec25f2c76e90d08b93175a2d350cda
+_sha256=de7d24fab393d8bab318f892d9e07f5f4197af616b99b06a7e21d469581a062c
 
 # 1 with a kernel pin whose configuration resolves CONFIG_ARM64_CTXR_EXECMEM=y
 # (aurora-silicon/linux#985), which keeps every kernel code page inside the
@@ -63,7 +63,7 @@ source=(validate-config.py "linux-${_commit}.tar.gz::https://codeload.github.com
         rust-toolchain.toml bindgen-kernel.py config 50-aurora-user4k.cfg aurora-userpages.hook
         dtb-abi)
 sha256sums=('534214d07ad388822b3d7ca2b63efce988c1424131329775479ebbd7552715b0'
-            '9c930618e5ac53786c03ef0e3d68584cde9e645075b5b36e5d7a51c66bb34ddc'
+            'de7d24fab393d8bab318f892d9e07f5f4197af616b99b06a7e21d469581a062c'
             '76cef34049e1e22be3abc0c9a457c381f8cdcf7ac419322c928555d269f0be08'
             '84a03d5fea19cae243c89f50c1736c639622d25d4d1de8d7d53ebd8f603c0f62'
             'fa4fa1f5ce7a4b9b73215f7f3511a51668dd15ce2341f3a968d327618c201464'
