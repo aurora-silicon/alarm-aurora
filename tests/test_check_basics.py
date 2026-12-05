@@ -274,6 +274,38 @@ class CheckBasicsTests(unittest.TestCase):
                 self.temporary = tempfile.TemporaryDirectory()
                 self.base = Path(self.temporary.name)
 
+    def test_fstab_check_needs_its_fsck(self):
+        root = self.desktop_root('minimal')
+        write(root / 'etc/fstab', 'UUID=a / btrfs subvol=root 0 0\nUUID=b /boot ext4 defaults 0 2\n'
+              'UUID=56DE-D208 /boot/efi vfat umask=0077 0 2\n')
+        write(root / 'usr/bin/fsck.ext4', mode=0o755)
+        result = self.check('--profile', 'minimal', '--root', str(root))
+        self.assertIn('fsck: FAIL: /etc/fstab asks to check /boot/efi (vfat), but fsck.vfat is not installed',
+                      result.stdout)
+        write(root / 'usr/bin/fsck.vfat', mode=0o755)
+        result = self.check('--profile', 'minimal', '--root', str(root))
+        self.assertIn('fsck: ok', result.stdout)
+
+    def test_fstab_pass_is_a_number(self):
+        root = self.desktop_root('minimal')
+        write(root / 'etc/fstab', 'UUID=a / btrfs subvol=root 0 0\nUUID=56DE-D208 /boot/efi vfat umask=0077 0 00\n')
+        result = self.check('--profile', 'minimal', '--root', str(root))
+        self.assertIn('fsck: ok', result.stdout)
+
+    def test_fsck_helper_must_be_an_executable_file(self):
+        root = self.desktop_root('minimal')
+        write(root / 'etc/fstab', 'UUID=a / btrfs subvol=root 0 0\nUUID=56DE-D208 /boot/efi vfat umask=0077 0 2\n')
+        missing = 'fsck: FAIL: /etc/fstab asks to check /boot/efi (vfat), but fsck.vfat is not installed'
+        write(root / 'usr/bin/fsck.vfat', mode=0o644)
+        self.assertIn(missing, self.check('--profile', 'minimal', '--root', str(root)).stdout)
+        (root / 'usr/bin/fsck.vfat').unlink()
+        (root / 'usr/bin/fsck.vfat').mkdir()
+        self.assertIn(missing, self.check('--profile', 'minimal', '--root', str(root)).stdout)
+        (root / 'usr/bin/fsck.vfat').rmdir()
+        write(root / 'usr/bin/fsck.fat', mode=0o755)
+        link(root / 'usr/bin/fsck.vfat', '/usr/bin/fsck.fat')
+        self.assertIn('fsck: ok', self.check('--profile', 'minimal', '--root', str(root)).stdout)
+
     def test_installed_but_disabled_sshd_passes(self):
         root = self.desktop_root('minimal')
         write(root / 'usr/lib/systemd/system/sshd.service', '[Service]\nExecStart=/usr/bin/sshd -D\n')

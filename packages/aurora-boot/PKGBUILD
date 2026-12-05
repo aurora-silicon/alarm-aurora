@@ -1,6 +1,6 @@
 pkgname=aurora-boot
 pkgver=20261018
-pkgrel=27
+pkgrel=28
 pkgdesc='Aurora Alarm boot integration'
 arch=('any')
 license=('MIT')
@@ -36,7 +36,7 @@ package() {
   # bolt authorizes USB4 and Thunderbolt devices, whose PCIe tunnels the kernel
   # builds only on that authorization (the domain's security level is user).
   # Plasma and GNOME pull it in; this brings it to minimal installs too.
-  depends=('mkinitcpio' 'limine' 'python' 'asahi-scripts' 'aura>=1.0.0b13' 'linux-aurora>=7.3.0.aurora1-37' 'uboot-aurora' 'aurora-firmware' 'aurora-firstboot' 'aurora-power-budget' 'aurora-neo-platform-config' 'aurora-m5-platform-config' 'aurora-audio>=4.1.aurora2-19' 'aurora-keyring' 'asahi-alarm-keyring' 'bolt')
+  depends=('mkinitcpio' 'limine' 'python' 'dosfstools' 'asahi-scripts' 'aura>=1.0.0b13' 'linux-aurora>=7.3.0.aurora1-37' 'uboot-aurora' 'aurora-firmware' 'aurora-firstboot' 'aurora-power-budget' 'aurora-neo-platform-config' 'aurora-m5-platform-config' 'aurora-audio>=4.1.aurora2-19' 'aurora-keyring' 'asahi-alarm-keyring' 'bolt')
   optdepends=('grub: fallback bootloader on systems that have not migrated to Limine')
   install -Dm644 90-aurora.conf "$pkgdir/etc/mkinitcpio.conf.d/90-aurora.conf"
   install -Dm644 aurora-usb4.install "$pkgdir/usr/lib/initcpio/install/aurora-usb4"
