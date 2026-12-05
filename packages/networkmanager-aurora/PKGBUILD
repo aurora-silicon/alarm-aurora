@@ -113,7 +113,7 @@ source=("https://gitlab.freedesktop.org/NetworkManager/NetworkManager/-/releases
         0102-iwd-wait-for-the-first-scan-instead-of-failing-an-activation.patch)
 sha256sums=('262864cfd198123d3e5dbe91937441b97ee9059d6d712e1a5bfbb1c54668d14d'
             '0292ac92c2a965e26e2399bb74f75f577858c91afb1e801b78184c09f20e0893'
-            '255d35498c067543cfd02030fb435beecf35d0637c7df38fc5d7d0148aff7a89'
+            'ee1bf902acb123ca9104fdc8ebead779793e146d23f6e0567d482ba17fbe11b3'
             'a8109cc9cb65a7da53a2c3964b6103e4d5d94b31afd4e4d0f557e610b157622e')
 
 prepare() {

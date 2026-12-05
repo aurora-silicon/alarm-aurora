@@ -1,17 +1,17 @@
 pkgname=aurora-sep-sk
 pkgver=0.1.0
-pkgrel=1
+pkgrel=2
 pkgdesc='OpenSSH security-key provider: ecdsa-sk keys in the Secure Enclave (members of the sep-key group)'
 arch=('aarch64')
 groups=('aurora-platform-apple-silicon')
 url='https://github.com/aurora-silicon/aurora-sep-userspace'
 license=('MIT')
-_commit=72eaf547174745b9c1e008faeeaa1e98b80bc310
+_commit=068b56677595bd5db90769c633f3cb21d91da27d
 makedepends=('gcc' 'make' 'pkgconf' 'openssl')
 # ssh-sk-helper needs libfido2 for any security key, ours included.
 checkdepends=('openssh' 'libfido2' 'git')
 source=("aurora-sep-userspace-$_commit.tar.gz::https://codeload.github.com/aurora-silicon/aurora-sep-userspace/tar.gz/$_commit")
-sha256sums=('d6d805b8f2c406a06a9e96e69a3ed9a0a62ada85c8b12a5185f6a9fce4330118')
+sha256sums=('f34a2d044543a11edf2ed2e27a5255871051f52c68b8f2d0e1642267fcb3208d')
 
 build() {
   # makepkg exports CFLAGS/LDFLAGS; the Makefile appends its own (-fPIC, hidden visibility).

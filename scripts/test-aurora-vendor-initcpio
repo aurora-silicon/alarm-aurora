@@ -1,0 +1,146 @@
+#!/bin/bash
+# SPDX-License-Identifier: MIT
+# Pack packages/aurora-firmware/aurora-vendor.install with the real mkinitcpio
+# against a real kernel module tree (aurora-installer#274), inside an Arch container:
+#   docker run --rm -v "$PWD:/src:ro" archlinux:base bash /src/scripts/test-aurora-vendor-initcpio
+# Cases:
+#   absent:    kernel lacks both Neo radio modules (mt7932_fullmac, mt7932_bt_pcie);
+#              initramfs must still build with 0 errors and carry aop, dockchannel_hid,
+#              and the wireless regulatory database.
+#   wifi-only: kernel has mt7932_fullmac only; initramfs carries it and omits mt7932_bt_pcie.
+#   bt-only:   kernel has mt7932_bt_pcie only; initramfs carries it and omits mt7932_fullmac.
+#   present:   kernel has both Neo radio modules; initramfs carries both (control).
+set -euo pipefail
+
+src=${SRC:-/src}
+hook="$src/packages/aurora-firmware/aurora-vendor.install"
+[[ -r $hook ]] || { echo "no hook at $hook" >&2; exit 2; }
+
+pacman -Syu --noconfirm --needed mkinitcpio linux cpio > /dev/null
+for binary in bash mount umount mkdir tr cpio grep modprobe udevadm cp rm sha256sum; do
+  command -v "$binary" > /dev/null || { echo "fixture missing $binary" >&2; exit 2; }
+done
+
+kver=$(ls /usr/lib/modules | head -1)
+mods=/usr/lib/modules/$kver
+donor=$(find "$mods/kernel" -name 'dummy.ko*' -print -quit)
+[[ -n $donor ]] || { echo "no donor module in $mods" >&2; exit 2; }
+ext=${donor##*/dummy}
+
+install -Dm644 "$hook" /usr/lib/initcpio/install/aurora-vendor
+for path in /usr/lib/firmware/regulatory.db \
+  /usr/lib/firmware/regulatory.db.p7s \
+  /usr/lib/modprobe.d/aurora-firmware-order.conf \
+  /usr/libexec/aurora/peripheral-firmware \
+  /usr/libexec/aurora/load-vendor-firmware \
+  /usr/lib/aurora/initrd/aurora-vendor-firmware.service; do
+  install -Dm644 /dev/null "$path"
+done
+
+mkdir -p /tmp/av-fixture
+cat > /tmp/av-fixture/test.conf <<'CONF'
+HOOKS=(base aurora-vendor)
+MODULES=()
+BINARIES=()
+FILES=()
+COMPRESSION=cat
+CONF
+
+set_modules() {
+  rm -rf "$mods/extra"
+  install -d "$mods/extra"
+  for m in "$@"; do
+    install -m644 "$donor" "$mods/extra/$m$ext"
+  done
+  depmod "$kver"
+}
+
+pack() {
+  local name=$1 rc=0
+  mkinitcpio -c /tmp/av-fixture/test.conf -k "$kver" -g "/tmp/av-fixture/$name.img" \
+    >"/tmp/av-fixture/$name.log" 2>&1 || rc=$?
+  echo "$name: mkinitcpio rc=$rc"
+  grep -E 'ERROR|WARNING' "/tmp/av-fixture/$name.log" || true
+  [[ $rc == 0 ]] || return 1
+  if grep -Eq '^(==> )?(ERROR|WARNING):' "/tmp/av-fixture/$name.log"; then
+    echo "FAIL $name: unexpected mkinitcpio error or warning" >&2
+    return 1
+  fi
+  lsinitcpio "/tmp/av-fixture/$name.img" >"/tmp/av-fixture/$name.list"
+}
+
+has_exact() { grep -Fxq "$2" "/tmp/av-fixture/$1.list"; }
+has_any() { grep -Fq "$2" "/tmp/av-fixture/$1.list"; }
+
+mkinitcpio --version
+echo "fixture kernel: $kver (ext=$ext)"
+fail=0
+
+# Negative self-check: signature path alone must NOT satisfy the regulatory.db assertion.
+printf '%s\n' 'usr/lib/firmware/regulatory.db.p7s' > /tmp/av-fixture/regdb-neg.list
+if has_exact regdb-neg "usr/lib/firmware/regulatory.db"; then
+  echo "FAIL regdb-neg: regulatory.db.p7s falsely matched regulatory.db" >&2
+  exit 1
+fi
+if ! has_exact regdb-neg "usr/lib/firmware/regulatory.db.p7s"; then
+  echo "FAIL regdb-neg: exact match failed on regulatory.db.p7s" >&2
+  exit 1
+fi
+echo "PASS regdb-exact-match-control"
+
+mod_base="usr/lib/modules/$kver/extra"
+
+# Case 1: neither Neo module present
+set_modules aop dockchannel_hid
+if pack absent; then
+  case_fail=0
+  has_exact absent "$mod_base/aop$ext" || { echo "FAIL absent: aop missing"; case_fail=1; }
+  has_exact absent "$mod_base/dockchannel_hid$ext" || { echo "FAIL absent: dockchannel_hid missing"; case_fail=1; }
+  has_exact absent "usr/lib/firmware/regulatory.db" || { echo "FAIL absent: regulatory.db missing"; case_fail=1; }
+  has_exact absent "usr/lib/firmware/regulatory.db.p7s" || { echo "FAIL absent: regulatory.db.p7s missing"; case_fail=1; }
+  has_exact absent "usr/lib/systemd/system/aurora-vendor-firmware.service" || { echo "FAIL absent: unit missing"; case_fail=1; }
+  if has_any absent "mt7932_fullmac"; then echo "FAIL absent: unexpected mt7932_fullmac"; case_fail=1; fi
+  if has_any absent "mt7932_bt_pcie"; then echo "FAIL absent: unexpected mt7932_bt_pcie"; case_fail=1; fi
+  if [[ $case_fail == 0 ]]; then echo "PASS absent"; else fail=1; fi
+else
+  echo "FAIL absent: initramfs build failed"; fail=1
+fi
+
+# Case 2: Wi-Fi module only
+set_modules aop dockchannel_hid mt7932_fullmac
+if pack wifi-only; then
+  case_fail=0
+  has_exact wifi-only "$mod_base/mt7932_fullmac$ext" || { echo "FAIL wifi-only: mt7932_fullmac missing"; case_fail=1; }
+  if has_any wifi-only "mt7932_bt_pcie"; then echo "FAIL wifi-only: unexpected mt7932_bt_pcie"; case_fail=1; fi
+  if [[ $case_fail == 0 ]]; then echo "PASS wifi-only"; else fail=1; fi
+else
+  echo "FAIL wifi-only: initramfs build failed"; fail=1
+fi
+
+# Case 3: BT module only
+set_modules aop dockchannel_hid mt7932_bt_pcie
+if pack bt-only; then
+  case_fail=0
+  has_exact bt-only "$mod_base/mt7932_bt_pcie$ext" || { echo "FAIL bt-only: mt7932_bt_pcie missing"; case_fail=1; }
+  if has_any bt-only "mt7932_fullmac"; then echo "FAIL bt-only: unexpected mt7932_fullmac"; case_fail=1; fi
+  if [[ $case_fail == 0 ]]; then echo "PASS bt-only"; else fail=1; fi
+else
+  echo "FAIL bt-only: initramfs build failed"; fail=1
+fi
+
+# Case 4: both Neo modules present (control)
+set_modules aop dockchannel_hid mt7932_fullmac mt7932_bt_pcie
+if pack present; then
+  case_fail=0
+  has_exact present "$mod_base/mt7932_fullmac$ext" || { echo "FAIL present: mt7932_fullmac missing"; case_fail=1; }
+  has_exact present "$mod_base/mt7932_bt_pcie$ext" || { echo "FAIL present: mt7932_bt_pcie missing"; case_fail=1; }
+  has_exact present "$mod_base/aop$ext" || { echo "FAIL present: aop missing"; case_fail=1; }
+  has_exact present "$mod_base/dockchannel_hid$ext" || { echo "FAIL present: dockchannel_hid missing"; case_fail=1; }
+  has_exact present "usr/lib/firmware/regulatory.db" || { echo "FAIL present: regulatory.db missing"; case_fail=1; }
+  has_exact present "usr/lib/firmware/regulatory.db.p7s" || { echo "FAIL present: regulatory.db.p7s missing"; case_fail=1; }
+  if [[ $case_fail == 0 ]]; then echo "PASS present"; else fail=1; fi
+else
+  echo "FAIL present: initramfs build failed"; fail=1
+fi
+
+exit "$fail"
