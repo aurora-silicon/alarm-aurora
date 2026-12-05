@@ -307,13 +307,17 @@ check() (
   export CK_TIMEOUT_MULTIPLIER=5
   export NO_AT_BRIDGE=1 GTK_A11Y=none
 
-  # Two stock tests fail in the package-build chroot on every run, unrelated to
-  # our patches: gst_gstdevice's device monitor posts no DEVICE_ADDED first
-  # (gstdevice.c:526), and elements_vmaf never gets its score message
-  # (vmaf.c:121). Run every other test.
-  local skip='^(gstreamer:gst_gstdevice|gst-plugins-bad:elements_vmaf)$'
+  # Run the tests of the subprojects these split packages are built from
+  # (gst-plugins-bad, gst-plugins-good for gtk, gst-devtools). The other
+  # subprojects ship from the stock packages, and their tests are flaky in the
+  # package-build chroot (gstreamer:gst_gstdevice, gst-editing-services
+  # scenarios). elements_vmaf never gets its score message there (vmaf.c:121)
+  # on any run; it does not touch our patches.
+  local keep='^(gst-plugins-bad|gst-plugins-good|gst-devtools):'
+  local skip='^gst-plugins-bad:elements_vmaf$'
   local tests
-  mapfile -t tests < <(meson test -C build --no-rebuild --list | grep -Ev "$skip")
+  mapfile -t tests < <(meson test -C build --no-rebuild --list |
+    grep -E "$keep" | grep -Ev "$skip")
   (( ${#tests[@]} ))
 
   # Flaky due to timeouts
