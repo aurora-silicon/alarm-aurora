@@ -1,6 +1,6 @@
 pkgname=aurora-boot
 pkgver=20261018
-pkgrel=28
+pkgrel=29
 pkgdesc='Aurora Alarm boot integration'
 arch=('any')
 license=('MIT')
@@ -23,7 +23,7 @@ sha256sums=('9e0d1f9c7f1410ab2d84dce18e4fa4b5b5fc025b778bd567da6e617e7fc5c69a'
             '0083299b672fcb4942dbe7a1e87938fbf32e0980299e3e0cb2c38276169220ac'
             'a1e727c7b6be0c16dbbefcfe119df2b4b1f25bfcbde0bbe61cd56c560159f43f'
             '17ae053a7cf3d3bdd4258183767fe80b7e1e62253dc98bd5533bd8b9791c2f16'
-            '5e6e0f4401e04676f2083f95aa40145395edaf2c5e23817b78ec2f673c03954f'
+            '8a9efcfbe713dcdfc7b4b3e3b7ba9d8755c411c063a92620c7905ab5b30ea5a3'
             'adb42efe4e324a1e93d558fdc34fed4b2300ff47857f850940ddcedffade6847'
             'e8f92a5df94c14caec5586fa32635869fed1d7bc49aa3ef731c755e9a28fda51'
             '67485bed74cc405250e4e51584ed64726afea9002162516df1397cb71b9e3eae'
@@ -36,7 +36,7 @@ package() {
   # bolt authorizes USB4 and Thunderbolt devices, whose PCIe tunnels the kernel
   # builds only on that authorization (the domain's security level is user).
   # Plasma and GNOME pull it in; this brings it to minimal installs too.
-  depends=('mkinitcpio' 'limine' 'python' 'dosfstools' 'asahi-scripts' 'aura>=1.0.0b13' 'linux-aurora>=7.3.0.aurora1-37' 'uboot-aurora' 'aurora-firmware' 'aurora-firstboot' 'aurora-power-budget' 'aurora-neo-platform-config' 'aurora-m5-platform-config' 'aurora-audio>=4.1.aurora2-19' 'aurora-keyring' 'asahi-alarm-keyring' 'bolt')
+  depends=('mkinitcpio' 'limine' 'binutils' 'systemd' 'python' 'dosfstools' 'asahi-scripts' 'aura>=1.0.0b13' 'linux-aurora>=7.3.0.aurora1-37' 'uboot-aurora' 'aurora-firmware' 'aurora-firstboot' 'aurora-power-budget' 'aurora-neo-platform-config' 'aurora-m5-platform-config' 'aurora-audio>=4.1.aurora2-19' 'aurora-keyring' 'asahi-alarm-keyring' 'bolt')
   optdepends=('grub: fallback bootloader on systems that have not migrated to Limine')
   install -Dm644 90-aurora.conf "$pkgdir/etc/mkinitcpio.conf.d/90-aurora.conf"
   install -Dm644 aurora-usb4.install "$pkgdir/usr/lib/initcpio/install/aurora-usb4"
