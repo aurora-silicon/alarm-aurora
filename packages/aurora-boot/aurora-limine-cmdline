@@ -1,0 +1,53 @@
+#!/bin/bash
+# aurora-limine-cmdline: print the kernel command line Limine boots, derived from the inputs grub-mkconfig
+# reads, so both loaders boot one line: root=UUID= of the root filesystem, rw, one rootflags= with the
+# subvolume fstab mounts, then GRUB_CMDLINE_LINUX and GRUB_CMDLINE_LINUX_DEFAULT as /etc/default/grub and
+# its grub.d drop-ins (aurora-boot's console and MTE settings, aurora-userpages' user4k) leave them,
+# without repeats. Exits non-zero, printing nothing, when the root filesystem cannot be told.
+set -uo pipefail
+set -f
+grub_default=${AURORA_LIMINE_GRUB_DEFAULT:-/etc/default/grub}
+grub_dropins=${AURORA_LIMINE_GRUB_DROPINS:-/etc/default/grub.d}
+fstab=${AURORA_LIMINE_FSTAB:-/etc/fstab}
+
+fail() { echo "aurora-limine-cmdline: $*" >&2; exit 1; }
+
+root_uuid=$(awk '$1 !~ /^#/ && $2 == "/" && $1 ~ /^UUID=/ { sub(/^UUID=/, "", $1); print $1; exit }' "$fstab" 2>/dev/null)
+root_options=$(awk '$1 !~ /^#/ && $2 == "/" { print $4; exit }' "$fstab" 2>/dev/null)
+[[ $root_uuid =~ ^[0-9a-fA-F-]{8,36}$ ]] || fail "no root=UUID= row for / in $fstab"
+
+# The subvolume fstab mounts on /, if any.
+subvol=$(tr ',' '\n' <<<"$root_options" | sed -n -E 's#^subvol=/*(.+)$#\1#p' | tail -n 1)
+
+# GRUB's defaults as grub-mkconfig evaluates them: /etc/default/grub, then each drop-in, in a clean shell.
+grub_words=$(env -i PATH=/usr/bin:/bin "$BASH" -c '
+  set -a
+  [[ -r $1 ]] && . "$1"
+  for dropin in "$2"/*.cfg; do [[ -r $dropin ]] && . "$dropin"; done
+  printf "%s %s\n" "${GRUB_CMDLINE_LINUX-}" "${GRUB_CMDLINE_LINUX_DEFAULT-}"
+' grub-defaults "$grub_default" "$grub_dropins") || fail "cannot read the GRUB defaults"
+
+rootflags=()
+[[ -z $subvol ]] || rootflags=("subvol=$subvol")
+words=()
+for word in $grub_words; do
+  case $word in
+    root=* | rw | ro) ;;
+    rootflags=*)
+      IFS=, read -r -a flags <<<"${word#rootflags=}"
+      for flag in "${flags[@]}"; do
+        case $flag in
+          '') ;;
+          subvol=* | subvolid=*) [[ -n $subvol ]] || [[ " ${rootflags[*]-} " == *" $flag "* ]] || rootflags+=("$flag") ;;
+          *) [[ " ${rootflags[*]-} " == *" $flag "* ]] || rootflags+=("$flag") ;;
+        esac
+      done
+      ;;
+    *) [[ " ${words[*]-} " == *" $word "* ]] || words+=("$word") ;;
+  esac
+done
+
+cmdline="root=UUID=$root_uuid rw"
+[[ -z ${rootflags[*]-} ]] || cmdline+=" rootflags=$(IFS=,; printf '%s' "${rootflags[*]}")"
+[[ -z ${words[*]-} ]] || cmdline+=" ${words[*]}"
+printf '%s\n' "$cmdline"

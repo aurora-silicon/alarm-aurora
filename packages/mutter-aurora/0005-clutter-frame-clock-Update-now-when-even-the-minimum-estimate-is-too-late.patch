@@ -25,7 +25,6 @@ the first presentation still in reach. A fixed refresh rate display
 presents the frame at the same time as before, but the client gets its
 frame callback early enough to commit its next frame in time.
 
-Assisted-by: LLM
 Signed-off-by: Ryan Murray <81541646+RyanTheTide@users.noreply.github.com>
 ---
  clutter/clutter/clutter-frame-clock.c | 26 +++++++++++++++++++++-----

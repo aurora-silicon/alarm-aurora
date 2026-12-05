@@ -1,0 +1,104 @@
+From f0c1cf821ead593cce0935d0fa9dd15352e5ce98 Mon Sep 17 00:00:00 2001
+From: Ryan Murray <ryan@aurorasilicon.org>
+Date: Wed, 2 Dec 2026 09:56:03 +1100
+Subject: [PATCH] screenShield: Keep greeter login dialog visible on deactivate
+
+When the GDM greeter goes idle (or org.gnome.ScreenSaver.SetActive(true)
+is called), ScreenShield.activate() calls _resetLockScreen(), setting
+_lockScreenState to SHOWN and fading the screen to black via
+_shortLightbox.
+
+If ScreenShield.deactivate() is then called while in greeter mode (for
+example via org.gnome.ScreenSaver.SetActive(false) or logind Unlock),
+_continueDeactivate() invokes _hideLockScreen() before checking
+this._isGreeter. _hideLockScreen() animates _lockDialogGroup off-screen
+(translation_y = -height, or opacity = 0 under reduced motion), leaving
+no opaque background actor in greeter mode (LayoutManager skips creating
+background managers when Main.sessionMode.isGreeter is true). It also
+returns before turning off _longLightbox and _shortLightbox. When the
+user subsequently moves the pointer, _onUserBecameActive() dismisses the
+black lightbox to reveal only the top bar over an empty black stage that
+never clears color, causing software cursors to leave permanent trails.
+
+Handle this._isGreeter before calling _hideLockScreen() in
+_continueDeactivate() so the greeter keeps _lockDialogGroup in place and
+opaque, resets _lockScreenState via _hideLockScreenComplete(), restores
+pointer visibility, turns off both lightboxes, and clears idle/lock
+timers while keeping the modal grab and LoginDialog intact. Also skip
+calling this._dialog.finish() on greeter deactivate() so an active
+greeter verifier is not torn down unnecessarily.
+
+Signed-off-by: Ryan Murray <ryan@aurorasilicon.org>
+---
+ js/ui/screenShield.js | 37 +++++++++++++++++++++++++++++--------
+ 1 file changed, 29 insertions(+), 8 deletions(-)
+
+diff --git a/js/ui/screenShield.js b/js/ui/screenShield.js
+index 5961ea1..ae14e75 100644
+--- a/js/ui/screenShield.js
++++ b/js/ui/screenShield.js
+@@ -535,20 +535,13 @@ export class ScreenShield extends Signals.EventEmitter {
+             return;
+         }
+ 
+-        if (this._dialog)
++        if (this._dialog && !this._isGreeter)
+             this._dialog.finish(() => this._continueDeactivate(animate));
+         else
+             this._continueDeactivate(animate);
+     }
+ 
+     _continueDeactivate(animate) {
+-        this._hideLockScreen(animate);
+-
+-        if (Main.sessionMode.currentMode === 'unlock-dialog')
+-            Main.sessionMode.popMode('unlock-dialog');
+-
+-        this.emit('wake-up-screen');
+-
+         if (this._isGreeter) {
+             // We don't want to "deactivate" any more than
+             // this. In particular, we don't want to drop
+@@ -557,11 +550,39 @@ export class ScreenShield extends Signals.EventEmitter {
+             // gnome-session will reset the idle counter, and
+             // gnome-settings-daemon will stop blanking the screen
+ 
++            this._lockDialogGroup.remove_all_transitions();
++            this._lockDialogGroup.translation_y = 0;
++            this._lockDialogGroup.opacity = 255;
++            this._hideLockScreenComplete();
++            this._showPointer();
++
++            this._longLightbox.lightOff();
++            this._shortLightbox.lightOff();
++
++            if (this._becameActiveId !== 0) {
++                this.idleMonitor.remove_watch(this._becameActiveId);
++                this._becameActiveId = 0;
++            }
++
++            if (this._lockTimeoutId !== 0) {
++                GLib.source_remove(this._lockTimeoutId);
++                this._lockTimeoutId = 0;
++            }
++
++            this.emit('wake-up-screen');
++
+             this._activationTime = 0;
+             this._setActive(false);
+             return;
+         }
+ 
++        this._hideLockScreen(animate);
++
++        if (Main.sessionMode.currentMode === 'unlock-dialog')
++            Main.sessionMode.popMode('unlock-dialog');
++
++        this.emit('wake-up-screen');
++
+         if (this._dialog && !this._isGreeter)
+             this._dialog.popModal();
+ 
+-- 
+2.54.0
+
