@@ -923,11 +923,12 @@ class Update:
             return
         try:
             paths = self.trial_paths()
+            _, candidate, receipt, marker, relative = paths
+            current = self.marker(marker)
         except Refused as error:
             print(f'update-aura: not checking the armed trial: {error}', file=sys.stderr)
             return
-        _, candidate, receipt, marker, relative = paths
-        if self.marker(marker) != ('armed', relative):
+        if current != ('armed', relative):
             return
         armed = self.armed_trial(candidate, receipt, relative)
         if armed is None:
@@ -1111,17 +1112,43 @@ class Update:
             if not bound or not all((p.parent / 'driver').is_dir() for p in bound):
                 raise Refused(f'DCP is not bound: {node.relative_to(tree)}')
 
+    def has_pending_attempt(self, candidate, relative):
+        """True if candidate matches a pending updater-recorded Stage 2 trial attempt."""
+        if candidate.is_symlink() or not candidate.is_file():
+            return False
+        digest = hashlib.sha256(candidate.read_bytes()).hexdigest()
+        _, recorded = self.attempt(digest)
+        return (isinstance(recorded, dict)
+                and recorded.get('path') == relative
+                and recorded.get('sha256') == digest
+                and recorded.get('result') is None)
+
     def guard(self):
         # Keep the one-shot fallback even if Linux feeds the hardware watchdog
         # but never reaches the commit service or fails its DT checks.
-        _, _, _, marker, relative = self.trial_paths()
-        if self.chosen('aurora,trial') == relative and self.marker(marker) == ('spent', relative):
-            print(f'aurora-stage2-guard: trial {relative} was not committed; rebooting to the configured Stage 2', flush=True)
-            subprocess.run(['systemctl', '--no-block', 'reboot'], check=True)
+        _, candidate, receipt, marker, relative = self.trial_paths()
+        try:
+            current = self.marker(marker)
+        except Refused:
+            return
+        if self.chosen('aurora,trial') != relative or current != ('spent', relative):
+            return
+        if not receipt.exists() and not self.has_pending_attempt(candidate, relative):
+            return
+        print(f'aurora-stage2-guard: trial {relative} was not committed; rebooting to the configured Stage 2', flush=True)
+        subprocess.run(['systemctl', '--no-block', 'reboot'], check=True)
 
     def commit(self):
         target, candidate, receipt, marker, relative = self.trial_paths()
-        current = self.marker(marker)
+        try:
+            current = self.marker(marker)
+        except Refused:
+            # Stage 1 accepts markers with trailing lines or comments that this
+            # updater never writes. Leave a hand-written or foreign marker alone
+            # instead of failing aurora-stage2-commit on every boot.
+            print('aurora-stage2-commit: unrecognized aura-try marker; '
+                  'that trial is not managed here, leaving it untouched')
+            return
         trial = self.chosen('aurora,trial')
         if not current:
             return
@@ -1135,6 +1162,14 @@ class Update:
             print(f'aurora-stage2-commit: trial {relative} fell back; live Stage 2 kept, candidate left for inspection')
             return
         if current != ('spent', relative) or trial != relative:
+            return
+        if not receipt.exists():
+            if self.has_pending_attempt(candidate, relative):
+                raise Refused(f'trial {relative} is missing its updater receipt')
+            # A trial armed by hand naming the updater's own .next path has no
+            # updater receipt or pending attempt and cannot be committed here.
+            print(f'aurora-stage2-commit: trial {relative} has no updater receipt; '
+                  'that trial is not managed here, leaving it untouched')
             return
         details = json.loads(receipt.read_text())
         self.validate_version(details['kernel'])
