@@ -1,29 +1,36 @@
 pkgname=aurora-kbd-light
 pkgver=0.1.0
-pkgrel=4
-pkgdesc='Keyboard backlight that follows the ambient light sensor on Apple silicon MacBooks, like macOS'
+pkgrel=6
+pkgdesc='Keyboard backlight and display brightness that follow the ambient light sensor on Apple silicon MacBooks'
 arch=('aarch64')
 groups=('aurora-platform-apple-silicon')
 url='https://github.com/aurora-silicon/kbd-light'
 license=('MIT')
-_commit=72c3bb35f28d60fbc2e6db0eb8933a669832f16f
-depends=('glibc')
-makedepends=('gcc' 'make')
+_commit=619dc6a05ac7f82542969e8690142f7f8e7f274b
+depends=('glibc' 'systemd-libs')
+makedepends=('gcc' 'make' 'pkgconf')
 install=aurora-kbd-light.install
 source=("$pkgname-$_commit.tar.gz::https://codeload.github.com/aurora-silicon/kbd-light/tar.gz/$_commit"
         '90-aurora-kbd-light.rules')
-sha256sums=('cadeba4cd5b11f5897454e75477fc92d583bcbdba0dcdd9f3cb4d949481d8b59'
+sha256sums=('8bfa327121f81667cc2787429d5aaa89e469c79e3dc885b82d9213fe1d402a6f'
             '3b5cfed33d60f91b9379ced7fd31cadf7a795df004cbba6e48ecdde709f451d0')
 
 build() {
   make -C "kbd-light-$_commit" CFLAGS="$CFLAGS" LDFLAGS="$LDFLAGS"
 }
 
+check() {
+  make -C "kbd-light-$_commit" check CFLAGS="$CFLAGS" LDFLAGS="$LDFLAGS"
+}
+
 package() {
-  make -C "kbd-light-$_commit" install DESTDIR="$pkgdir" PREFIX=/usr UNITDIR=/usr/lib/systemd/system
+  make -C "kbd-light-$_commit" install DESTDIR="$pkgdir" PREFIX=/usr UNITDIR=/usr/lib/systemd/system USERUNITDIR=/usr/lib/systemd/user
   # On for every Mac, like the keyboard backlight on macOS.
   install -Dm644 /dev/stdin "$pkgdir/usr/lib/systemd/system-preset/80-aurora-kbd-light.preset" <<'PRESET'
 enable aurora-kbd-light.service
+PRESET
+  install -Dm644 /dev/stdin "$pkgdir/usr/lib/systemd/user-preset/80-aurora-display-light.preset" <<'PRESET'
+enable aurora-display-light.service
 PRESET
   # Start it when the keyboard backlight and the light sensor appear: both can register after
   # the unit's start at boot, and its condition would then skip it for that boot.

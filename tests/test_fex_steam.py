@@ -179,6 +179,11 @@ class FexSteamTests(unittest.TestCase):
             script(root / 'userpages', '')
             script(stubs / 'busctl', f'echo "busctl $*" >> {log}\n'
                    'case "$*" in *ListActivatableNames*) echo \'as 2 "org.freedesktop.DBus" "com.feralinteractive.GameMode"\';; esac\n')
+            # aurora-proton is optional and absent here: the real proton-env and
+            # prepare-proton must let Steam start without it.
+            shutil.copyfile(ROOT / 'packages/aurora-steam-native/proton-env', lib / 'proton-env')
+            script(lib / 'prepare-proton', (ROOT / 'packages/aurora-steam-native/prepare-proton').read_text()
+                   .split('\n', 1)[1].replace('@PROTON@', str(root / 'no-aurora-proton')))
             wrapper = root / 'steam'
             wrapper.write_text((ROOT / 'packages/aurora-steam-native/steam').read_text().replace('@LIBDIR@', str(lib))
                                .replace('@USERPAGES@', str(root / 'userpages')).replace('@USER4K_HINT@', 'hint'))
