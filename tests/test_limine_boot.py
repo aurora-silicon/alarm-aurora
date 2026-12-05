@@ -161,14 +161,14 @@ class CmdlineTests(Fixture):
 
     def test_line_is_the_one_grub_mkconfig_would_boot(self):
         self.assertEqual(self.cmdline().stdout.split(),
-                         f'root=UUID={UUID} rw rootflags=subvol=root plymouth.ignore-serial-consoles user4k=on '
+                         f'root=UUID={UUID} rw rootflags=subvol=root user4k=on '
                          'quiet loglevel=3 console=tty0'.split())
 
     def test_extra_rootflags_are_kept_and_words_not_repeated(self):
         write(self.grub, 'GRUB_CMDLINE_LINUX="root=/dev/sda rootflags=subvol=other,ssd ro quiet"\n'
               'GRUB_CMDLINE_LINUX_DEFAULT="quiet user4k=off"\n')
         self.assertEqual(self.cmdline().stdout.split(),
-                         f'root=UUID={UUID} rw rootflags=subvol=root,ssd quiet plymouth.ignore-serial-consoles user4k=off'.split())
+                         f'root=UUID={UUID} rw rootflags=subvol=root,ssd quiet user4k=off'.split())
 
     def test_grub_subvolume_is_used_when_fstab_names_none(self):
         write(self.fstab, f'UUID={UUID} / btrfs rw 0 0\n')
@@ -202,7 +202,7 @@ class UpdateTests(Fixture):
         self.assertFalse((self.esp / 'Aurora/limine/linux-gone').exists())
         self.assertEqual((self.esp / 'EFI/limine/BOOTAA64.EFI').read_bytes(), self.limine.read_bytes())
         self.assertEqual(self.grub_efi.read_bytes(), b'GRUB EFI')
-        line = (f'root=UUID={UUID} rw rootflags=subvol=root plymouth.ignore-serial-consoles user4k=on '
+        line = (f'root=UUID={UUID} rw rootflags=subvol=root user4k=on '
                 'quiet loglevel=3 console=tty0')
         conf = (self.esp / 'limine.conf').read_text()
         self.assertEqual(conf.split('\n', 1)[1], f'''timeout: 1
