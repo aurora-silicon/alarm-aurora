@@ -25,6 +25,24 @@ spec.loader.exec_module(arch)
 bootchain = arch.bootchain
 
 
+class CommandLine(unittest.TestCase):
+    def test_wait_probe_waits_and_does_nothing_else(self):
+        # aurora-stage2-commit runs --wait-probe before update-m1n1 takes its lock.
+        with patch('sys.argv', ['bootchain_arch.py', '--wait-probe']), \
+                patch.object(arch.ArchUpdate, 'wait_probe') as wait, \
+                patch.object(arch.ArchUpdate, 'commit') as commit, \
+                patch.object(arch.ArchUpdate, 'apply') as apply:
+            self.assertEqual(arch.main(), 0)
+        wait.assert_called_once_with()
+        commit.assert_not_called()
+        apply.assert_not_called()
+
+    def test_commit_script_waits_for_probing_before_the_commit(self):
+        script = (PACKAGE / 'aurora-stage2-commit').read_text()
+        wait = script.index('bootchain_arch.py --wait-probe')
+        self.assertLess(wait, script.index('exec /usr/bin/update-m1n1'))
+
+
 @unittest.skipUnless(shutil.which('dtc') and shutil.which('fdtget'), 'requires dtc')
 class ArchLayout(unittest.TestCase):
     def setUp(self):
@@ -128,10 +146,45 @@ class ArchLayout(unittest.TestCase):
             self.apply()
         self.unchanged()
 
-    def test_kernel_without_dtbs_refuses(self):
-        self.kernel('7.3.0-1-1-ARCH')
+    def test_local_kernel_without_dtbs_allows_stage2_update_on_same_generation(self):
+        blob = self.kernel('7.3.0-1-1-ARCH', 5, pkgbase='linux-aurora').read_bytes()
+        # A locally built kernel (even sorting newer) without /usr/lib/modules/<ver>/dtbs
+        # must not block Stage 2 updates when an installed kernel provides dtbs on the
+        # same DT ABI generation.
+        self.put('/usr/lib/modules/7.4.0-local/vmlinuz', b'local kernel')
+        self.apply()
+        self.assertTrue(self.target.read_bytes().startswith(b'AURA' + blob))
+
+    def test_only_kernel_without_dtbs_still_refuses(self):
+        self.put('/usr/lib/modules/7.4.0-local/vmlinuz', b'no trees')
+        with self.assertRaisesRegex(bootchain.Refused, '7.4.0-local has no DTB directory'):
+            self.apply()
+        self.unchanged()
+
+    def test_add_action_kernel_without_dtbs_refuses(self):
+        self.kernel('7.3.0-1-1-ARCH', pkgbase='linux-aurora')
         self.put('/usr/lib/modules/7.4.0-1-1-ARCH/vmlinuz', b'no trees')
+        env = dict(self.env, AURORA_KERNEL_ACTION='add', AURORA_KERNEL_VERSION='7.4.0-1-1-ARCH')
         with self.assertRaisesRegex(bootchain.Refused, '7.4.0-1-1-ARCH has no DTB directory'):
+            arch.ArchUpdate(self.root, env).apply()
+        self.unchanged()
+
+    def test_local_kernel_without_dtbs_still_enforces_dt_abi_generation(self):
+        self.kernel('7.3.0-1-1-ARCH', 5, generation=2, pkgbase='linux-aurora')
+        self.put('/usr/lib/modules/7.4.0-local/vmlinuz', b'local kernel')
+        with self.assertRaisesRegex(bootchain.Refused, r'7\.4\.0-local \(generation 1\)'):
+            self.apply()
+        self.unchanged()
+
+    def test_local_kernel_without_dtbs_still_refuses_explicit_older_or_invalid_dtb_abi(self):
+        self.kernel('7.3.0-1-1-ARCH', 5, generation=1, pkgbase='linux-aurora')
+        self.put('/usr/lib/modules/7.2.0-local/vmlinuz', b'local kernel')
+        self.put('/usr/lib/modules/7.2.0-local/dtb-abi', b'0\n')
+        with self.assertRaisesRegex(bootchain.Refused, r'7\.2\.0-local \(generation 0\)'):
+            self.apply()
+        self.unchanged()
+        self.put('/usr/lib/modules/7.2.0-local/dtb-abi', b'bogus\n')
+        with self.assertRaisesRegex(bootchain.Refused, 'invalid DT ABI generation'):
             self.apply()
         self.unchanged()
 
@@ -142,10 +195,18 @@ class ArchLayout(unittest.TestCase):
             self.apply()
         self.unchanged()
 
-    def test_boot_image_without_its_package_is_not_ignored(self):
-        self.kernel('7.3.0-1-1-ARCH', pkgbase='linux-aurora')
-        self.put('/boot/vmlinuz-linux-gone', b'a kernel GRUB still offers')
-        with self.assertRaisesRegex(bootchain.Refused, 'linux-gone has no DTB directory'):
+    def test_boot_image_without_its_package_allows_same_generation_and_refuses_later(self):
+        blob = self.kernel('7.3.0-1-1-ARCH', 5, generation=1, pkgbase='linux-aurora').read_bytes()
+        self.put('/boot/vmlinuz-linux-local', b'a local kernel GRUB offers')
+        self.apply()
+        self.assertTrue(self.target.read_bytes().startswith(b'AURA' + blob))
+        # A generation bump is still refused while the dtb-less /boot image remains.
+        shutil.rmtree(self.root / 'usr/lib/modules/7.3.0-1-1-ARCH')
+        (self.root / 'boot/vmlinuz-linux-aurora').unlink()
+        self.target.write_bytes(b'GOOD-STAGE2')
+        self.backup.write_bytes(b'OLDER-STAGE2')
+        self.kernel('7.4.0-1-1-ARCH', 7, generation=2, pkgbase='linux-aurora')
+        with self.assertRaisesRegex(bootchain.Refused, r'linux-local \(generation 1\)'):
             self.apply()
         self.unchanged()
 
