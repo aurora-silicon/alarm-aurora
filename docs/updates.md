@@ -81,7 +81,10 @@ a malformed value is refused. While any installed kernel (another kernel package
 `/boot/vmlinuz-<name>` GRUB still offers whose package is gone) has a lower generation than the newest
 kernel's trees, `update-m1n1` refuses: Stage 2 stays as it is, and the message lists those kernels with a
 `sudo pacman -R $(pacman -Qqo ...)` command. Nothing is removed automatically; removing them runs the hook
-again and the new trees go in. A kernel that has no `dtbs` directory is refused the same way.
+again and the new trees go in. A locally built or unpackaged kernel that has no `dtbs` directory
+is skipped as a DTB source when another installed kernel provides `dtbs`, while its DT ABI
+generation (defaulting to 1) is still checked against the selected trees; if no installed kernel
+has `dtbs`, Stage 2 is kept.
 
 ### Checking updater changes
 
