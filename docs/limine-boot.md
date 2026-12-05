@@ -30,7 +30,7 @@ lacks them (J413: black screen). The last entry, `GRUB (previous boot menu)`, is
 The command line comes from the inputs grub-mkconfig reads (`aurora-limine-cmdline`, the same logic as
 omarchy-aurora's `limine-cmdline`): `root=UUID=` and the subvolume from fstab's `/` row, `rw`, one `rootflags=`,
 then `GRUB_CMDLINE_LINUX` and `GRUB_CMDLINE_LINUX_DEFAULT` after `/etc/default/grub` and every
-`/etc/default/grub.d/*.cfg` (aurora-boot's console and MTE drop-ins, aurora-userpages' `user4k=on`), without
+`/etc/default/grub.d/*.cfg` (aurora-boot's console and MTE drop-ins), without
 repeats. `GRUB_TIMEOUT` becomes Limine's `timeout`, and `GRUB_TIMEOUT_STYLE=hidden` becomes `quiet: yes`
 (the menu shows on a key press during the timeout). If the root filesystem cannot be told, the menu is left
 as it was.
