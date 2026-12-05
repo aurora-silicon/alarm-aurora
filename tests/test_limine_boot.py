@@ -143,13 +143,30 @@ class Fixture(unittest.TestCase):
         for name, out in (('mountpoint', ''), ('findmnt', 'echo /dev/esp'), ('umount', ''), ('mount', ''),
                           ('fsck.vfat', ''), ('systemctl', '')):
             write(self.bin / name, f'#!/bin/sh\necho "{name} $*" >> {self.log}\n{out}\n', 0o755)
+        # systemd's stub and binutils, as far as a UKI build reads them: a 0x1000 SectionAlignment, a last
+        # section ending at 0x5100, and an objcopy that writes each added section with its address.
+        self.uki_stub = write(r / 'usr/lib/systemd/boot/efi/linuxaa64.efi.stub', b'STUB')
+        write(self.bin / 'objdump', '#!/bin/sh\ncase "$1" in\n'
+              '  -p) printf "SectionAlignment\\t00001000\\n" ;;\n'
+              '  -h) printf "  4 .sdmagic 00000030  0000000000004000  0000000000004000  00004000  2**2\\n'
+              '  5 .data    00000100  0000000000005000  0000000000005000  00005000  2**2\\n" ;;\nesac\n', 0o755)
+        write(self.bin / 'objcopy', '#!/usr/bin/env python3\nimport sys\n'
+              'a = sys.argv[1:]; out = [open(a[0], "rb").read()]; assert a[1] == "-p"\n'
+              'vma = {v.split("=")[0]: v.split("=")[1] for k, v in zip(a[2:-1], a[3:-1]) if k == "--change-section-vma"}\n'
+              'for k, v in zip(a[2:-1], a[3:-1]):\n'
+              '    if k == "--add-section":\n'
+              '        n, f = v.split("=", 1); out.append(f"|{n}@{vma[n]}|".encode() + open(f, "rb").read())\n'
+              'open(a[-1], "wb").write(b"".join(out))\n', 0o755)
         self.env = dict(os.environ, PATH=f'{self.bin}:{os.environ["PATH"]}', ESP=str(self.esp),
                         AURORA_LIMINE_LIB=str(BOOT), AURORA_LIMINE_CMDLINE=str(BOOT / 'aurora-limine-cmdline'),
                         AURORA_LIMINE_GRUB_DEFAULT=str(self.grub), AURORA_LIMINE_GRUB_CFG=str(self.grub),
                         AURORA_LIMINE_GRUB_DROPINS=str(dropins), AURORA_LIMINE_FSTAB=str(self.fstab),
                         AURORA_LIMINE_BOOT=str(r / 'boot'), AURORA_LIMINE_MODULES=str(r / 'usr/lib/modules'),
                         AURORA_LIMINE_EFI=str(self.limine), AURORA_LIMINE_OS_RELEASE=str(r / 'etc/os-release'),
-                        AURORA_LIMINE_EFIVARS=str(self.efivars))
+                        AURORA_LIMINE_EFIVARS=str(self.efivars),
+                        AURORA_LIMINE_MONITOR_FREE=str(r / 'usr/share/aura/monitor-free'),
+                        AURORA_LIMINE_COMPATIBLE=str(r / 'proc/device-tree/compatible'),
+                        AURORA_LIMINE_UKI_STUB=str(self.uki_stub))
 
     def calls(self):
         return self.log.read_text().splitlines() if self.log.exists() else []
@@ -247,6 +264,152 @@ remember_last_entry: no
         self.assertNotIn('/GRUB', conf)
         self.assertNotIn('protocol: efi', conf)
         self.assertNotIn('dtb_path', conf)
+
+    def ctxr(self, *compatible, monitor_free=True):
+        """A native install, aura monitor-free or not, on a Mac with these root compatibles (none: no devicetree)."""
+        self.grub_efi.unlink()
+        write(self.esp / 'Aurora/limine/state', 'native\n')
+        if monitor_free:
+            write(self.root / 'usr/share/aura/monitor-free', b'')
+        if compatible:
+            write(self.root / 'proc/device-tree/compatible', b''.join(c.encode() + b'\0' for c in compatible))
+
+    def test_a_ctxr_window_boots_each_kernel_as_a_uki_first(self):
+        self.ctxr('apple,j704', 'apple,t8142', 'apple,arm-platform')
+        self.update()
+        line = (f'root=UUID={UUID} rw rootflags=subvol=root plymouth.ignore-serial-consoles user4k=on '
+                'quiet loglevel=3 console=tty0')
+        for k, rel in (('linux-aurora', '7.3.0'), ('linux-aurora-trial', '7.4.0')):
+            # Sections at the 0x1000 boundaries after the stub's last one (0x5100), each after the one before.
+            self.assertEqual((self.esp / f'Aurora/limine/{k}/linux.efi').read_bytes(), b''.join([
+                b'STUB',
+                b'|.osrel@0x6000|VERSION_ID=' + rel.encode() + b'\nNAME="Aurora Linux"\nID=aurora\n',
+                b'|.uname@0x7000|' + rel.encode(),
+                b'|.cmdline@0x8000|' + line.encode() + b'\n\0',
+                b'|.linux@0x9000|IMAGE ' + k.encode(),
+                b'|.initrd@0xa000|INITRD ' + k.encode()]))
+            # The protocol: linux copies stay, as the fallback entries.
+            self.assertEqual((self.esp / f'Aurora/limine/{k}/Image').read_bytes(), f'IMAGE {k}'.encode())
+        conf = (self.esp / 'limine.conf').read_text()
+        self.assertEqual(conf.split('\n', 1)[1], f'''timeout: 1
+quiet: yes
+default_entry: 1
+remember_last_entry: no
+
+/Aurora Linux (linux-aurora, UKI)
+  protocol: efi
+  path: boot():/Aurora/limine/linux-aurora/linux.efi
+
+/Aurora Linux (linux-aurora-trial, UKI)
+  protocol: efi
+  path: boot():/Aurora/limine/linux-aurora-trial/linux.efi
+
+/Aurora Linux (linux-aurora)
+  protocol: linux
+  path: boot():/Aurora/limine/linux-aurora/Image
+  module_path: boot():/Aurora/limine/linux-aurora/initramfs.img
+  cmdline: {line}
+
+/Aurora Linux (linux-aurora-trial)
+  protocol: linux
+  path: boot():/Aurora/limine/linux-aurora-trial/Image
+  module_path: boot():/Aurora/limine/linux-aurora-trial/initramfs.img
+  cmdline: {line}
+''')
+        self.assertEqual(list(self.esp.rglob('*.new')), [])
+
+    def test_an_image_build_without_a_devicetree_boots_ukis(self):
+        self.ctxr()
+        self.update()
+        self.assertTrue((self.esp / 'Aurora/limine/linux-aurora/linux.efi').is_file())
+        self.assertIn('/Aurora Linux (linux-aurora, UKI)\n  protocol: efi\n', (self.esp / 'limine.conf').read_text())
+
+    def test_no_ctxr_window_keeps_linux_entries_and_drops_old_ukis(self):
+        for compatible, monitor_free in ((('apple,j274', 'apple,t8103'), True),
+                                         (('apple,j704', 'apple,t8142'), False)):
+            with self.subTest(compatible=compatible, monitor_free=monitor_free):
+                self.setUp()
+                self.ctxr(*compatible, monitor_free=monitor_free)
+                write(self.esp / 'Aurora/limine/linux-aurora/linux.efi', b'old UKI')
+                self.update()
+                self.assertFalse((self.esp / 'Aurora/limine/linux-aurora/linux.efi').exists())
+                conf = (self.esp / 'limine.conf').read_text()
+                self.assertNotIn('protocol: efi', conf)
+                self.assertNotIn('UKI', conf)
+
+    def test_a_kernel_update_needs_room_for_one_staged_copy_at_a_time(self):
+        # A kernel update on a near-full ESP: each copy is staged beside the old one and renamed over it, so
+        # the peak is the largest new file (the UKI) plus the 4 MiB margin, not every changed copy at once.
+        mib = 1 << 20
+        self.ctxr('apple,j716s', 'apple,t6050')
+        write(self.root / 'boot/vmlinuz-linux-aurora', b'I' * 3 * mib)
+        write(self.root / 'boot/initramfs-linux-aurora.img', b'R' * 2 * mib)
+        for avail, fits in ((10 * mib, True), (8 * mib, False)):
+            with self.subTest(avail=avail):
+                for name, size in (('Image', 3), ('initramfs.img', 2), ('linux.efi', 5)):
+                    write(self.esp / f'Aurora/limine/linux-aurora/{name}', b'o' * size * mib)
+                write(self.esp / 'limine.conf', 'previous menu\n')
+                write(self.bin / 'df', f'#!/bin/sh\necho Avail\necho {avail}\n', 0o755)
+                result = self.update(check=False)
+                image = (self.esp / 'Aurora/limine/linux-aurora/Image').read_bytes()
+                if fits:
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    self.assertEqual(image, b'I' * 3 * mib)
+                    self.assertIn('protocol: efi', (self.esp / 'limine.conf').read_text())
+                else:
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertIn('linux-aurora/linux.efi needs', result.stderr)
+                    self.assertEqual(image, b'o' * 3 * mib)
+                    self.assertEqual((self.esp / 'limine.conf').read_text(), 'previous menu\n')
+                self.assertEqual(list(self.esp.rglob('*.new')), [])
+
+    def test_a_refresh_that_changes_no_copy_needs_no_room(self):
+        self.ctxr('apple,j704', 'apple,t8142')
+        self.update()
+        write(self.bin / 'df', '#!/bin/sh\necho Avail\necho 1048576\n', 0o755)
+        self.update()
+
+    def test_old_ukis_stay_until_the_menu_without_them_is_in_place(self):
+        self.ctxr('apple,j704', 'apple,t8142', monitor_free=False)
+        old = write(self.esp / 'Aurora/limine/linux-aurora/linux.efi', b'old UKI')
+        write(self.bin / 'sync', '#!/bin/sh\ncase "$*" in *limine.conf.new) exit 1 ;; esac\n', 0o755)
+        result = self.update(check=False)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(old.read_bytes(), b'old UKI')
+
+    def test_a_failed_uki_build_replaces_no_uki(self):
+        self.ctxr('apple,j704', 'apple,t8142')
+        self.update()
+        before = {k: (self.esp / f'Aurora/limine/{k}/linux.efi').read_bytes()
+                  for k in ('linux-aurora', 'linux-aurora-trial')}
+        self.grub.write_text(self.grub.read_text().replace('loglevel=3', 'loglevel=4'))
+        objcopy = self.bin / 'objcopy'
+        write(self.bin / 'objcopy.real', objcopy.read_bytes(), 0o755)
+        write(objcopy, '#!/bin/sh\ncase "$*" in *linux-aurora-trial*) exit 1 ;; esac\n'
+              f'exec {self.bin}/objcopy.real "$@"\n', 0o755)
+        result = self.update(check=False)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('cannot build the UKI of linux-aurora-trial', result.stderr)
+        for k, data in before.items():
+            self.assertEqual((self.esp / f'Aurora/limine/{k}/linux.efi').read_bytes(), data)
+
+    def test_built_ukis_are_removed_when_a_write_fails(self):
+        self.ctxr('apple,j704', 'apple,t8142')
+        tmp = self.root / 'tmp'
+        tmp.mkdir()
+        write(self.bin / 'sync', '#!/bin/sh\ncase "$*" in *linux.efi.new) exit 1 ;; esac\n', 0o755)
+        result = run([str(BOOT / 'aurora-limine-update')], dict(self.env, TMPDIR=str(tmp)), check=False)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(list(tmp.iterdir()), [])
+
+    def test_a_ctxr_window_without_systemds_stub_leaves_the_menu_alone(self):
+        self.ctxr('apple,j704', 'apple,t8142')
+        self.uki_stub.unlink()
+        write(self.esp / 'limine.conf', 'previous menu\n')
+        result = self.update(check=False)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('linuxaa64.efi.stub is missing', result.stderr)
+        self.assertEqual((self.esp / 'limine.conf').read_text(), 'previous menu\n')
 
     def test_mkinitcpio_post_hook_refreshes_esp_after_direct_keymap_rebuild(self):
         # Initial native install populates the ESP with the original initramfs.
@@ -512,6 +675,32 @@ class PackageTests(unittest.TestCase):
         self.assertIn('ExecStart=/usr/lib/aurora/aurora-limine-migrate --confirm',
                       (BOOT / 'aurora-limine-confirm.service').read_text())
 
+
+    def test_mte_dropin_silent_without_dt_and_gates_only_t8142(self):
+        cfg = BOOT / '45-aurora-mte.cfg'
+        for shell in ('sh', 'bash'):
+            r = subprocess.run(
+                [shell, '-c', f'GRUB_CMDLINE_LINUX="rootflags=subvol=root"; GRUB_CMDLINE_LINUX_DEFAULT="quiet"; . "{cfg}"; printf "%s" "$GRUB_CMDLINE_LINUX"'],
+                capture_output=True, text=True, check=True,
+            )
+            self.assertEqual(r.stderr, '')
+            self.assertEqual(r.stdout, 'rootflags=subvol=root')
+        text = cfg.read_text()
+        with tempfile.TemporaryDirectory() as d:
+            for compat, expect in (
+                (b'apple,j704\x00apple,t8142\x00', 'rootflags=subvol=root arm64.nomte'),
+                (b'apple,k114s\x00apple,t6050\x00', 'rootflags=subvol=root'),
+            ):
+                fake = Path(d) / 'compatible'
+                fake.write_bytes(compat)
+                patched = Path(d) / '45.cfg'
+                patched.write_text(text.replace('/proc/device-tree/compatible', str(fake)))
+                r = subprocess.run(
+                    ['sh', '-c', f'GRUB_CMDLINE_LINUX="rootflags=subvol=root"; GRUB_CMDLINE_LINUX_DEFAULT="quiet"; . "{patched}"; . "{patched}"; printf "%s" "$GRUB_CMDLINE_LINUX"'],
+                    capture_output=True, text=True, check=True,
+                )
+                self.assertEqual(r.stderr, '')
+                self.assertEqual(r.stdout, expect)
 
 if __name__ == '__main__':
     unittest.main()

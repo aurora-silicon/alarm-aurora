@@ -424,10 +424,10 @@ def git_blob(path):
 
 
 # fedora-aurora packages/update-m1n1 (aurora-silicon/fedora-aurora#193, #207, #226, #232, #251, #324, #368,
-# #372, #453, #520, #601) as git blob ids: these files are shared with Fedora byte for byte.
+# #372, #453, #520, #601, #625) as git blob ids: these files are shared with Fedora byte for byte.
 FEDORA_BLOBS = {
-    'bootchain.py': 'f0ce5f21c79008225e029c60117363455ac5f80e',
-    'test_bootchain.py': 'ae8c10c2039b3b532c44a6994531e0c46c430602',
+    'bootchain.py': 'ea035f13be03841f683106b169784f500e94115b',
+    'test_bootchain.py': 'f5d623902a71d0cdc07ff9ce2bc8594db61f3542',
     'aurora-stage2-commit.service': '6f9de701f9485dc4b869e8b73f4ef35aa67dbeae',
     'aurora-stage2-guard.service': '693a255c2bedb707e55fb0e7db45ae9d9d87949d',
     'aurora-stage2-guard.timer': '02dfb37c3eb71a9531276a026b25c62ac84ef1cb',
@@ -476,7 +476,7 @@ class Recipes(unittest.TestCase):
         # 20261023-4 brought the units; later releases must not preset them again.
         self.assertIn('vercmp "$2" 20261023-4', install)
         self.assertRegex(PKGBUILD.read_text(), r'(?m)^pkgver=20261023$')
-        self.assertRegex(PKGBUILD.read_text(), r'(?m)^pkgrel=12$')
+        self.assertRegex(PKGBUILD.read_text(), r'(?m)^pkgrel=14$')
 
     def test_the_hook_runs_after_kernel_removal_too(self):
         hook = (PKGBUILD.parent / '95-m1n1-install.hook').read_text()
