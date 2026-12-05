@@ -2,16 +2,18 @@
 build() {
   local binary
   add_module aop
-  add_module mt7932-fullmac
+  # The Neo Wi-Fi and Bluetooth PCIe drivers are optional: kernels built without
+  # mt7932 (or for Macs without that radio) still build a complete initramfs.
+  add_module 'mt7932-fullmac?'
   # mt7932-fullmac pulls in cfg80211 inside the initrd before / is mounted;
   # without the regulatory database, cfg80211 caches -ENODATA for the whole boot.
   add_file /usr/lib/firmware/regulatory.db
   add_file /usr/lib/firmware/regulatory.db.p7s
-  add_module mt7932_bt_pcie
+  add_module 'mt7932_bt_pcie?'
   add_module dockchannel-hid
   add_module vfat
   add_file /usr/lib/modprobe.d/aurora-firmware-order.conf
-  for binary in bash mount umount mkdir tr cpio grep modprobe udevadm; do
+  for binary in bash mount umount mkdir tr cpio grep modprobe udevadm cp rm sha256sum; do
     add_binary "$(command -v "$binary")"
   done
   add_file /usr/libexec/aurora/peripheral-firmware

@@ -18,10 +18,10 @@ import updatelib as lib  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
 SINGLE_ARCHIVE_RECIPES = (
-    'aurora-diag', 'aurora-firstboot', 'aurora-kbd-light', 'aurora-neo-platform-config',
-    'aurora-xart', 'upower-aurora',
+    'aurora-camera-denoise', 'aurora-diag', 'aurora-firstboot', 'aurora-kbd-light', 'aurora-neo-platform-config',
+    'aurora-xart', 'speakerguardd-v2', 'upower-aurora',
 )
-GIT_RECIPES = ('alsa-ucm-conf-aurora', 'aurora-bless')
+GIT_RECIPES = ('alsa-ucm-conf-aurora', 'aurora-bless', 'aurora-speaker-upgrade', 'uboot-aurora')
 RECIPES = {'kernel-aurora': 'linux-aurora', 'aura': 'aura', 'mesa-aurora': 'mesa-aurora',
            'fex-emu': 'fex-emu', 'aurora-steam-native': 'aurora-steam-native',
            **{name: name for name in SINGLE_ARCHIVE_RECIPES + GIT_RECIPES}}
@@ -132,12 +132,19 @@ def update_recipe(root, item, today):
         if matches != 1:
             raise ValueError(f'{key}: expected the source archive checksum first in PKGBUILD')
     elif key in GIT_RECIPES:
-        if not re.search(r'^source=\("[^":]+::git\+\$url\.git#commit=\$_commit"\)$', text, re.M):
-            raise ValueError(f'{key}: expected one Git source pinned by _commit')
+        if not re.search(r'^source=\("[^":]+::git\+(?:\$url|https://[^"]+)\.git#commit=\$_commit"(?:\s|\))', text, re.M):
+            raise ValueError(f'{key}: expected a Git source pinned by _commit')
     else:
         raise ValueError(f'no recipe adapter for {key}')
     reset = full_version(text).rsplit('-', 1)[0] != previous.rsplit('-', 1)[0]
-    text, _, _ = tl.bump_assignment(text, 'pkgrel', lambda value: '1' if reset else str(int(value) + 1))
+    def bump_pkgrel(value):
+        if reset:
+            return '1'
+        if '.' in value:
+            head, tail = value.rsplit('.', 1)
+            return f'{head}.{int(tail) + 1}'
+        return str(int(value) + 1)
+    text, _, _ = tl.bump_assignment(text, 'pkgrel', bump_pkgrel)
     pkgbuild.write_text(text)
     tl.refresh_pkgbuild_checksums(directory, before)
     item['package_version'] = full_version(text)
@@ -153,6 +160,14 @@ def run_checks(root):
                    cwd=root, check=True)
     for path in sorted((root / 'packages').glob('*/PKGBUILD')):
         subprocess.run(['bash', '-n', str(path)], check=True)
+
+
+def extra_archives():
+    """Published corresponding-source tarballs (pin["corresponding_source"]): the
+    mirror keeps and digest-checks them although the pin itself is upstream-only."""
+    pins = tl.load_pins(ROOT)
+    return {entry['archive_file']: (entry['source_url'], entry['sha256'])
+            for entry in (pin.get('corresponding_source') for pin in pins.values()) if entry}
 
 
 def ci_inputs(packages):

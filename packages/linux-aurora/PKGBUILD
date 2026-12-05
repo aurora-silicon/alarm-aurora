@@ -6,13 +6,13 @@
 
 _auroraver=7.3.0
 _aurorarel=1
-pkgrel=41
+pkgrel=56
 
 # Immutable pin on aurora-silicon/linux main. Every bump is a
 # PR that moves _commit; its cold-boot qualification is recorded in
 # the PR's attached qualification evidence before channel publication.
-_commit=9125b31475836ce0a6634df45b539c6d604f36a5
-_sha256=9a3969b52c6f41017b36e8bc805b63b0215fddf31b91fc5d45dd7854ab3c4f7b
+_commit=f5f6446c02653b0458d25d8f89b6d3977944c492
+_sha256=58bbee54e89d4b1ee34c69ece8752347ad100de28664b42fbdb01804da55ec74
 
 # 1 with a kernel pin whose configuration resolves CONFIG_ARM64_CTXR_EXECMEM=y
 # (aurora-silicon/linux#985), which keeps every kernel code page inside the
@@ -31,8 +31,12 @@ if (( _ctxr_execmem )); then _ctxr_provides=('aurora-ctxr-execmem'); fi
 # video encoder for aura to enable from the ADT (aura/pull/167), and its
 # DisplayPort audio needs the T8140 SIO tables (aura/pull/122). 1.0.0b12:
 # with the T8140 fabric power states (linux#1298) only aura/pull/190 enables
-# the encoder's whole power-domain chain.
-_aura_version=1.0.0b12
+# the encoder's whole power-domain chain. 1.0.0b18: the J473 device tree of
+# this pin (linux#3405) runs HDMI from the primary display processor, which
+# needs aura/pull/544; b18 in turn hands the DCP over with a byte-sized OSLog
+# buffer that only kernels with linux#3689 accept. 1.0.0b19: Aurora Nightly
+# 2026-12-03 trio (aura#652, incl. #650 ANS cold-start fix on J713).
+_aura_version=1.0.0b19
 
 # The DT ABI generation this kernel's trees use and need (dtb-abi, installed as
 # /usr/lib/modules/<release>/dtb-abi). update-m1n1 refuses to put newer-
@@ -59,10 +63,10 @@ source=(validate-config.py "linux-${_commit}.tar.gz::https://codeload.github.com
         rust-toolchain.toml bindgen-kernel.py config 50-aurora-user4k.cfg aurora-userpages.hook
         dtb-abi)
 sha256sums=('534214d07ad388822b3d7ca2b63efce988c1424131329775479ebbd7552715b0'
-            '9a3969b52c6f41017b36e8bc805b63b0215fddf31b91fc5d45dd7854ab3c4f7b'
+            '58bbee54e89d4b1ee34c69ece8752347ad100de28664b42fbdb01804da55ec74'
             '76cef34049e1e22be3abc0c9a457c381f8cdcf7ac419322c928555d269f0be08'
             '84a03d5fea19cae243c89f50c1736c639622d25d4d1de8d7d53ebd8f603c0f62'
-            '12a712faddcd8d624b28641b63187796e29732d34fb18d0b3a037443b74c3dcc'
+            'fa4fa1f5ce7a4b9b73215f7f3511a51668dd15ce2341f3a968d327618c201464'
             '26293576b6b9091cc8a725a85326b945f32fc87127878c8704d2f3927d58bd69'
             '85455ba75cdbb6ffbe90871154100f1d2bc271ec18071b5b98acf5bc7b1ec6b6'
             '4355a46b19d348dc2f57c046f8ef63d4538ebb936000f3c9ee954a27460dd865')
@@ -147,6 +151,15 @@ prepare() {
       echo "linux-aurora requires CONFIG_${option} (y or m)" >&2; return 1;
     }
   done
+  # Apple N1 radios (T6050 and the J813/J873 transport): a pin whose source
+  # defines their drivers must build them, or those Macs ship with no Wi-Fi or
+  # Bluetooth. This catches a shared fragment that omits them.
+  for option in APPLE_CENTAURI APPLE_CENTAURI_T6050 APPLE_CENTAURI_T6050_WIFI BT_CENTAURI BT_HCICENTAURI; do
+    grep -rqx --include='Kconfig*' "config ${option}" drivers || continue
+    grep -Eqx "CONFIG_${option}=[ym]" build/base/.config || {
+      echo "linux-aurora requires CONFIG_${option} (y or m): this pin's source has the driver" >&2; return 1;
+    }
+  done
   _make O="$PWD/build/base" prepare
   _make -s O="$PWD/build/base" kernelrelease > build/base/version
 
@@ -183,7 +196,9 @@ _package_kernel() {
   provides=(WIREGUARD-MODULE linux-asahi=${pkgver} "${_ctxr_provides[@]}")
   # sep-key interfaces 3 and 4 (linux#1506, #1544): aurora-fido before 0.2.0-2
   # speaks only 1 and 2 and crash-loops against this kernel.
-  conflicts=(linux-asahi 'aurora-fido<0.2.0-2')
+  # linux#3212 speaker mux grant: speakerguardd-v2 before eccb71c2 (-19) fails
+  # the switch test and leaves speakers muted at the floor.
+  conflicts=(linux-asahi 'aurora-fido<0.2.0-2' 'speakerguardd-v2<1.0.0alpha.2-19')
 
   local kernver="$(<$O/version)"
   local modulesdir="$pkgdir/usr/lib/modules/$kernver"

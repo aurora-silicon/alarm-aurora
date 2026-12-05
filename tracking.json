@@ -17,6 +17,11 @@
       "branch": "master",
       "merge": "manual"
     },
+    "aurora-camera-denoise": {
+      "repository": "aurora-silicon/camera-denoise",
+      "branch": "main",
+      "merge": "manual"
+    },
     "aurora-diag": {
       "repository": "aurora-silicon/aurora-diag",
       "branch": "main",
@@ -39,6 +44,16 @@
     },
     "aurora-xart": {
       "repository": "aurora-silicon/aurora-xart",
+      "branch": "main",
+      "merge": "manual"
+    },
+    "speakerguardd-v2": {
+      "repository": "aurora-silicon/speakerguardd",
+      "branch": "main",
+      "merge": "manual"
+    },
+    "aurora-speaker-upgrade": {
+      "repository": "aurora-silicon/speakerguardd",
       "branch": "main",
       "merge": "manual"
     },
@@ -66,6 +81,11 @@
       "repository": "aurora-silicon/aurora-steam-native",
       "branch": "main",
       "merge": "auto"
+    },
+    "uboot-aurora": {
+      "repository": "aurora-silicon/u-boot",
+      "branch": "aurora-wip",
+      "merge": "manual"
     }
   }
 }

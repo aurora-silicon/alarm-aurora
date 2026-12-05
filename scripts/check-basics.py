@@ -13,6 +13,9 @@ filesystems the installer writes):
              every module, font, file and filesystem UUID its
              configurations name is in the image
   network    NetworkManager is enabled; desktops ship its settings UI
+  usb4       bolt authorizes USB4 and Thunderbolt devices: boltctl, an
+             unmasked bolt.service and the udev rule that starts it; KDE
+             ships its Thunderbolt settings (GNOME Settings has them)
   lid        logind still suspends on lid close; sleep is not masked
   touchid    sudo, polkit and the lock screen offer a fingerprint, the login
              screen, the console login, su and ssh ask for the password;
@@ -20,6 +23,9 @@ filesystems the installer writes):
   GL         factory images leave Mesa driver selection automatic
   ssh        no sshd unit is enabled; remote login is the owner's choice
   units      no unit file or drop-in is executable (systemd warns every boot)
+  fsck       every filesystem /etc/fstab asks to check has its fsck.<type>
+             (systemd skips the check silently without it, and Linux never
+             clears a FAT dirty bit itself)
   greeter    KDE signs in with Plasma Login, whose greeter runs on KWin
              Wayland at the display's scale (SDDM's Xorg greeter drew at 1x)
 
@@ -210,6 +216,46 @@ def check_network(root, profile):
     return None
 
 
+def bolt_udev_rule(text):
+    """Whether a udev rules file starts bolt.service for Thunderbolt devices."""
+    for line in text.replace('\\\n', ' ').splitlines():
+        line = line.strip()
+        if not line or line.startswith('#'):
+            continue
+        if (re.search(r'(?:^|[\s,])SUBSYSTEM\s*==\s*"thunderbolt"', line)
+                and re.search(r'(?:^|[\s,])ENV\{SYSTEMD_WANTS\}\s*\+?=\s*"(?:[^"]*\s)?bolt\.service(?:\s[^"]*)?"', line)):
+            return True
+    return False
+
+
+def check_usb4(root, profile):
+    # A USB4 or Thunderbolt domain at security level "user" builds a PCIe
+    # tunnel only once userspace authorizes the device; bolt does that. Its
+    # udev rule starts boltd at the first Thunderbolt device. udev reads a
+    # rule in /etc over the one of the same name in /usr/lib.
+    if not root.path(f'{root.usr}/bin/boltctl').is_file():
+        return 'bolt is missing: nothing authorizes USB4 and Thunderbolt devices'
+    units = (f'{root.usr}/lib/systemd/system', f'{root.etc}/systemd/system')
+    unit = root.path(units[1]) / 'bolt.service'
+    if unit.is_symlink() and os.readlink(unit) == '/dev/null':
+        return 'bolt.service is masked'
+    if not any(root.path(f'{directory}/bolt.service').is_file() for directory in units):
+        return 'bolt.service is missing'
+    rules = {}
+    for directory in (f'{root.usr}/lib/udev/rules.d', f'{root.etc}/udev/rules.d'):
+        if root.path(directory).is_dir():
+            for entry in root.path(directory).iterdir():
+                if entry.name.endswith('.rules'):
+                    rules[entry.name] = root.path(f'{directory}/{entry.name}')
+    if not any(path.is_file() and bolt_udev_rule(path.read_text(errors='replace'))
+               for path in rules.values()):
+        return 'no udev rule starts bolt.service for Thunderbolt devices'
+    # plasma-thunderbolt: the new-device notification and the System Settings page.
+    if profile == 'kde' and not root.path(f'{root.usr}/share/knotifications6/kded_bolt.notifyrc').is_file():
+        return "Plasma's Thunderbolt settings (plasma-thunderbolt) are missing"
+    return None
+
+
 def check_lid(root):
     files = [root.path(f'{root.etc}/systemd/logind.conf')]
     for directory in (f'{root.etc}/systemd/logind.conf.d', '/usr/lib/systemd/logind.conf.d',
@@ -245,6 +291,31 @@ def check_ssh(root):
             if path.is_symlink() or path.exists():
                 return f'{unit} is enabled ({wants.name})'
     return None
+
+
+def check_fsck(root):
+    fstab = root.text(f'{root.etc}/fstab')
+    if fstab is None:
+        return None
+    for line in fstab.splitlines():
+        fields = line.split('#', 1)[0].split()
+        if len(fields) < 6 or fields[2] in ('auto', 'none', 'swap'):
+            continue
+        try:
+            passno = int(fields[5])
+        except ValueError:
+            continue
+        if passno == 0:
+            continue
+        helper = f'fsck.{fields[2]}'
+        if not any(is_executable(root.path(f'{directory}/{helper}'))
+                   for directory in (f'{root.usr}/bin', f'{root.usr}/sbin', '/bin', '/sbin')):
+            return f'/etc/fstab asks to check {fields[1]} ({fields[2]}), but {helper} is not installed'
+    return None
+
+
+def is_executable(path):
+    return path.is_file() and bool(path.stat().st_mode & 0o111)
 
 
 UNIT_SUFFIXES = ('.service', '.socket', '.target', '.path', '.timer', '.mount', '.automount',
@@ -1088,8 +1159,62 @@ def unhinted_searches(text):
             if re.match(r'\s*search\b', line) and ('--hint' not in line or '--no-floppy' not in line)]
 
 
+def check_limine_boot(args):
+    esp = Path(args.esp)
+    efi = esp / 'EFI/BOOT/BOOTAA64.EFI'
+    if not efi.is_file() or efi.stat().st_size == 0:
+        return 'EFI/BOOT/BOOTAA64.EFI is missing'
+    state = (esp / 'Aurora/limine/state').read_text(errors='replace').strip()
+    if state not in ('native', 'switched'):
+        return f'Aurora/limine/state is {state!r}, expected native or switched'
+    conf_file = esp / 'limine.conf'
+    if not conf_file.is_file():
+        return 'limine.conf is missing from the ESP'
+    entries, current = [], None
+    for raw in conf_file.read_text(errors='replace').splitlines():
+        line = raw.strip()
+        if not line or line.startswith('#'):
+            continue
+        if raw.startswith('/'):
+            current = {'title': raw[1:].strip()}
+            entries.append(current)
+            continue
+        if current is not None and ':' in line:
+            key, value = (part.strip() for part in line.split(':', 1))
+            current[key] = value
+    linux_entries = [entry for entry in entries if entry.get('protocol') == 'linux']
+    if not linux_entries:
+        return 'limine.conf has no protocol: linux boot entries'
+    if state == 'native':
+        if (esp / 'EFI/BOOT/grub.cfg').exists() or (esp / 'EFI/grub').exists():
+            return 'native Limine ESP still carries GRUB files'
+        if any(entry.get('protocol') == 'efi' for entry in entries):
+            return 'native Limine limine.conf still carries an EFI chainload entry'
+    problems = []
+    for entry in linux_entries:
+        title = entry['title']
+        if 'dtb_path' in entry:
+            problems.append(f'{title}: must not set dtb_path')
+        for field in ('path', 'module_path'):
+            ref = entry.get(field, '')
+            if not ref.startswith('boot():/'):
+                problems.append(f'{title}: {field} must use boot():/ ({ref!r})')
+                continue
+            target = esp / ref.removeprefix('boot():/')
+            if not target.is_file() or target.stat().st_size == 0:
+                problems.append(f'{title}: {field} {ref} is missing from the ESP')
+        words = entry.get('cmdline', '').split()
+        if args.root_uuid and f'root=UUID={args.root_uuid}' not in words:
+            problems.append(f'{title}: cmdline is missing root=UUID={args.root_uuid}')
+        if 'user4k=on' not in words:
+            problems.append(f'{title}: cmdline is missing user4k=on')
+    return '; '.join(problems) or None
+
+
 def check_boot(args):
     esp, uuid = Path(args.esp), args.boot_uuid.lower()
+    if args.grub_flavor == 'arch' and (esp / 'Aurora/limine/state').is_file():
+        return check_limine_boot(args)
     read = boot_reader(args)
     grub = 'grub2' if args.grub_flavor == 'fedora' else 'grub'
     if args.grub_flavor == 'fedora':
@@ -1182,10 +1307,12 @@ def main():
             checks.append(('wallpaper', check_wallpaper(root, args.profile)))
             checks.append(('logos', check_logos(root)))
         checks.append(('network', check_network(root, args.profile)))
+        checks.append(('usb4', check_usb4(root, args.profile)))
         checks.append(('lid', check_lid(root)))
         checks.append(('touchid', check_touchid(root, args.profile)))
         checks.append(('ssh', check_ssh(root)))
         checks.append(('units', check_unit_modes(root)))
+        checks.append(('fsck', check_fsck(root)))
         checks.append(('greeter', check_greeter(root, args.profile)))
     if args.esp:
         checks.append(('boot', check_boot(args)))

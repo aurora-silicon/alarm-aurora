@@ -11,7 +11,7 @@
 # same patches are in fedora-aurora's mutter package.
 pkgname=mutter-aurora
 _tag=51.1
-pkgver=51.1.aurora6
+pkgver=51.1.aurora8
 pkgrel=1
 pkgdesc="Window manager and compositor for GNOME, defaulting VRR-capable displays to variable refresh rate"
 url="https://gitlab.gnome.org/GNOME/mutter"
@@ -98,15 +98,19 @@ source=(
   0004-renderer-native-Drop-power-save-page-flip-onscreens-on-dispose.patch
   0005-clutter-frame-clock-Update-now-when-even-the-minimum-estimate-is-too-late.patch
   0006-backends-native-Apply-the-touchpad-scroll-speed-sett.patch
+  0007-backends-backlight-sysfs-Perceptual-CIE-1931-scale-for-linear-backlights.patch
+  0008-drm-lease-ignore-outputs-without-a-monitor.patch
 )
 b2sums=('0064caf6a85d9cb42d9544ad2dab31ef158a957d20d5a99aabe27f40986f128714f97a5cbe970c1aba1cb9c86f0b94f2f279a22072bbfefb9c0c7e715d7a411f'
         'f989bc2ceb52aad3c6a23c439df3bbc672bc11d561a247d19971d30cc85ed5d42295de40f8e55b13404ed32aa44f12307c9f5b470f2e288d1c9c8329255c43bf'
-        '4502d8a6b390148adb70bbf9d75c95f2516c47e262a1434525cd670f25f1455edd31048ff00bc847daf6230a4135615db2f34b173c0bb6a14d59bc25fb8d205b'
+        '8ef9cf4680614e5e0ed092922fe4183aebfa9ead810313f8ece40f70d95af1b579b31a9d790394fcc0609250ba91ad006c01203d1d348bcb99e413b5f4ae8a37'
         '013e2963c21fd0719b434b05e1d2e5fb8d1ae83adbc095a68975b2dcc7760326150ccd85fb5bb71edfe7b19bf505b60a1461b10ef27b1480b4b941a13767efc3'
-        '8f754a629e8c31db7938f09e9ff2f0779433f833c772cae84236fe5ea883fbcee70b12eb1ba4770bfaf8bd28858df5f63c839efbf8146641620f9cf952eda36d'
-        '4e111136cf80b47379b5b7639fe833af8b1025bb037bb03722fb8cc512ee2e498d06d5e5cc93370f9f2e9c39cacfbc9cdefa3d8583faec1dd2d2de345ed59678'
-        '93b09c2831ca718a5c6ce4910c8cadb675963ed4851e4b36c3f8dd9870df18ff990b9bf16363a3aeec1ac9c8cf5c662593215eb6d37b9c7d61416d6442e466af'
-        '3b8d17d973cb60902536e7c68ce7566d0b8363f6a6e18de8dcdf0a62648935e67a3ef57366ea6eaffa538493beae440ed2d1f808b70d5244cf4945fcfac6d80b')
+        '28e2f31d197b6607ca9a29131e97297f82f600fc503b3f71688843c9db097a73c152da1513c611125e9612a0e7ae8e65e16088b55d04444e15f047c92a98126e'
+        '431f6545c381004e70458b168219171c8515cedad3393ba6240679f05164beb944cc51379bffa1fd1648e903e1056d56134700fa4536c1da352daee8638b8390'
+        '24c124aab973d3b01ba714c39241fa08384cc3cb099377904b3d053e9b4f9e15de58b31024740fe99e9c964ca580fb55ce38fc8d85e49cfdec70ba17f3c0f96e'
+        '3b8d17d973cb60902536e7c68ce7566d0b8363f6a6e18de8dcdf0a62648935e67a3ef57366ea6eaffa538493beae440ed2d1f808b70d5244cf4945fcfac6d80b'
+        'bb2de77fdb912b9a72b073f4bfa03c0dbf7ba4b16308d199dc62589ad477626538e690389657fd01d9764d6eb627e0db0ab4d98f05245c28910ece8c0f1d550e'
+        'c4958e328715b27509a9723e419730b1c86d4c0a57596c9fb92fa58e8a389f6bdffc1a7890fdc24c6e4bb67724e7e94bef9c04177c432386e789e33af5d6615d')
 
 prepare() {
   cd mutter
@@ -116,6 +120,8 @@ prepare() {
   git apply -v "../0004-renderer-native-Drop-power-save-page-flip-onscreens-on-dispose.patch"
   git apply -v "../0005-clutter-frame-clock-Update-now-when-even-the-minimum-estimate-is-too-late.patch"
   git apply -v "../0006-backends-native-Apply-the-touchpad-scroll-speed-sett.patch"
+  git apply -v "../0007-backends-backlight-sysfs-Perceptual-CIE-1931-scale-for-linear-backlights.patch"
+  git apply -v "../0008-drm-lease-ignore-outputs-without-a-monitor.patch"
 }
 
 build() {

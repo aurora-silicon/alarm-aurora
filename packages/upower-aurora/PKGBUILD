@@ -1,7 +1,7 @@
 pkgname=upower-aurora
 pkgver=1.91.5.aurora1
-pkgrel=5
-_commit=d8a24ffc5b9a49f71a28517f7c8b92b16701597a
+pkgrel=6
+_commit=1a9d40335133bc992ae001a5ad1dd97771418d64
 pkgdesc='UPower with Aurora macsmc battery time reporting'
 arch=('aarch64')
 groups=('aurora-platform-apple-silicon')
@@ -19,7 +19,7 @@ checkdepends=('python-dbusmock' 'python-gobject' 'python-packaging' 'umockdev')
 source=("upower-$_commit.tar.gz::https://codeload.github.com/aurora-silicon/upower/tar.gz/$_commit"
         upower-charge-limit-migrate
         upower-charge-limit-migrate.service)
-sha256sums=('ad2fa2023b551f851b50957800679d2b5399cc4707fdcb3c4870d3a9c2f9e292'
+sha256sums=('42daf44f5e43c14d403202214f638452a71ee8ff55cbdef55c2d969e88f83063'
             'a01273aab1e644f8ff2c65acf7fd9fbab7f16ad4b83180a16db80ce6276ffb1e'
             'cd2967af1b5ae0b80caf5c9b26f13fb1190c8459c0276135a9d4ffa4e47072b5')
 

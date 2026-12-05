@@ -7,9 +7,15 @@ from pathlib import Path
 import re
 import shutil
 import subprocess
+import sys
 import zipfile
 
-SHARED = ('.github/workflows/packages.yml', 'scripts/ci-build-package', 'scripts/ci-build-fex-guest',
+sys.dont_write_bytecode = True
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import pkg_provenance  # noqa: E402
+
+SHARED = ('.github/workflows/packages.yml', '.github/ci/build-alarm-on-gcp.sh',
+          'scripts/ci-build-package', 'scripts/ci-build-fex-guest',
           'scripts/ci-build-flatpak-gl-x86_64',
           'scripts/ci-build-alarm-container',
           'scripts/fetch-base.py', 'images/base.json', 'keys/archlinuxarm-build-system.asc')
@@ -100,19 +106,16 @@ def newest_per_name(artifacts):
 
 def attests(root, commit):
     """Whether the build workflow at `commit` records provenance attestations."""
-    workflow = subprocess.run(['git', '-C', str(root), 'show', f'{commit}:.github/workflows/packages.yml'],
-                              capture_output=True, text=True)
-    return 'actions/attest-build-provenance' in workflow.stdout
+    return pkg_provenance.attests(root, commit)
 
 
-def verify_attestation(path, repository, commit):
-    # Every snapshot re-attests the packages it carries, so a long-lived package
-    # collects more attestations than gh's default 30, and the build's own one,
-    # the oldest, would be left out of the search.
-    subprocess.run(['gh', 'attestation', 'verify', str(path), '--repo', repository,
-                    '--signer-workflow', f'{repository}/.github/workflows/packages.yml',
-                    '--source-digest', commit, '--deny-self-hosted-runners', '--limit', '1000'],
-                   check=True, stdout=subprocess.DEVNULL)
+def verify_attestation(path, repository, commit, gcp_invocations=None):
+    return pkg_provenance.verify_package(path, repository, commit, gcp_invocations)
+
+
+def file_sha256(path):
+    with Path(path).open('rb') as stream:
+        return hashlib.file_digest(stream, 'sha256').hexdigest()
 
 
 def verify_base_package(path, manifest, gnupg_home):
@@ -148,7 +151,7 @@ def collect_plan(root, plan, repository, output, base_dir=None, require_attestat
     output.mkdir()
     downloads = Path('publication-downloads')
     downloads.mkdir(exist_ok=True)
-    receipt, builds = [], {}
+    receipt, builds, carried_builds = [], {}, {}
     keyring = None
     manifest = {}
     for name, item in sorted(plan['recipes'].items()):
@@ -163,18 +166,44 @@ def collect_plan(root, plan, repository, output, base_dir=None, require_attestat
                         'head_sha': item['head_sha'], 'head_branch': 'main'}
             if name not in eligible_recipes(root, metadata, repository):
                 raise ValueError(f'{name}: the snapshot build no longer matches the recipe')
+            invocations = {}
+            carried_gcp = item.get('gcp_provenance')
+            if require_attestation and attests(root, item['head_sha']) and carried_gcp is not None:
+                run_id = item.get('run')
+                if type(run_id) is not int or run_id <= 0:
+                    raise ValueError(f'{name}: carried GCP provenance requires a numeric build run ID')
+                run_key = str(run_id)
+                run_meta = carried_builds.get(run_key) or builds.get(run_key) or gh_json(
+                    f'repos/{repository}/actions/runs/{run_key}')
+                carried_builds[run_key] = run_meta
+                if not pkg_provenance.verified_gcp_receipt({**item, 'name': name}, run_meta, repository, manifest):
+                    raise ValueError(f'{name}: carried GCP provenance does not match the recorded build attempt')
+                invocations = pkg_provenance.gcp_build_invocations(run_meta, repository, name)
             packages = []
+            evidence = {}
             for filename in item['packages']:
                 path = base_dir / filename
                 if not PACKAGE.fullmatch(filename):
                     raise ValueError('Unexpected snapshot package name')
                 verify_base_package(path, manifest, keyring)
                 if require_attestation and attests(root, item['head_sha']):
-                    verify_attestation(path, repository, item['head_sha'])
+                    invocation = verify_attestation(path, repository, item['head_sha'], invocations)
+                    if invocation:
+                        if (carried_gcp is not None
+                                and invocation != carried_gcp['packages'][filename]['invocation_uri']):
+                            raise ValueError(f'{name}: carried attestation does not match recorded GCP attempt')
+                        evidence[filename] = {'sha256': manifest[filename]['sha256'],
+                                              'invocation_uri': invocation, 'job_id': invocations[invocation]}
                 shutil.copyfile(path, output / filename)
                 packages.append(filename)
-            receipt.append({'build_run': item.get('run'), 'artifact_id': item.get('artifact'), 'name': name,
-                            'head_sha': item['head_sha'], 'reused_from': item['base'], 'packages': packages})
+            entry = {'build_run': item.get('run'), 'artifact_id': item.get('artifact'), 'name': name,
+                     'head_sha': item['head_sha'], 'reused_from': item['base'], 'packages': packages}
+            if evidence:
+                if len({record['invocation_uri'] for record in evidence.values()}) != 1:
+                    raise ValueError(f'{name}: packages were attested by different build attempts')
+                entry['gcp_provenance'] = {'schema': 1, 'source_sha': item['head_sha'],
+                                           'run_id': item['run'], 'packages': evidence}
+            receipt.append(entry)
             continue
         run = str(item['run'])
         metadata = builds.get(run) or gh_json(f'repos/{repository}/actions/runs/{run}')
@@ -194,13 +223,26 @@ def collect_plan(root, plan, repository, output, base_dir=None, require_attestat
         packages = collect_archive(archive, artifact, staging)
         if not packages:
             raise ValueError(f'{name}: the artifact holds no package archive')
+        attested = require_attestation and attests(root, metadata['head_sha'])
+        invocations = pkg_provenance.gcp_build_invocations(metadata, repository, name) if attested else {}
+        evidence = {}
         for filename in packages:
-            if require_attestation and attests(root, metadata['head_sha']):
-                verify_attestation(staging / filename, repository, metadata['head_sha'])
-            shutil.copyfile(staging / filename, output / filename)
+            pkg_path = staging / filename
+            if attested:
+                invocation = verify_attestation(pkg_path, repository, metadata['head_sha'], invocations)
+                if invocation:
+                    evidence[filename] = {'sha256': file_sha256(pkg_path),
+                                          'invocation_uri': invocation, 'job_id': invocations[invocation]}
+            shutil.copyfile(pkg_path, output / filename)
         archive.unlink()
-        receipt.append({'build_run': int(run), 'artifact_id': artifact['id'], 'name': name,
-                        'head_sha': metadata['head_sha'], 'digest': artifact['digest'], 'packages': packages})
+        entry = {'build_run': int(run), 'artifact_id': artifact['id'], 'name': name,
+                 'head_sha': metadata['head_sha'], 'digest': artifact['digest'], 'packages': packages}
+        if evidence:
+            if len(evidence) != len(packages) or len({record['invocation_uri'] for record in evidence.values()}) != 1:
+                raise ValueError(f'{name}: packages were attested by different build attempts')
+            entry['gcp_provenance'] = {'schema': 1, 'source_sha': metadata['head_sha'],
+                                       'run_id': int(run), 'packages': evidence}
+        receipt.append(entry)
     names = [path.name for path in output.iterdir()]
     if len(names) != len({name for entry in receipt for name in entry['packages']}):
         raise ValueError('Two recipes produced the same package file')

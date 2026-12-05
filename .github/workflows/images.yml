@@ -34,22 +34,19 @@ jobs:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
           persist-credentials: false
-      - name: Authenticate the Edge overlay the image installs from
+      - name: Authenticate the Edge overlay and base the image installs from
         if: inputs.channel == 'edge'
         env:
           GH_TOKEN: ${{ github.token }}
           EDGE_SNAPSHOT: ${{ inputs.edge-snapshot }}
+          RELEASE_TAG: ${{ inputs.release-tag }}
         run: |
           set -euo pipefail
-          python3 -c 'import os,sys; sys.path.insert(0,"scripts"); import edgelib; edgelib.snapshot(os.environ["EDGE_SNAPSHOT"])'
-          mkdir -p out
-          gh release download "$EDGE_SNAPSHOT" --repo "$GITHUB_REPOSITORY" --dir out/edge-snapshot \
-            --pattern edge-sources.json --pattern 'aurora-edge.db*'
-          for subject in out/edge-snapshot/edge-sources.json out/edge-snapshot/aurora-edge.db; do
-            gh attestation verify "$subject" --repo "$GITHUB_REPOSITORY" \
-              --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/publish-edge.yml" --deny-self-hosted-runners
-          done
-          jq -e '.schema == 1 and .channel == "edge"' out/edge-snapshot/edge-sources.json
+          python3 scripts/channel-site.py edge-image \
+            --edge-snapshot "$EDGE_SNAPSHOT" \
+            --release-tag "$RELEASE_TAG" \
+            --output out/edge-snapshot \
+            --work "$RUNNER_TEMP/edge-base"
           echo "AURORA_EDGE_SOURCES=/src/out/edge-snapshot/edge-sources.json" >> "$GITHUB_ENV"
       - name: Build and seal the distribution image
         env:
