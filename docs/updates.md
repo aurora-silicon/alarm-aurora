@@ -57,6 +57,15 @@ still block the candidate whose hash they contain. `journalctl -u aurora-stage2-
 `asahi-scripts`' install script applies `90-aurora-stage2.preset` on install and on the upgrade that brings
 the units (`systemctl --preset-mode=enable-only preset`), as Fedora's `%systemd_post` and `%triggerun` do.
 
+Nothing is written to the ESP unless this boot shows that Stage 1 loads the target (fedora-aurora#452).
+A Stage 1 from aura 1.0.0b12 on records the SHA-256 of the image it loaded in
+`/chosen/aurora,boot-security`, and the target must have it. With an older Stage 1 that has aura-try, the
+target must exist and carry the running Stage 2's version. A candidate whose aura release is older than
+the running Stage 2's is not written either (`sudo env AURORA_STAGE2_ALLOW_DOWNGRADE=1 update-m1n1` once
+to allow it). In both cases pacman's kernel update still completes, and the updater names the file Stage 1
+loads, for example `Stage 1 loads aura/stage2.bin, not m1n1/boot-ctxr.bin: not touching the boot chain`.
+A trial this updater armed that never booted is withdrawn when it fails either check.
+
 ### DT ABI generations
 
 `linux-aurora` ships `/usr/lib/modules/<release>/dtb-abi` (`packages/linux-aurora/dtb-abi`, the same value
@@ -126,11 +135,11 @@ backup files and a conflict without being listed.
 
 | Workflow | Trigger | Does |
 |---|---|---|
-| `track-sources.yml` | every 30 min (`TRACK_SOURCES`), manual | Moves `aura`, `kernel-aurora`, `mesa-aurora` (see `tracking.json`) to their branch tips in one PR on `auto/track-sources`, dispatches `packages.yml` on it, merges when green (`AUTO_MERGE_SOURCES`), mirrors pinned archives to the `source-cache` release |
+| `track-sources.yml` | every 30 min (`TRACK_SOURCES`), manual | Moves `aura`, `kernel-aurora`, `mesa-aurora` (see `tracking.json`) to their branch tips in one PR on `auto/track-sources`, dispatches `packages.yml` on it, merges when green (`AUTO_MERGE_SOURCES`), mirrors pinned archives to the `source-cache` release, and runs `publish-health` (`scripts/check-publish-health.py`) so a failed, skipped, or stalled `publish.yml` run turns the workflow red |
 | `packages.yml` | push, PR, manual | Native builds; attests every package |
-| `publish.yml` | after a main build and every 6 h (`AUTO_PUBLISH_TESTING`), manual | Resolves the newest qualifying build of every recipe (no run list), carries unchanged recipes from the newest snapshot, refuses version regressions and any depend that neither the set nor asahi-alarm/core/extra/alarm/aur meets (`check-feed-depends.py`), signs in `testing-signing`, releases `testing-YYYYMMDD.N` with an attestation; deploys to testing if `AUTO_DEPLOY_TESTING` or `deploy=yes` |
-| `deploy-snapshot.yml` | manual or called | Serves a snapshot on `testing` or `stable`; assembles the whole site (both channels), verifies every signature and attestation, compares with the live database, records `channels.json` on the `channels` branch |
-| `promote.yml` | manual | One click: `stable` gets what `testing` serves, after a `stable-promotion` reviewer approves |
+| `publish.yml` | after a main build (passed or failed) and every 6 h (`AUTO_PUBLISH_TESTING`), manual | Resolves the newest qualifying build of every recipe (no run list), carries unchanged recipes from the newest snapshot, refuses version regressions and any depend that neither the set nor asahi-alarm/core/extra/alarm/aur meets (`check-feed-depends.py`), signs in `testing-signing`, releases `testing-YYYYMMDD.N` with an attestation; deploys to testing if `AUTO_DEPLOY_TESTING` or `deploy=yes` |
+| `deploy-snapshot.yml` | manual or called | Serves a snapshot on `testing`, `stable`, or `edge`; assembles the whole site, verifies every signature and attestation, enforces release tags on `stable` (`aurora-stable/v*` for `kernel-aurora`, `v*` for `aura`) when `STABLE_REQUIRE_RELEASE_TAGS=true`, compares with the live database, records `channels.json` on the `channels` branch |
+| `promote.yml` | manual | One click: `stable` gets what `testing` serves, after a `stable-promotion` reviewer approves (and `channel-site.py` verifies `kernel-aurora` `aurora-stable/v*` and `aura` `v*` release tags once `STABLE_REQUIRE_RELEASE_TAGS=true` is enabled) |
 | `images.yml` | manual | Builds an image from a snapshot; `channel` sets the feed it follows |
 | `publish-payload.yml` | manual | Signed payload release from an image build; catalog adoption stays manual |
 
@@ -160,9 +169,21 @@ The old manual inputs still work: `publish.yml -f build-run='<ids>' -f release-t
 - Changing `packages.yml`, `scripts/ci-build-package`, `scripts/fetch-base.py`, `images/base.json` or the
   build-system key makes every earlier build ineligible. The next publication then requests a full main
   build before it can complete.
+- A publication that is missing builds requests only the recipes no active build makes from today's
+  recipe (`scripts/request-builds.py`), and requests nothing while a build has not planned yet. A run that
+  failed only in builds of today's recipes has just its failed jobs re-run (up to three attempts), so its
+  other builds count. Otherwise a recipe whose last build failed is requested in a run of its own; after
+  two failures in a row it is named in the
+  run summary with its failed jobs, the publication run fails, and it is not requested again until its
+  recipe changes or those jobs are re-run.
 - A tracker PR is left alone once anyone but the bot pushes to it.
 - `channels.json` on the `channels` branch is the record of what each channel serves; the deployed site
   carries a copy.
+- `channel-site.py assemble --channel stable` fails closed unless `sources.json` pins `kernel-aurora` to an
+  `aurora-stable/v*` release tag and `aura` to a `v*` release tag. In `deploy-snapshot.yml`, enforcement is
+  sequenced behind the repository variable `STABLE_REQUIRE_RELEASE_TAGS=true` until `aurora-silicon/linux`
+  publishes its first `aurora-stable/v*` tag (every `stable` deploy still requires `stable-promotion`
+  environment approval).
 
 ## Edge
 
@@ -172,9 +193,18 @@ Edge is offered to the Macs whose chip family the adopted Edge train's rows qual
 |---|---|
 | Edge packages | `edge-staging/<pair>` branch changing only `sources.json` and the `linux-aurora`, `mesa-aurora`, `mesa-aurora-fex-guest` and `aurora-flatpak-gl` recipes (never merged), `packages.yml` dispatched on it |
 | Edge overlay | `publish-edge.yml -f build-run=<that run>`: checks the staging diff, the packaged aurora-edge pair and every package attestation; signs the packages and `aurora-edge.db` in `testing-signing` (`sign-repository.py --repository-name aurora-edge`); release `edge-YYYYMMDD.N` with `edge-sources.json` |
-| Images | `images.yml -f channel=edge -f release-tag=testing-… -f edge-snapshot=edge-…`: `[aurora-edge]` ahead of `[aurora]` while building and after sealing; `edge-image-proof.json` (schema 2) is attested and shipped |
+| Images | `images.yml -f channel=edge -f release-tag=testing-… -f edge-snapshot=edge-…`: authenticates the overlay and requires `release-tag` to match `edge-sources.json`'s `base` record (and verifies its signed digests) when present; installs `[aurora-edge]` ahead of `[aurora]` while building and after sealing; `edge-image-proof.json` (schema 2) is attested and shipped |
 | Payloads | `publish-edge-payload.yml` per profile, after the train record is on aurora-distributions main |
 | Feed | `deploy-snapshot.yml -f channel=edge -f release-tag=edge-…`: serves only the overlay the adopted aurora-distributions Edge train names |
+
+For a future GCP kernel cut, review the staging commit (including the recipes) and pin
+`AURORA_ALARM_GCP_EDGE_REVISION` to `refs/heads/edge-staging/<pair>@<full-packaging-sha>`.
+Restrict the runner group to the exact reviewed `packages.yml` revision. Keep the pin
+through overlay signing, then retire that admission. Dispatch the normal four-package
+staging build once. Only the kernel can use the pool. The publisher matches the live
+package job, runner group and label, run attempt, signer digest and source ref before
+accepting its self-hosted attestation. An unset pin uses hosted staging and the
+existing hosted-only verification path.
 
 **What ALARM Edge qualifies.** ALARM Edge qualifies only the kernel and Mesa: `[aurora-edge]` carries `linux-aurora`, `linux-aurora-headers`, `aurora-userpages`, the four `mesa-aurora` split packages, `mesa-aurora-fex-guest` and `aurora-flatpak-gl` (every split package their recipes declare; `publish-edge.yml` refuses an overlay missing one). The boot chain (`aura`, `uboot-aurora`, `aurora-boot`, `aurora-firmware`, `avd-fw`) and the rest of Aurora's userspace follow Testing, as Arch's own repositories do; they are not frozen at the train's Stage 2 the way the Fedora Edge snapshot freezes them.
 

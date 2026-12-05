@@ -1131,8 +1131,62 @@ def unhinted_searches(text):
             if re.match(r'\s*search\b', line) and ('--hint' not in line or '--no-floppy' not in line)]
 
 
+def check_limine_boot(args):
+    esp = Path(args.esp)
+    efi = esp / 'EFI/BOOT/BOOTAA64.EFI'
+    if not efi.is_file() or efi.stat().st_size == 0:
+        return 'EFI/BOOT/BOOTAA64.EFI is missing'
+    state = (esp / 'Aurora/limine/state').read_text(errors='replace').strip()
+    if state not in ('native', 'switched'):
+        return f'Aurora/limine/state is {state!r}, expected native or switched'
+    conf_file = esp / 'limine.conf'
+    if not conf_file.is_file():
+        return 'limine.conf is missing from the ESP'
+    entries, current = [], None
+    for raw in conf_file.read_text(errors='replace').splitlines():
+        line = raw.strip()
+        if not line or line.startswith('#'):
+            continue
+        if raw.startswith('/'):
+            current = {'title': raw[1:].strip()}
+            entries.append(current)
+            continue
+        if current is not None and ':' in line:
+            key, value = (part.strip() for part in line.split(':', 1))
+            current[key] = value
+    linux_entries = [entry for entry in entries if entry.get('protocol') == 'linux']
+    if not linux_entries:
+        return 'limine.conf has no protocol: linux boot entries'
+    if state == 'native':
+        if (esp / 'EFI/BOOT/grub.cfg').exists() or (esp / 'EFI/grub').exists():
+            return 'native Limine ESP still carries GRUB files'
+        if any(entry.get('protocol') == 'efi' for entry in entries):
+            return 'native Limine limine.conf still carries an EFI chainload entry'
+    problems = []
+    for entry in linux_entries:
+        title = entry['title']
+        if 'dtb_path' in entry:
+            problems.append(f'{title}: must not set dtb_path')
+        for field in ('path', 'module_path'):
+            ref = entry.get(field, '')
+            if not ref.startswith('boot():/'):
+                problems.append(f'{title}: {field} must use boot():/ ({ref!r})')
+                continue
+            target = esp / ref.removeprefix('boot():/')
+            if not target.is_file() or target.stat().st_size == 0:
+                problems.append(f'{title}: {field} {ref} is missing from the ESP')
+        words = entry.get('cmdline', '').split()
+        if args.root_uuid and f'root=UUID={args.root_uuid}' not in words:
+            problems.append(f'{title}: cmdline is missing root=UUID={args.root_uuid}')
+        if 'user4k=on' not in words:
+            problems.append(f'{title}: cmdline is missing user4k=on')
+    return '; '.join(problems) or None
+
+
 def check_boot(args):
     esp, uuid = Path(args.esp), args.boot_uuid.lower()
+    if args.grub_flavor == 'arch' and (esp / 'Aurora/limine/state').is_file():
+        return check_limine_boot(args)
     read = boot_reader(args)
     grub = 'grub2' if args.grub_flavor == 'fedora' else 'grub'
     if args.grub_flavor == 'fedora':

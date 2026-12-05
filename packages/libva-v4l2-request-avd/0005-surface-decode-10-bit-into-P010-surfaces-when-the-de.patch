@@ -19,7 +19,6 @@ OUTPUT format, 10-bit SPS, S_FMT(P010), as backing_alloc() sizes P010
 storage). Route 10-bit through the converter only when none does;
 otherwise offer P010 surfaces and back bare 10-bit surfaces with P010.
 
-Assisted-by: Claude Opus 5.5
 ---
  src/surface.c      | 97 ++++++++++++++++++++++++++++++++++++++++++++--
  src/v4l2_request.h |  5 +++

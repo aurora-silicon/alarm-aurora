@@ -126,9 +126,12 @@ def resolve(root, repository, runs, artifacts_for, base_release=None, base=None)
     base = base or {}
     for name in wanted:
         if name not in chosen and name in base:
-            chosen[name] = {'base': base_release, 'run': base[name].get('build_run'),
-                            'head_sha': base[name]['head_sha'], 'artifact': base[name].get('artifact_id'),
-                            'packages': base[name]['packages']}
+            carried = {'base': base_release, 'run': base[name].get('build_run'),
+                       'head_sha': base[name]['head_sha'], 'artifact': base[name].get('artifact_id'),
+                       'packages': base[name]['packages']}
+            if 'gcp_provenance' in base[name]:
+                carried['gcp_provenance'] = base[name]['gcp_provenance']
+            chosen[name] = carried
     missing = [name for name in wanted if name not in chosen]
     if missing:
         action = 'missing'

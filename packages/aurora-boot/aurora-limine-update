@@ -1,0 +1,130 @@
+#!/bin/bash
+# aurora-limine-update: keep Limine's files on the ESP current, on an install that aurora-limine-migrate moved
+# (or is moving) to Limine. Does nothing anywhere else, so an image build or a GRUB install is untouched.
+#
+# Limine reads only FAT, so the kernels it boots are copies on the ESP: each installed kernel's
+# /boot/vmlinuz-<pkgbase> and /boot/initramfs-<pkgbase>.img go to ESP/Aurora/limine/<pkgbase>/, and
+# ESP/limine.conf lists them, linux-aurora first. No entry has a
+# dtb_path: every kernel takes the devicetree Aura and U-Boot hand over, with its runtime fixups.
+# The last entry chainloads GRUB, which stays installed and current.
+# Limine's own EFI binary is refreshed where it lives: EFI/limine/ while the move is pending, U-Boot's slot
+# EFI/BOOT/BOOTAA64.EFI after it. Every file is staged beside its target and renamed over it.
+# Run by 99-aurora-limine.hook after every kernel, initramfs, command line or limine change.
+# --no-clean leaves clearing the FAT dirty bit to the caller (aurora-limine-migrate).
+set -uo pipefail
+clean=1; [[ ${1:-} != --no-clean ]] || clean=0
+ESP=${ESP:-/boot/efi}
+boot=${AURORA_LIMINE_BOOT:-/boot}
+modules=${AURORA_LIMINE_MODULES:-/usr/lib/modules}
+limine_efi=${AURORA_LIMINE_EFI:-/usr/share/limine/BOOTAA64.EFI}
+os_release=${AURORA_LIMINE_OS_RELEASE:-/etc/os-release}
+cmdline_tool=${AURORA_LIMINE_CMDLINE:-/usr/lib/aurora/aurora-limine-cmdline}
+grub_cfg=${AURORA_LIMINE_GRUB_CFG:-/etc/default/grub}
+grub_dropins=${AURORA_LIMINE_GRUB_DROPINS:-/etc/default/grub.d}
+state=$ESP/Aurora/limine/state
+dir=$ESP/Aurora/limine
+conf=$ESP/limine.conf
+HEADER='# Written by aurora-limine-update from /etc/default/grub, /etc/default/grub.d and /etc/fstab; edits are replaced.'
+
+log() { echo "aurora-limine-update: $*"; }
+fail() { echo "aurora-limine-update: $*" >&2; exit 1; }
+
+[[ -f $state ]] || exit 0
+phase=$(<"$state")
+
+# Stage FILE as TARGET.new, flush it, and rename it over TARGET, unless TARGET already matches.
+put() {
+  cmp -s "$1" "$2" && return 0
+  install -m0644 "$1" "$2.new" && sync "$2.new" && mv -f "$2.new" "$2" || { rm -f "$2.new"; fail "cannot write $2"; }
+}
+
+[[ -f $limine_efi ]] || fail "$limine_efi is missing"
+case $phase in
+  pending) grub_efi=/EFI/BOOT/BOOTAA64.EFI ;;
+  switched) grub_efi=/EFI/grub/grubaa64.efi ;;
+  native) grub_efi='' ;;
+  *) fail "unknown state '$phase' in $state" ;;
+esac
+
+cmdline=$("$cmdline_tool") || fail "no kernel command line; $conf is unchanged"
+
+# Kernels: every /usr/lib/modules/<release>/pkgbase whose vmlinuz and initramfs are in /boot.
+kernels=()
+for f in "$modules"/*/pkgbase; do
+  [[ -f $f ]] || continue
+  pkgbase=$(<"$f"); [[ $pkgbase =~ ^[A-Za-z0-9._+-]+$ ]] || continue
+  [[ -f $boot/vmlinuz-$pkgbase && -f $boot/initramfs-$pkgbase.img ]] || continue
+  [[ " ${kernels[*]-} " == *" $pkgbase "* ]] || kernels+=("$pkgbase")
+done
+# linux-aurora first, then the others by name.
+IFS=$'\n' read -r -d '' -a kernels < <(printf '%s\n' "${kernels[@]-}" | awk 'NF' | sort | awk '$0 == "linux-aurora" { print; next } { rest = rest $0 "\n" } END { printf "%s", rest }') || true
+(( ${#kernels[@]} )) || fail "no kernel with /boot/vmlinuz-* and /boot/initramfs-*.img; $conf is unchanged"
+
+# Room for what changes, counting the space the old copies free.
+need=4194304
+for k in "${kernels[@]}"; do
+  for f in vmlinuz-$k:Image initramfs-$k.img:initramfs.img; do
+    src=$boot/${f%%:*} dst=$dir/$k/${f##*:}
+    cmp -s "$src" "$dst" && continue
+    need=$(( need + $(stat -c%s "$src") ))
+  done
+done
+avail=$(df -B1 --output=avail "$ESP" | tail -n 1)
+(( avail > need )) || fail "the ESP has $avail bytes free, the kernel copies need $need; $conf is unchanged"
+
+for k in "${kernels[@]}"; do
+  install -d "$dir/$k"
+  put "$boot/vmlinuz-$k" "$dir/$k/Image"
+  put "$boot/initramfs-$k.img" "$dir/$k/initramfs.img"
+done
+
+# In pending, copy the trial EFI binary before publishing the menu so a failed write leaves no menu behind.
+if [[ $phase == pending ]]; then
+  install -d "$ESP/EFI/limine" && put "$limine_efi" "$ESP/EFI/limine/BOOTAA64.EFI" || fail "cannot write $ESP/EFI/limine/BOOTAA64.EFI"
+fi
+
+# Menu: GRUB's timeout and hidden style carry over.
+read -r timeout style < <(env -i PATH=/usr/bin:/bin "$BASH" -c '
+  [[ -r $1 ]] && . "$1"; for d in "$2"/*.cfg; do [[ -r $d ]] && . "$d"; done
+  printf "%s %s\n" "${GRUB_TIMEOUT:-5}" "${GRUB_TIMEOUT_STYLE:-menu}"' grub-defaults "$grub_cfg" "$grub_dropins")
+[[ $timeout =~ ^[0-9]+$ ]] || timeout=5
+name=$(. "$os_release" 2>/dev/null; printf '%s' "${NAME:-Linux}")
+{
+  printf '%s\n' "$HEADER"
+  printf 'timeout: %s\n' "$timeout"
+  [[ $style != hidden ]] || printf 'quiet: yes\n'
+  printf 'default_entry: 1\nremember_last_entry: no\n'
+  for k in "${kernels[@]}"; do
+    printf '\n/%s (%s)\n  protocol: linux\n  path: boot():/Aurora/limine/%s/Image\n' "$name" "$k" "$k"
+    printf '  module_path: boot():/Aurora/limine/%s/initramfs.img\n  cmdline: %s\n' "$k" "$cmdline"
+  done
+  if [[ -n $grub_efi ]]; then
+    printf '\n/GRUB (previous boot menu)\n  protocol: efi\n  path: boot():%s\n' "$grub_efi"
+  fi
+} > "$conf.new" && sync "$conf.new" && mv -f "$conf.new" "$conf" || { rm -f "$conf.new"; fail "cannot write $conf"; }
+
+# In switched/native, refresh U-Boot's slot after the menu: in switched, the menu's GRUB entry already names the saved GRUB.
+if [[ $phase == switched || $phase == native ]]; then
+  install -d "$ESP/EFI/BOOT"
+  put "$limine_efi" "$ESP/EFI/BOOT/BOOTAA64.EFI"
+fi
+
+# Copies of kernels that are gone.
+for d in "$dir"/*/; do
+  [[ -d $d ]] || continue
+  k=$(basename "$d")
+  [[ " ${kernels[*]} " == *" $k "* ]] || find -P "$d" -depth -delete
+done
+
+# The vfat driver sets the FAT dirty bit while the ESP is mounted read-write; clear it.
+if (( clean )) && mountpoint -q "$ESP"; then
+  dev=$(findmnt -no SOURCE "$ESP")
+  sync
+  if umount "$ESP"; then
+    fsck.vfat -a "$dev" >/dev/null 2>&1 || true
+    mount "$ESP" || fail "cannot mount $ESP again"
+  else
+    log "cannot unmount $ESP to clear the FAT dirty bit; it is cleared at the next boot"
+  fi
+fi
+log "$conf: ${kernels[*]}"
