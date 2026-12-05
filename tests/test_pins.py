@@ -70,6 +70,7 @@ class PinTests(unittest.TestCase):
         deps = re.search(r"(?ms)^\s*depends=\((.*?)\)", audio).group(1).split()
         self.assertIn("'speakerguardd-v2>=1.0.0alpha.2-13'", deps)
         self.assertIn("'aurora-speaker-upgrade>=0.1-0.29'", deps)
+        self.assertIn("'rtkit'", deps)
         self.assertNotIn("'speakersafetyd'", deps)
         self.assertNotIn("'speakerguardd'", deps)
         conflicts = re.search(r"(?ms)^\s*conflicts=\((.*?)\)", audio).group(1).split()
