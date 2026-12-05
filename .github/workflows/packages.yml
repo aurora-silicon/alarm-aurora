@@ -18,6 +18,7 @@ jobs:
     runs-on: ubuntu-24.04
     outputs:
       packages: ${{ steps.plan.outputs.packages }}
+      kernel: ${{ steps.plan.outputs.kernel }}
       touchid: ${{ steps.plan.outputs.touchid }}
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
@@ -72,14 +73,15 @@ jobs:
           # a manual run names them; track-firefox.yml dispatches that run.
           if not requested:
               names=[n for n in names if '# aurora-builder: heavy' not in Path('packages',n,'PKGBUILD').read_text().splitlines()]
-          print('packages='+json.dumps(names))
+          print('kernel='+json.dumps('linux-aurora' in names))
+          print('packages='+json.dumps([name for name in names if name != 'linux-aurora']))
           # Any change to the Touch ID stack also replaces stock libfprint and fprintd with it.
           touchid={'libfprint-aurora','fprintd-aurora','aurora-xart','aurora-touchid-rearm','aurora-sep-host-state','aurora-sep'}
           print('touchid='+json.dumps(bool(touchid.intersection(names))))
           PY
       - run: |
           python3 -m unittest discover -s tests -p 'test_*.py'
-          for file in packages/*/PKGBUILD scripts/*; do
+          for file in packages/*/PKGBUILD scripts/* .github/ci/*.sh; do
             [[ $file == *.py ]] || bash -n "$file"
           done
       # This runner has no pacman, so the unit tests above skip the check of
@@ -90,6 +92,10 @@ jobs:
             pacman -Syu --noconfirm --needed python > /dev/null
             python -m unittest -v tests.test_updatelib.VersionComparisonTests 2>&1 | tee /tmp/vercmp.log
             grep -Eq "^test_matches_pacman_vercmp .* ok$" /tmp/vercmp.log'
+      - name: aurora-vendor mkinitcpio hook handles optional Neo modules
+        run: |
+          docker run --rm -v "$PWD:/src:ro" -w /src archlinux:base \
+            bash /src/scripts/test-aurora-vendor-initcpio
       - name: No recipe builds an older version than the published feed
         run: python3 scripts/check-published-versions.py
   fex-overlay:
@@ -156,7 +162,7 @@ jobs:
       max-parallel: 3
       matrix:
         package: ${{ fromJSON(needs.metadata.outputs.packages) }}
-    steps:
+    steps: &package-steps
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
           persist-credentials: false
@@ -169,8 +175,13 @@ jobs:
           sudo fallocate -l 24G /swapfile && sudo chmod 600 /swapfile && sudo mkswap /swapfile && sudo swapon /swapfile
           free -g
           df -h "$GITHUB_WORKSPACE"
+      - name: Build package on the 32-vCPU GCP Spot pool
+        if: runner.environment == 'self-hosted' && matrix.package == 'linux-aurora'
+        env:
+          PACKAGE: ${{ matrix.package }}
+        run: bash .github/ci/build-alarm-on-gcp.sh "$PACKAGE" 2>&1 | tee build.log
       - name: Build package in signed ALARM root filesystem
-        if: matrix.package != 'mesa-aurora-fex-guest' && matrix.package != 'aurora-flatpak-gl'
+        if: runner.environment == 'github-hosted' && matrix.package != 'mesa-aurora-fex-guest' && matrix.package != 'aurora-flatpak-gl'
         run: |
           set -euo pipefail
           docker run --rm --privileged -v "$PWD:/src" -w /src \
@@ -251,3 +262,24 @@ jobs:
             out/container/tmp/package-build/src/linux-*/build/base/.config
           include-hidden-files: true
           retention-days: 14
+
+  kernel:
+    name: build (${{ matrix.package }})
+    needs: metadata
+    if: needs.metadata.outputs.kernel == 'true'
+    runs-on: >-
+      ${{ vars.AURORA_ALARM_GCP_ARM64 == 'on' &&
+           github.repository == 'aurora-silicon/alarm-aurora' && github.event_name != 'pull_request' &&
+           (github.ref == 'refs/heads/main' ||
+            (github.event_name == 'workflow_dispatch' && startsWith(github.ref, 'refs/heads/edge-staging/') &&
+             format('{0}@{1}', github.ref, github.sha) == vars.AURORA_ALARM_GCP_EDGE_REVISION)) &&
+           fromJSON('{"group":"aurora-gcp-arm64","labels":"aurora-gcp-arm64"}') || 'ubuntu-24.04-arm' }}
+    timeout-minutes: 360
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    strategy:
+      matrix:
+        package: [linux-aurora]
+    steps: *package-steps

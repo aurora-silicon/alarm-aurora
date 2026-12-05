@@ -11,6 +11,7 @@ Target = usr/libexec/aurora/aurora-early-kms
 Target = usr/lib/aurora/initrd/aurora-early-kms.service
 Target = usr/libexec/aurora/aurora-early-kms-wait
 Target = usr/lib/aurora/initrd/aurora-kms-handover.service
+Target = usr/lib/systemd/system/systemd-tmpfiles-setup-dev.service.d/10-aurora-kmod-static-nodes.conf
 
 [Action]
 Description = Updating the Aurora initramfs...

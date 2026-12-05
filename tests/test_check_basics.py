@@ -464,6 +464,47 @@ class CheckBasicsTests(unittest.TestCase):
         self.assert_fails('minimal', lambda root: write(self.base / 'esp/EFI/BOOT/grub.cfg', PREAMBLE),
                           'by UUID on the startup disk')
 
+    def test_native_limine_esp_passes_and_catches_missing_files_or_dtb_path(self):
+        esp = self.base / 'limine-esp'
+        boot = self.base / 'limine-boot'
+        boot.mkdir()
+        write(esp / 'EFI/BOOT/BOOTAA64.EFI', b'LIMINE')
+        write(esp / 'Aurora/limine/state', 'native\n')
+        write(esp / 'Aurora/limine/linux-aurora/Image', b'KERNEL')
+        write(esp / 'Aurora/limine/linux-aurora/initramfs.img', b'INITRD')
+        conf = (
+            'timeout: 1\n'
+            'default_entry: 1\n\n'
+            '/Aurora Linux (linux-aurora)\n'
+            '  protocol: linux\n'
+            '  path: boot():/Aurora/limine/linux-aurora/Image\n'
+            '  module_path: boot():/Aurora/limine/linux-aurora/initramfs.img\n'
+            '  cmdline: root=UUID=11111111-2222-3333-4444-555555555555 rw rootflags=subvol=root user4k=on quiet\n'
+        )
+        write(esp / 'limine.conf', conf)
+        args = ('--profile', 'minimal', '--esp', str(esp), '--boot-dir', str(boot),
+                '--boot-uuid', '22222222-2222-3333-4444-555555555555',
+                '--root-uuid', '11111111-2222-3333-4444-555555555555')
+        ok = self.check(*args)
+        self.assertEqual(ok.returncode, 0, ok.stdout)
+        # Missing initramfs copy on ESP fails.
+        (esp / 'Aurora/limine/linux-aurora/initramfs.img').unlink()
+        missing = self.check(*args)
+        self.assertNotEqual(missing.returncode, 0, missing.stdout)
+        self.assertIn('is missing from the ESP', missing.stdout)
+        write(esp / 'Aurora/limine/linux-aurora/initramfs.img', b'INITRD')
+        # dtb_path must never be set.
+        write(esp / 'limine.conf', conf + '  dtb_path: boot():/bad.dtb\n')
+        bad_dtb = self.check(*args)
+        self.assertNotEqual(bad_dtb.returncode, 0, bad_dtb.stdout)
+        self.assertIn('must not set dtb_path', bad_dtb.stdout)
+        # Native Limine ESP must not ship GRUB config files.
+        write(esp / 'limine.conf', conf)
+        write(esp / 'EFI/BOOT/grub.cfg', 'grub\n')
+        stray = self.check(*args)
+        self.assertNotEqual(stray.returncode, 0, stray.stdout)
+        self.assertIn('still carries GRUB files', stray.stdout)
+
     def test_fingerprint_at_the_console_login_fails(self):
         self.assert_fails('minimal', lambda root: write(root / 'etc/pam.d/system-login',
                           FPRINTD + 'auth include system-auth\n'), 'login offers a fingerprint')
