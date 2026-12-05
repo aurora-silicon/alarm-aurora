@@ -6,7 +6,7 @@
 
 _auroraver=7.3.0
 _aurorarel=1
-pkgrel=53
+pkgrel=54
 
 # Immutable pin on aurora-silicon/linux main. Every bump is a
 # PR that moves _commit; its cold-boot qualification is recorded in
@@ -60,15 +60,13 @@ makedepends=(
 )
 options=('!strip')
 source=(validate-config.py "linux-${_commit}.tar.gz::https://codeload.github.com/aurora-silicon/linux/tar.gz/${_commit}"
-        rust-toolchain.toml bindgen-kernel.py config 50-aurora-user4k.cfg aurora-userpages.hook
+        rust-toolchain.toml bindgen-kernel.py config
         dtb-abi)
 sha256sums=('534214d07ad388822b3d7ca2b63efce988c1424131329775479ebbd7552715b0'
             '9c930618e5ac53786c03ef0e3d68584cde9e645075b5b36e5d7a51c66bb34ddc'
             '76cef34049e1e22be3abc0c9a457c381f8cdcf7ac419322c928555d269f0be08'
             '84a03d5fea19cae243c89f50c1736c639622d25d4d1de8d7d53ebd8f603c0f62'
             '16a153e64a26c40fbe9c511e14fc12ab7e27f8f3c984f85db47dd27e342f5170'
-            '26293576b6b9091cc8a725a85326b945f32fc87127878c8704d2f3927d58bd69'
-            '85455ba75cdbb6ffbe90871154100f1d2bc271ec18071b5b98acf5bc7b1ec6b6'
             '4355a46b19d348dc2f57c046f8ef63d4538ebb936000f3c9ee954a27460dd865')
 
 
@@ -143,6 +141,12 @@ prepare() {
   grep -qx 'CONFIG_RUST=y' build/base/.config || {
     echo 'linux-aurora requires Rust drivers; toolchain/configuration disabled CONFIG_RUST' >&2; return 1;
   }
+  # aurora-userpages adds no kernel argument: the kernel has to offer 4K
+  # userspace pages unless booted with user4k=off (aurora-silicon/linux#2731).
+  grep -qx 'CONFIG_ARM64_USER4K_EXPERIMENTAL=y' build/base/.config &&
+    grep -qx 'bool arm64_user4k_on __ro_after_init = true;' arch/arm64/mm/context.c || {
+    echo 'linux-aurora: this pin does not turn 4K userspace pages on by default' >&2; return 1;
+  }
   # Desktop images need LUKS root unlock, Bluetooth, a firewall, removable
   # exFAT media and generic HID input.
   local option
@@ -179,7 +183,7 @@ build() {
 
 _package_kernel() {
   pkgdesc="The $pkgdesc kernel and modules"
-  # aurora-userpages: an ordinary upgrade brings the launcher and user4k=on.
+  # aurora-userpages: an ordinary upgrade brings the launcher.
   # aurora-stage2-trial: the update-m1n1 that trials these trees before
   # committing them and checks the DT ABI generation.
   # The restored legacy interface needs the matching Asahi speaker graphs.
@@ -337,10 +341,8 @@ package_aurora-userpages() {
   cd $_srcname
   install -Dm755 tools/aurora-userpages/userpages "$pkgdir/usr/bin/userpages"
   install -Dm644 tools/aurora-userpages/README.rst "$pkgdir/usr/share/doc/aurora-userpages/README.rst"
-  # Arch's GRUB reads /etc/default/grub.d after /etc/default/grub; the hook
-  # regenerates grub.cfg so an installed system boots with user4k=on.
-  install -Dm644 "$srcdir/50-aurora-user4k.cfg" "$pkgdir/etc/default/grub.d/50-aurora-user4k.cfg"
-  install -Dm644 "$srcdir/aurora-userpages.hook" "$pkgdir/usr/share/libalpm/hooks/90-aurora-userpages.hook"
+  # The kernel offers 4K userspace pages unless booted with user4k=off
+  # (prepare() checks this pin), so the package adds no kernel argument.
 }
 
 pkgname=("$pkgbase" "$pkgbase-headers" aurora-userpages)

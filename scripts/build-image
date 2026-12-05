@@ -283,8 +283,8 @@ chroot "$mountroot" mkinitcpio -P
 install -d "$mountroot/boot/efi/Aurora/limine"
 printf 'native\n' > "$mountroot/boot/efi/Aurora/limine/state"
 chroot "$mountroot" /usr/lib/aurora/aurora-limine-update --no-clean
-# aurora-userpages' drop-in turns per-process 4K userspace pages on.
-grep -Eq '^\s*cmdline:.*\suser4k=on(\s|$)' "$mountroot/boot/efi/limine.conf"
+# The kernel offers per-process 4K userspace pages by itself; no argument.
+nomatch -E '^\s*cmdline:.*\suser4k=' "$mountroot/boot/efi/limine.conf"
 mkdir -p "$mountroot/boot/efi/m1n1"
 # In the C locale t6040-j616s-tether.dtb sorts before t6040-j616s.dtb, and aura
 # boots the last tree of a board, so the board's main tree has to come last.
