@@ -1,7 +1,7 @@
 pkgbase=aurora-audio
 pkgname=('aurora-audio' 'aurora-audio-legacy-speakers')
 pkgver=4.1.aurora2
-pkgrel=24
+pkgrel=25
 pkgdesc='Aurora Apple Silicon PipeWire/WirePlumber microphone, jack and card profiles (speakers: speakerguardd v2)'
 arch=('any')
 url='https://github.com/aurora-silicon/asahi-audio'
@@ -20,7 +20,7 @@ sha256sums=('34367135f73e873f0277a8322d0d05b7b7d3db7a054960997dbb829cec606485'
             '51aa32a5520783b65c972e9721a571a7a47b802f0b278b5c9a3ff9fbc4885fa7'
             'a39355d15c1cfd16372d0921313c80def045c6524b6938d3c041551a322e7953'
             '4a64523df307151a92f635b64d7cbc72ee1de43efc3a08513da6ee298e376933'
-            '643cf124571214174d84a8b78ffb3e61edaffc12246890eeb00dd3437fc830a4'
+            '6813240e1dc6e6ce7a44b3f102555b81f806ff0672fe5a973ecff717c2bc0001'
             '28111cb1169c939a318b784233f035240e87a9bda9728936341a68ee6fcbe01f'
             '3de0be93347c72e88c79b28fa4cdb7dd2655faf71880fdcab6211c130cb808d2'
             '824b8c84e4bafd9beb38f4b659e68f826b683f76c9aa2ec9f446a74ddf204478'
@@ -92,7 +92,7 @@ package_aurora-audio() {
   install -Dm644 "asahi-audio-$_commit/LICENSE" "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
   install -Dm644 90-aurora-audio.conf "$pkgdir/etc/mkinitcpio.conf.d/90-aurora-audio.conf"
   install -Dm644 aurora-audio.hook "$pkgdir/usr/share/libalpm/hooks/95-aurora-audio.hook"
-  # MCA speaker PCMs wake on period interrupts: a chrony slew no longer re-prepares the sink.
+  # Built-in speaker PCMs wake on period interrupts: a chrony slew no longer re-prepares the sink.
   install -Dm644 99-aurora-speaker-irq.conf "$pkgdir/usr/share/wireplumber/wireplumber.conf.d/99-aurora-speaker-irq.conf"
   install -Dm755 aurora-speaker-stack "$pkgdir/usr/bin/aurora-speaker-stack"
   install -Dm644 aurora-speaker-stack.8 "$pkgdir/usr/share/man/man8/aurora-speaker-stack.8"
