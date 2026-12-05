@@ -1,18 +1,18 @@
 pkgname=aurora-xart
-pkgver=0.1.0
-pkgrel=1
+pkgver=0.2.0
+pkgrel=2
 pkgdesc='Inspect and manage the Linux side of the Secure Enclave and xART state on Apple silicon Macs'
 arch=('any')
 groups=('aurora-platform-apple-silicon')
 url='https://github.com/aurora-silicon/aurora-xart'
 license=('MIT')
-_commit=83ae1899d0a70e84cb464b8443a3458408b2d28e
+_commit=3b5f10d809ec65a247bc7de1babcc803ed23cc22
 depends=('python')
 # reset-touchid opens the sensor through fprintd-list.
 optdepends=('fprintd-aurora: open the Touch ID sensor before judging a stored keybag')
 makedepends=('make')
 source=("$pkgname-$_commit.tar.gz::https://codeload.github.com/aurora-silicon/aurora-xart/tar.gz/$_commit")
-sha256sums=('1d91de60345f0c0633d00402aaec60de3ab52c8c560ae5d7a1ffc82909d7bdda')
+sha256sums=('ba3a9ffee6ec73d4aba04a86e428f13c5a5ac62df9d194b3af8c5db90fe10bed')
 
 check() {
   make -C "aurora-xart-$_commit" check

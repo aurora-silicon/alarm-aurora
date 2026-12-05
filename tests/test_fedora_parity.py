@@ -1,4 +1,6 @@
 """Guard source lockstep and exercise lifecycle behavior without a device."""
+import configparser
+import fnmatch
 import hashlib
 import importlib.util
 import json
@@ -63,6 +65,84 @@ class ParityTests(unittest.TestCase):
         pkgbuild = (directory / 'PKGBUILD').read_text()
         self.assertIn('"$pkgdir/usr/lib/udev/rules.d/64-aurora-trackpad-clicks.rules"', pkgbuild)
 
+    def test_trackpads_with_kernel_palm_sizes_drop_the_libinput_threshold(self):
+        # One section for every board whose hid-magicmouse marks palms by tool
+        # area itself (the T6041 MacBook Pros); libinput sees only the board
+        # compatible, so the boards are matched by a glob.
+        directory = ROOT / 'packages' / 'aurora-system-fixes'
+        quirks = configparser.ConfigParser(interpolation=None)
+        quirks.optionxform = str
+        quirks.read_string((directory / '60-aurora-trackpad-palms.quirks').read_text())
+        self.assertEqual(len(quirks.sections()), 1)
+        section = dict(quirks[quirks.sections()[0]])
+        self.assertEqual(section, {
+            'MatchUdevType': 'touchpad', 'MatchName': 'Apple*MTP*', 'MatchVendor': '0x05AC',
+            'MatchDeviceTree': 'apple,j61[46]c', 'AttrPalmSizeThreshold': '0'})
+        board = section['MatchDeviceTree']
+        for compatible in ('apple,j614c', 'apple,j616c'):
+            self.assertTrue(fnmatch.fnmatchcase(compatible, board), compatible)
+        # J616s and K116s palms come from the contact class only; other boards report none.
+        for compatible in ('apple,j614s', 'apple,j616s', 'apple,j575c', 'apple,j700', 'apple,j314s'):
+            self.assertFalse(fnmatch.fnmatchcase(compatible, board), compatible)
+        recipe = (directory / 'PKGBUILD').read_text()
+        self.assertIn('install -Dm644 60-aurora-trackpad-palms.quirks '
+                      '"$pkgdir/usr/share/libinput/60-aurora-trackpad-palms.quirks"', recipe)
+
+    def test_mission_control_key_opens_the_overview(self):
+        # Same default as Fedora's aurora-platform-core: F3 (KEY_SCALE,
+        # XF86LaunchA) shows every open window, as Mission Control does.
+        directory = ROOT / 'packages' / 'aurora-system-fixes'
+        override = configparser.ConfigParser(interpolation=None)
+        override.optionxform = str
+        override.read_string((directory / '60_aurora-apple-keys.gschema.override').read_text())
+        self.assertEqual(override.sections(), ['org.gnome.shell.keybindings'])
+        self.assertEqual(dict(override['org.gnome.shell.keybindings']),
+                         {'toggle-overview': "['XF86LaunchA']"})
+        pkgbuild = (directory / 'PKGBUILD').read_text()
+        self.assertIn('"$pkgdir/usr/share/glib-2.0/schemas/60_aurora-apple-keys.gschema.override"',
+                      pkgbuild)
+
+    def test_brcmfmac_wifi_powersave_dropin(self):
+        # Scoped to driver:brcmfmac via a named [connection-*] section so it
+        # enables 802.11 power save on Apple Broadcom radios without affecting
+        # other drivers and takes precedence over generic [connection] defaults.
+        directory = ROOT / 'packages' / 'aurora-system-fixes'
+        conf = configparser.ConfigParser(interpolation=None)
+        conf.optionxform = str
+        conf.read_string((directory / '85-aurora-brcmfmac-powersave.conf').read_text())
+        self.assertEqual(conf.sections(), ['connection-aurora-brcmfmac-powersave'])
+        self.assertEqual(dict(conf['connection-aurora-brcmfmac-powersave']), {
+            'match-device': 'driver:brcmfmac',
+            'wifi.powersave': '3',
+        })
+        pkgbuild = (directory / 'PKGBUILD').read_text()
+        self.assertIn('"$pkgdir/usr/lib/NetworkManager/conf.d/85-aurora-brcmfmac-powersave.conf"',
+                      pkgbuild)
+
+    def test_power_defaults_apply_on_every_apple_silicon_mac(self):
+        # Neither setting depends on the SoC: one unit, wanted by sysinit.target
+        # from the package, skipped by ConditionFirmware off Apple silicon.
+        directory = ROOT / 'packages' / 'aurora-system-fixes'
+        text = (directory / 'aurora-power-defaults.service').read_text()
+        unit = configparser.ConfigParser(interpolation=None, strict=False)
+        unit.optionxform = str
+        unit.read_string(text)
+        self.assertEqual(unit['Unit']['ConditionFirmware'], 'device-tree-compatible(apple,arm-platform)')
+        self.assertEqual(unit['Service']['Type'], 'oneshot')
+        self.assertNotIn('Install', unit)
+        # Same order as the Fedora and NixOS ports: aurora-power-modes takes its
+        # Balanced baseline from the values it finds at start.
+        self.assertEqual(unit['Unit']['Before'].split(),
+                         ['sysinit.target', 'aurora-power-modes.service', 'shutdown.target'])
+        self.assertEqual([l for l in text.splitlines() if l.startswith('ExecStart=')], [
+            "ExecStart=-/usr/bin/sh -c 'echo powersupersave > /sys/module/pcie_aspm/parameters/policy'",
+            'ExecStart=/usr/bin/sysctl -q -w kernel.sched_util_clamp_min_rt_default=0'])
+        recipe = (directory / 'PKGBUILD').read_text()
+        self.assertIn('install -Dm644 aurora-power-defaults.service '
+                      '"$pkgdir/usr/lib/systemd/system/aurora-power-defaults.service"', recipe)
+        self.assertIn('ln -s ../aurora-power-defaults.service '
+                      '"$pkgdir/usr/lib/systemd/system/sysinit.target.wants/aurora-power-defaults.service"', recipe)
+
     def test_reboot_watchdog_fits_the_apple_hardware_watchdog(self):
         # Same drop-in as Fedora's aurora-platform: the Apple SoC watchdog
         # (24 MHz, 32-bit) cannot time out later than about 178 s.
@@ -77,6 +157,50 @@ class ParityTests(unittest.TestCase):
         self.assertIn('install -Dm644 90-aurora-reboot-watchdog.conf '
                       '"$pkgdir/usr/lib/systemd/system.conf.d/90-aurora-reboot-watchdog.conf"', recipe)
 
+    def test_oomd_protects_compositor_from_app_slice_memory_hogs(self):
+        # Match Fedora's oomd thresholds (80%/20s) without MemoryHigh=, protect
+        # session.slice via MemoryMin/MemoryLow, enable systemd-oomd, and sort
+        # ahead of Omarchy's 10-oomd.conf and /etc/systemd/oomd.conf.d/10-omarchy.conf.
+        directory = ROOT / 'packages' / 'aurora-system-fixes'
+        conf = (directory / '10-aurora-oomd.conf').read_text()
+        self.assertIn('[Slice]', conf.splitlines())
+        self.assertNotRegex(conf, r'(?m)^\s*MemoryHigh=')
+        self.assertNotRegex(conf, r'(?m)^\s*ManagedOOMMemoryPressureLimit=')
+        self.assertIn('ManagedOOMMemoryPressure=kill', conf.splitlines())
+        self.assertIn('ManagedOOMSwap=kill', conf.splitlines())
+        self.assertLess('10-aurora-oomd.conf', '10-oomd.conf')
+        defaults = (directory / '10-aurora-oomd-defaults.conf').read_text()
+        self.assertIn('[OOM]', defaults.splitlines())
+        self.assertIn('DefaultMemoryPressureLimit=80%', defaults.splitlines())
+        self.assertIn('DefaultMemoryPressureDurationSec=20s', defaults.splitlines())
+        self.assertLess('10-aurora-oomd-defaults.conf', '10-omarchy.conf')
+        user_protect = (directory / '50-aurora-user-slice-protect.conf').read_text()
+        self.assertIn('[Slice]', user_protect.splitlines())
+        self.assertIn('MemoryMin=256M', user_protect.splitlines())
+        self.assertIn('MemoryLow=512M', user_protect.splitlines())
+        svc_protect = (directory / '50-aurora-session-protect-user-service.conf').read_text()
+        self.assertIn('[Service]', svc_protect.splitlines())
+        self.assertIn('MemoryMin=256M', svc_protect.splitlines())
+        self.assertIn('MemoryLow=512M', svc_protect.splitlines())
+        sess_protect = (directory / '50-aurora-session-protect.conf').read_text()
+        self.assertIn('[Slice]', sess_protect.splitlines())
+        self.assertIn('MemoryMin=256M', sess_protect.splitlines())
+        self.assertIn('MemoryLow=512M', sess_protect.splitlines())
+        self.assertIn('ManagedOOMMemoryPressure=auto', sess_protect.splitlines())
+        self.assertIn('ManagedOOMSwap=auto', sess_protect.splitlines())
+        recipe = (directory / 'PKGBUILD').read_text()
+        for src, dst in (
+            ('10-aurora-oomd.conf', '"$pkgdir/usr/lib/systemd/user/app.slice.d/10-aurora-oomd.conf"'),
+            ('10-aurora-oomd-defaults.conf', '"$pkgdir/usr/lib/systemd/oomd.conf.d/10-aurora-oomd-defaults.conf"'),
+            ('50-aurora-user-slice-protect.conf', '"$pkgdir/usr/lib/systemd/system/user.slice.d/50-aurora-session-protect.conf"'),
+            ('50-aurora-user-slice-protect.conf', '"$pkgdir/usr/lib/systemd/system/user-.slice.d/50-aurora-session-protect.conf"'),
+            ('50-aurora-session-protect-user-service.conf', '"$pkgdir/usr/lib/systemd/system/user@.service.d/50-aurora-session-protect.conf"'),
+            ('50-aurora-session-protect.conf', '"$pkgdir/usr/lib/systemd/user/session.slice.d/50-aurora-session-protect.conf"'),
+        ):
+            self.assertIn(f'install -Dm644 {src} {dst}', recipe)
+        self.assertIn('multi-user.target.wants/systemd-oomd.service', recipe)
+        self.assertIn('sockets.target.wants/systemd-oomd.socket', recipe)
+
     def test_flatpak_install_upgrade_remove_preserves_admin_settings(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
@@ -87,10 +211,7 @@ class ParityTests(unittest.TestCase):
             for branch in ('25.08', '26.08'):
                 (refs / branch).touch()
             overrides.write_text('[Environment]\nVK_DRIVER_FILES=/admin/custom.json\nOTHER=keep\n')
-            helper = root / 'helper'
-            helper.write_text((GL / 'aurora-flatpak-gl').read_text()
-                .replace('repo=/usr/share/aurora-flatpak-gl/repo', f'repo={repo}')
-                .replace('overrides=/var/lib/flatpak/overrides/global', f'overrides={overrides}'))
+            helper = GL / 'aurora-flatpak-gl'
             flatpak = root / 'flatpak'
             flatpak.write_text('''#!/bin/bash
 printf '%s\n' "$*" >> "$TEST_LOG"
@@ -102,7 +223,8 @@ esac
 ''')
             flatpak.chmod(0o755)
             env = {**os.environ, 'PATH': str(root) + ':' + os.environ['PATH'],
-                   'TEST_LOG': str(log), 'TEST_OVERRIDES': str(overrides)}
+                   'TEST_LOG': str(log), 'TEST_OVERRIDES': str(overrides),
+                   'AURORA_FLATPAK_GL_REPO': str(repo), 'AURORA_FLATPAK_GL_OVERRIDES': str(overrides)}
             for action in ('enable', 'enable', 'disable'):
                 subprocess.run(['bash', str(helper), action], env=env, check=True)
             calls = log.read_text()

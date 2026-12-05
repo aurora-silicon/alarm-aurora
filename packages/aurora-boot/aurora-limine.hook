@@ -1,0 +1,32 @@
+# Keep Limine's files on the ESP current on an install that aurora-limine-migrate moved to Limine:
+# Limine's EFI binary on every limine upgrade (never pinned), and the ESP kernel copies and limine.conf
+# after a kernel, initramfs or command line change. aurora-limine-update does nothing on other installs.
+# Named to run after 90-mkinitcpio-install and the 95-* hooks that rebuild the initramfs.
+[Trigger]
+Operation = Install
+Operation = Upgrade
+Type = Package
+Target = limine
+
+[Trigger]
+Operation = Install
+Operation = Upgrade
+Operation = Remove
+Type = Path
+Target = usr/lib/modules/*/vmlinuz
+Target = usr/lib/modules/*/pkgbase
+Target = usr/lib/initcpio/*
+Target = usr/lib/firmware/*
+Target = usr/lib/modprobe.d/*
+Target = usr/lib/aurora/initrd/*
+Target = usr/libexec/aurora/*
+Target = etc/mkinitcpio.conf
+Target = etc/mkinitcpio.conf.d/*
+Target = etc/mkinitcpio.d/*
+Target = etc/default/grub.d/*
+Target = usr/lib/systemd/system/systemd-tmpfiles-setup-dev.service.d/*
+
+[Action]
+Description = Updating Limine's files on the ESP...
+When = PostTransaction
+Exec = /usr/lib/aurora/aurora-limine-update

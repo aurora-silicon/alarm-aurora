@@ -1,6 +1,7 @@
 """A source pin is not blanket authorization to redistribute its archive."""
 import importlib.util
 import json
+import re
 from pathlib import Path
 from types import SimpleNamespace
 import sys
@@ -30,6 +31,24 @@ class SourceRedistributionTests(unittest.TestCase):
         pins = json.loads((ROOT / 'sources.json').read_text())
         for name in ('omarchy-ane-tools', 'mil-hwx-compiler'):
             self.assertIs(pins[name]['redistribute_source'], False)
+
+    def test_proton_binary_is_upstream_only_and_its_source_is_kept(self):
+        pins = json.loads((ROOT / 'sources.json').read_text())
+        pin = pins['aurora-proton']
+        self.assertIs(pin['redistribute_source'], False)  # GE's binary release: each user fetches it.
+        source = pin['corresponding_source']
+        self.assertEqual(source['source_url'],
+                         'https://github.com/aurora-silicon/alarm-aurora/releases/download/'
+                         + tracker.MIRROR_TAG + '/' + source['archive_file'])
+        readme = (ROOT / 'packages/aurora-proton/README.md').read_text()
+        self.assertIn(source['source_url'], readme)
+        recipe = (ROOT / 'packages/aurora-proton/PKGBUILD').read_text()
+        version = re.search(r'^pkgver=(\S+)', recipe, re.M)[1] + '-' + re.search(r'^pkgrel=(\S+)', recipe, re.M)[1]
+        self.assertEqual(source['archive_file'], f'aurora-proton-{version}-source.tar')
+        spec = importlib.util.spec_from_file_location('track_sources', ROOT / 'scripts/track-sources.py')
+        adapter = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(adapter)
+        self.assertEqual(adapter.extra_archives()[source['archive_file']], (source['source_url'], source['sha256']))
 
 if __name__ == '__main__':
     unittest.main()

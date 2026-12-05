@@ -1,0 +1,14 @@
+[Unit]
+Description=Finish the move from GRUB to Limine after its first boot
+Documentation=https://github.com/aurora-silicon/alarm-aurora/blob/main/docs/limine-boot.md
+# Enabled by aurora-limine-migrate for the boot after it stages the move, disabled again by --confirm.
+# Ordered after multi-user.target: only a boot that got that far makes Limine the loader.
+After=multi-user.target
+RequiresMountsFor=/boot/efi
+
+[Service]
+Type=oneshot
+ExecStart=/usr/lib/aurora/aurora-limine-migrate --confirm
+
+[Install]
+WantedBy=multi-user.target

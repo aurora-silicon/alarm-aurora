@@ -3,9 +3,9 @@ on:
   workflow_dispatch:
     inputs:
       channel:
-        description: Update channel to change
+        description: Update channel to change (edge serves only the overlay the adopted Edge train names)
         type: choice
-        options: [testing, stable]
+        options: [testing, stable, edge]
         default: testing
       release-tag:
         description: Immutable signed snapshot (testing-*). For stable, empty promotes what testing serves
@@ -74,10 +74,23 @@ jobs:
           RELEASE_TAG: ${{ inputs.release-tag }}
           ALLOW_DOWNGRADE: ${{ inputs.allow-downgrade }}
           MIN_SOAK_HOURS: ${{ vars.STABLE_MIN_SOAK_HOURS || '0' }}
+          REQUIRE_RELEASE_TAGS: ${{ vars.STABLE_REQUIRE_RELEASE_TAGS || 'false' }}
         run: |
           set -euo pipefail
           flags=()
-          [[ $ALLOW_DOWNGRADE != true ]] || flags=(--allow-downgrade)
+          [[ $ALLOW_DOWNGRADE != true ]] || flags+=(--allow-downgrade)
+          if [[ $CHANNEL == stable && $REQUIRE_RELEASE_TAGS != true ]]; then
+            # Sequenced cutover: aurora-silicon/linux has no aurora-stable/v*
+            # tags yet. Every stable deploy still requires stable-promotion
+            # approval; set STABLE_REQUIRE_RELEASE_TAGS=true once tagged.
+            flags+=(--allow-untagged-stable)
+          fi
+          if [[ $CHANNEL == edge ]]; then
+            # Every distribution's Edge feed moves with the adopted aurora-distributions train.
+            gh api 'repos/aurora-silicon/aurora-distributions/contents/site/installer/edge-train.json?ref=main' \
+              -H 'Accept: application/vnd.github.raw' > "$RUNNER_TEMP/edge-train.json"
+            flags+=(--edge-train "$RUNNER_TEMP/edge-train.json")
+          fi
           python3 scripts/channel-site.py assemble --channel "$CHANNEL" --tag "$RELEASE_TAG" "${flags[@]}" \
             --min-soak-hours "$MIN_SOAK_HOURS" --site site --work "$RUNNER_TEMP/assemble" \
             --state-out channel-state.json | tee -a "$GITHUB_STEP_SUMMARY"
@@ -124,21 +137,3 @@ jobs:
         env:
           CHANNEL: ${{ inputs.channel }}
         run: python3 scripts/channel-site.py record --channel "$CHANNEL" --state channel-state.json
-
-  images:
-    # Optional (AUTO_IMAGES=true): rebuild the three images from the snapshot
-    # testing now serves. Payloads and catalog adoption remain separate steps.
-    needs: [assemble, record]
-    if: always() && needs.record.result == 'success' && inputs.channel == 'testing' && vars.AUTO_IMAGES == 'true'
-    runs-on: ubuntu-24.04
-    permissions:
-      actions: write
-    steps:
-      - env:
-          GH_TOKEN: ${{ github.token }}
-          TAG: ${{ needs.assemble.outputs.tag }}
-        run: |
-          for profile in arch-minimal arch-kde arch-gnome; do
-            gh workflow run images.yml --repo "$GITHUB_REPOSITORY" --ref main -f profile="$profile" -f release-tag="$TAG"
-          done
-          echo "Dispatched images for $TAG." >> "$GITHUB_STEP_SUMMARY"
