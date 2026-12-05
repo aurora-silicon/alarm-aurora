@@ -43,8 +43,14 @@ SHA-256, root is on NVMe, no DT-described device is still in deferred probe (deb
 `devices_deferred`), every enabled DCP has a bound driver, and no installed kernel needs an older DT ABI
 generation. It saves `<target>.prev`, renames `.next` over the live image, flushes the ESP, verifies the
 live SHA-256 and removes the marker; a failed write or read-back restores the previous image and keeps
-the candidate. `aurora-stage2-guard.timer` reboots a trial that has not committed after twelve minutes,
-covering a boot that feeds the hardware watchdog but never passes the checks.
+the candidate. A DT device can still be deferred when the service starts and bind moments later
+(apple-mcc waits for the DCP to retire the boot framebuffer, a hot-enumerated PCIe function for its
+supplier), so before `update-m1n1` takes its lock the service runs `bootchain_arch.py --wait-probe`: it
+waits for every DT device it saw deferred to bind or go away, rechecking on each kernel uevent and after
+five seconds without one, since a device the kernel is probing again is off the deferred list without a
+sign. A device that never binds leaves the trial uncommitted, to the guard. `aurora-stage2-guard.timer`
+reboots a trial that has not committed after twelve minutes, covering a boot that feeds the hardware
+watchdog but never passes the checks.
 
 After a fallback the commit service logs one line, keeps the working image and leaves `.next` and
 `.next.json` for inspection; the recorded attempt means that exact candidate is never armed again
