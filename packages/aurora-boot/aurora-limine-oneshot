@@ -1,0 +1,7 @@
+#!/bin/bash
+# aurora-limine-oneshot: boot a Limine entry once. Limine reads LoaderEntryOneShot from U-Boot's file-backed
+# EFI variable store (ESP/ubootefi.var) and clears it as it boots the entry; any later boot is default_entry.
+#   aurora-limine-oneshot get        print the one-shot entry, empty when none
+#   aurora-limine-oneshot set ID     ID = the entry's name with spaces and parentheses as '-'
+#   aurora-limine-oneshot clear
+exec /usr/lib/aurora/aurora-ubootvar oneshot "${@:-get}"

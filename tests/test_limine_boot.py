@@ -1,0 +1,517 @@
+"""aurora-boot's opt-in move from GRUB to Limine: the U-Boot store editor, the command line, the ESP
+copies and limine.conf, and the stage / confirm / undo flow, on synthetic ESPs."""
+from pathlib import Path
+import hashlib
+import importlib.machinery
+import importlib.util
+import os
+import platform
+import re
+import shutil
+import struct
+import subprocess
+import tempfile
+import unittest
+import uuid
+import zlib
+
+ROOT = Path(__file__).resolve().parents[1]
+BOOT = ROOT / 'packages/aurora-boot'
+PKGBUILD = (BOOT / 'PKGBUILD').read_text()
+loader = importlib.machinery.SourceFileLoader('ubootvar', str(BOOT / 'aurora-ubootvar'))
+spec = importlib.util.spec_from_loader('ubootvar', loader)
+ubootvar = importlib.util.module_from_spec(spec)
+loader.exec_module(ubootvar)
+
+GLOBAL = uuid.UUID('8be4df61-93ca-11d2-aa0d-00e098032b8c').bytes_le
+LOADER = uuid.UUID('4a67b082-0a4c-41cf-b6c7-440b29bb8c4f').bytes_le
+OTHER = uuid.UUID('12345678-1234-5678-9abc-def012345678').bytes_le
+LINUX = platform.system() == 'Linux'
+UUID = '0f0e0d0c-0b0a-4908-8706-050403020100'
+
+
+def store_bytes():
+    """A store shaped like U-Boot's: media boot options at 0000.., BootOrder, odd-length data, padding."""
+    def var(guid, name, data, pad=None):
+        gap = (8 - (32 + 2 * (len(name) + 1) + len(data)) % 8) % 8
+        return (guid, name, 7, 0, data, b'\0' * gap if pad is None else pad)
+    entries = [var(GLOBAL, 'Boot0000', ubootvar.load_option('mmc 0', r'\EFI\BOOT\BOOTAA64.EFI') + b'\x01\x02\x03'),
+               var(GLOBAL, 'Boot0001', ubootvar.load_option('usb 0', r'\EFI\BOOT\BOOTAA64.EFI')),
+               var(GLOBAL, 'Boot0003', ubootvar.load_option('nvme 0', r'\EFI\BOOT\BOOTAA64.EFI')),
+               var(GLOBAL, 'BootOrder', struct.pack('<3H', 0, 1, 3)),
+               var(OTHER, 'Vendor', b'\x05\x06\x07')]
+    # Padding that is not zero must survive a rebuild unchanged.
+    g, n, a, t, d, p = entries[-1]
+    entries[-1] = (g, n, a, t, d, b'\xaa' * len(p))
+    return ubootvar.build(entries)
+
+
+def run(args, env=None, check=True):
+    return subprocess.run(args, env=env, check=check, capture_output=True, text=True)
+
+
+class StoreEditorTests(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.store = Path(tmp.name, 'ubootefi.var')
+        self.original = store_bytes()
+        self.store.write_bytes(self.original)
+
+    def cli(self, *args, check=True):
+        return run(['python3', str(BOOT / 'aurora-ubootvar'), '--store', str(self.store), *args], check=check)
+
+    def vars(self):
+        return {(g, n): d for g, n, _, _, d, _ in ubootvar.parse(self.store.read_bytes())}
+
+    def test_rebuild_is_byte_identical(self):
+        self.assertEqual(ubootvar.build(ubootvar.parse(self.original)), self.original)
+
+    def test_bootnext_takes_the_first_unused_number_and_clears_back_to_the_original(self):
+        self.assertEqual(self.cli('bootnext-set', 'Limine', r'\EFI\limine\BOOTAA64.EFI').stdout, '0002\n')
+        v = self.vars()
+        self.assertEqual(v[(GLOBAL, 'BootNext')], b'\x02\x00')
+        option = v[(GLOBAL, 'Boot0002')]
+        path = r'\EFI\limine\BOOTAA64.EFI'.encode('utf-16le') + b'\0\0'
+        dp = bytes([4, 4]) + struct.pack('<H', 4 + len(path)) + path + bytes([0x7f, 0xff, 4, 0])
+        self.assertEqual(option, struct.pack('<IH', 1, len(dp)) + 'Limine\0'.encode('utf-16le') + dp)
+        # Every other variable, BootOrder included, is untouched: U-Boot falls back to it.
+        before = {(g, n): d for g, n, _, _, d, _ in ubootvar.parse(self.original)}
+        self.assertEqual({k: d for k, d in v.items() if k not in ((GLOBAL, 'Boot0002'), (GLOBAL, 'BootNext'))}, before)
+        self.cli('bootnext-clear', '0002')
+        self.assertEqual(self.store.read_bytes(), self.original)
+        self.assertFalse(Path(str(self.store) + '.new').exists())
+
+    def test_clear_keeps_a_bootnext_that_names_another_option(self):
+        self.cli('bootnext-set', 'Limine', r'\EFI\limine\BOOTAA64.EFI')
+        self.cli('bootnext-clear', '0007')
+        self.assertIn((GLOBAL, 'BootNext'), self.vars())
+        self.assertIn((GLOBAL, 'Boot0002'), self.vars())
+
+    def test_oneshot_sets_reads_and_clears(self):
+        self.assertEqual(self.cli('oneshot', 'get').stdout, '\n')
+        self.assertEqual(self.cli('oneshot', 'set', 'Aurora-linux-aurora').stdout, 'Aurora-linux-aurora\n')
+        self.assertEqual(self.vars()[(LOADER, 'LoaderEntryOneShot')], 'Aurora-linux-aurora\0'.encode('utf-16le'))
+        self.cli('oneshot', 'clear')
+        self.assertEqual(self.store.read_bytes(), self.original)
+
+    def test_a_damaged_store_is_refused_and_left_alone(self):
+        damaged = bytearray(self.original)
+        damaged[-1] ^= 1
+        self.store.write_bytes(damaged)
+        self.assertNotEqual(self.cli('bootnext-set', 'Limine', r'\x', check=False).returncode, 0)
+        self.assertEqual(self.store.read_bytes(), bytes(damaged))
+
+
+def write(path, data, mode=0o644):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(data) if isinstance(data, bytes) else path.write_text(data)
+    path.chmod(mode)
+    return path
+
+
+class Fixture(unittest.TestCase):
+    """A root with GRUB's defaults, fstab, two kernels in /boot, and an ESP holding GRUB and U-Boot's store."""
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        r = self.root = Path(tmp.name)
+        self.grub = write(r / 'etc/default/grub', 'GRUB_TIMEOUT=5\nGRUB_TIMEOUT_STYLE=menu\n'
+                          'GRUB_CMDLINE_LINUX="rootflags=subvol=root"\n'
+                          'GRUB_CMDLINE_LINUX_DEFAULT="quiet loglevel=3 console=tty0"\n')
+        dropins = r / 'etc/default/grub.d'
+        for f in (BOOT / '40-aurora-console.cfg', BOOT / '45-aurora-mte.cfg',
+                  ROOT / 'packages/linux-aurora/50-aurora-user4k.cfg'):
+            write(dropins / f.name, f.read_text())
+        self.fstab = write(r / 'etc/fstab', f'# root\nUUID={UUID} / btrfs rw,noatime,compress=zstd:1,subvol=/root 0 0\n'
+                           'UUID=ABCD-1234 /boot/efi vfat rw 0 2\n')
+        write(r / 'etc/os-release', 'NAME="Aurora Linux"\nID=aurora\n')
+        for k, rel in (('linux-aurora', '7.3.0'), ('linux-aurora-trial', '7.4.0')):
+            write(r / f'usr/lib/modules/{rel}/pkgbase', k + '\n')
+            write(r / f'boot/vmlinuz-{k}', f'IMAGE {k}'.encode())
+            write(r / f'boot/initramfs-{k}.img', f'INITRD {k}'.encode())
+        write(r / 'usr/lib/modules/6.0.0-orphan/pkgbase', 'linux-gone\n')
+        self.limine = write(r / 'usr/share/limine/BOOTAA64.EFI', b'LIMINE EFI limine.conf')
+        self.esp = r / 'boot/efi'
+        self.grub_efi = write(self.esp / 'EFI/BOOT/BOOTAA64.EFI', b'GRUB EFI')
+        self.store = write(self.esp / 'ubootefi.var', store_bytes())
+        self.efivars = r / 'sys/firmware/efi/efivars'
+        self.efivars.mkdir(parents=True)
+        # Stand-ins for the commands that touch the mount table and units; each logs its call.
+        self.bin = r / 'bin'
+        self.log = r / 'calls'
+        for name, out in (('mountpoint', ''), ('findmnt', 'echo /dev/esp'), ('umount', ''), ('mount', ''),
+                          ('fsck.vfat', ''), ('systemctl', '')):
+            write(self.bin / name, f'#!/bin/sh\necho "{name} $*" >> {self.log}\n{out}\n', 0o755)
+        self.env = dict(os.environ, PATH=f'{self.bin}:{os.environ["PATH"]}', ESP=str(self.esp),
+                        AURORA_LIMINE_LIB=str(BOOT), AURORA_LIMINE_CMDLINE=str(BOOT / 'aurora-limine-cmdline'),
+                        AURORA_LIMINE_GRUB_DEFAULT=str(self.grub), AURORA_LIMINE_GRUB_CFG=str(self.grub),
+                        AURORA_LIMINE_GRUB_DROPINS=str(dropins), AURORA_LIMINE_FSTAB=str(self.fstab),
+                        AURORA_LIMINE_BOOT=str(r / 'boot'), AURORA_LIMINE_MODULES=str(r / 'usr/lib/modules'),
+                        AURORA_LIMINE_EFI=str(self.limine), AURORA_LIMINE_OS_RELEASE=str(r / 'etc/os-release'),
+                        AURORA_LIMINE_EFIVARS=str(self.efivars))
+
+    def calls(self):
+        return self.log.read_text().splitlines() if self.log.exists() else []
+
+
+class CmdlineTests(Fixture):
+    def cmdline(self, check=True):
+        return run([str(BOOT / 'aurora-limine-cmdline')], self.env, check=check)
+
+    def test_line_is_the_one_grub_mkconfig_would_boot(self):
+        self.assertEqual(self.cmdline().stdout.split(),
+                         f'root=UUID={UUID} rw rootflags=subvol=root user4k=on '
+                         'quiet loglevel=3 console=tty0'.split())
+
+    def test_extra_rootflags_are_kept_and_words_not_repeated(self):
+        write(self.grub, 'GRUB_CMDLINE_LINUX="root=/dev/sda rootflags=subvol=other,ssd ro quiet"\n'
+              'GRUB_CMDLINE_LINUX_DEFAULT="quiet user4k=off"\n')
+        self.assertEqual(self.cmdline().stdout.split(),
+                         f'root=UUID={UUID} rw rootflags=subvol=root,ssd quiet user4k=off'.split())
+
+    def test_grub_subvolume_is_used_when_fstab_names_none(self):
+        write(self.fstab, f'UUID={UUID} / btrfs rw 0 0\n')
+        self.assertIn(' rootflags=subvol=root ', ' ' + self.cmdline().stdout + ' ')
+
+    def test_no_root_uuid_prints_nothing_and_fails(self):
+        write(self.fstab, '/dev/nvme0n1p5 / btrfs rw 0 0\n')
+        result = self.cmdline(check=False)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(result.stdout, '')
+
+
+@unittest.skipUnless(LINUX, 'aurora-limine-update uses GNU stat and df')
+class UpdateTests(Fixture):
+    def update(self, check=True):
+        return run([str(BOOT / 'aurora-limine-update')], self.env, check=check)
+
+    def test_does_nothing_on_an_install_that_did_not_opt_in(self):
+        before = sorted(p.relative_to(self.esp) for p in self.esp.rglob('*'))
+        self.update()
+        self.assertEqual(sorted(p.relative_to(self.esp) for p in self.esp.rglob('*')), before)
+        self.assertEqual(self.calls(), [])
+
+    def test_pending_copies_kernels_writes_the_menu_and_keeps_grub_in_the_slot(self):
+        write(self.esp / 'Aurora/limine/state', 'pending\n')
+        write(self.esp / 'Aurora/limine/linux-gone/Image', b'old')
+        self.update()
+        for k in ('linux-aurora', 'linux-aurora-trial'):
+            self.assertEqual((self.esp / f'Aurora/limine/{k}/Image').read_bytes(), f'IMAGE {k}'.encode())
+            self.assertEqual((self.esp / f'Aurora/limine/{k}/initramfs.img').read_bytes(), f'INITRD {k}'.encode())
+        self.assertFalse((self.esp / 'Aurora/limine/linux-gone').exists())
+        self.assertEqual((self.esp / 'EFI/limine/BOOTAA64.EFI').read_bytes(), self.limine.read_bytes())
+        self.assertEqual(self.grub_efi.read_bytes(), b'GRUB EFI')
+        line = (f'root=UUID={UUID} rw rootflags=subvol=root user4k=on '
+                'quiet loglevel=3 console=tty0')
+        conf = (self.esp / 'limine.conf').read_text()
+        self.assertEqual(conf.split('\n', 1)[1], f'''timeout: 1
+quiet: yes
+default_entry: 1
+remember_last_entry: no
+
+/Aurora Linux (linux-aurora)
+  protocol: linux
+  path: boot():/Aurora/limine/linux-aurora/Image
+  module_path: boot():/Aurora/limine/linux-aurora/initramfs.img
+  cmdline: {line}
+
+/Aurora Linux (linux-aurora-trial)
+  protocol: linux
+  path: boot():/Aurora/limine/linux-aurora-trial/Image
+  module_path: boot():/Aurora/limine/linux-aurora-trial/initramfs.img
+  cmdline: {line}
+
+/GRUB (previous boot menu)
+  protocol: efi
+  path: boot():/EFI/BOOT/BOOTAA64.EFI
+''')
+        self.assertNotIn('dtb_path', conf)
+        self.assertEqual(list(self.esp.rglob('*.new')), [])
+
+    def test_switched_refreshes_the_slot_and_chains_the_saved_grub(self):
+        write(self.esp / 'Aurora/limine/state', 'switched\n')
+        write(self.esp / 'EFI/grub/grubaa64.efi', b'GRUB EFI')
+        self.update()
+        self.assertEqual(self.grub_efi.read_bytes(), self.limine.read_bytes())
+        self.assertFalse((self.esp / 'EFI/limine').exists())
+        self.assertTrue((self.esp / 'limine.conf').read_text().endswith('  path: boot():/EFI/grub/grubaa64.efi\n'))
+
+    def test_native_installs_limine_without_grub_entry(self):
+        self.grub_efi.unlink()
+        write(self.esp / 'Aurora/limine/state', 'native\n')
+        self.update()
+        self.assertEqual(self.grub_efi.read_bytes(), self.limine.read_bytes())
+        conf = (self.esp / 'limine.conf').read_text()
+        self.assertIn('protocol: linux', conf)
+        self.assertNotIn('/GRUB', conf)
+        self.assertNotIn('protocol: efi', conf)
+        self.assertNotIn('dtb_path', conf)
+
+    def test_mkinitcpio_post_hook_refreshes_esp_after_direct_keymap_rebuild(self):
+        # Initial native install populates the ESP with the original initramfs.
+        boot = self.root / 'boot'
+        self.grub_efi.unlink()
+        write(self.esp / 'Aurora/limine/state', 'native\n')
+        self.update()
+        esp_initrd = self.esp / 'Aurora/limine/linux-aurora/initramfs.img'
+        self.assertEqual(esp_initrd.read_bytes(), b'INITRD linux-aurora')
+
+        # Simulate aurora-firstboot changing the console keymap and invoking mkinitcpio -P
+        # directly outside pacman: the mkinitcpio post hook must refresh the ESP copy.
+        write(boot / 'initramfs-linux-aurora.img', b'INITRD linux-aurora KEYMAP=de-latin1')
+        post = str(BOOT / 'aurora-limine.initcpio-post')
+        env = dict(self.env, AURORA_LIMINE_UPDATE=str(BOOT / 'aurora-limine-update'))
+
+        # Fallback and out-of-/boot images are ignored.
+        run([post, str(boot / 'vmlinuz-linux-aurora'),
+             str(boot / 'initramfs-linux-aurora-fallback.img'), ''], env)
+        run([post, str(boot / 'vmlinuz-linux-aurora'), '/tmp/custom.img', ''], env)
+        self.assertEqual(esp_initrd.read_bytes(), b'INITRD linux-aurora')
+
+        # In an image-build chroot (/run/systemd/system absent), refresh copies with --no-clean.
+        self.log.unlink(missing_ok=True)
+        absent_systemd = str(self.root / 'no-systemd')
+        chroot_env = dict(env, AURORA_LIMINE_SYSTEMD_RUN=absent_systemd)
+        run([post, str(boot / 'vmlinuz-linux-aurora'),
+             str(boot / 'initramfs-linux-aurora.img'), ''], chroot_env)
+        self.assertEqual(esp_initrd.read_bytes(), b'INITRD linux-aurora KEYMAP=de-latin1')
+        self.assertNotIn('umount', ' '.join(self.calls()))
+
+        # On a booted system (/run/systemd/system present), refresh copies and run clean pass.
+        self.log.unlink(missing_ok=True)
+        write(boot / 'initramfs-linux-aurora.img', b'INITRD linux-aurora KEYMAP=fr')
+        systemd_run = self.root / 'run-systemd'
+        systemd_run.mkdir()
+        live_env = dict(env, AURORA_LIMINE_SYSTEMD_RUN=str(systemd_run))
+        run([post, str(boot / 'vmlinuz-linux-aurora'),
+             str(boot / 'initramfs-linux-aurora.img'), ''], live_env)
+        self.assertEqual(esp_initrd.read_bytes(), b'INITRD linux-aurora KEYMAP=fr')
+        self.assertIn('umount', ' '.join(self.calls()))
+
+    def test_a_shown_grub_menu_stays_shown(self):
+        write(self.grub, self.grub.read_text().replace('GRUB_TIMEOUT=5', 'GRUB_TIMEOUT=7'))
+        write(self.esp / 'Aurora/limine/state', 'pending\n')
+        self.update()
+        head = (self.esp / 'limine.conf').read_text().splitlines()[1:3]
+        self.assertEqual(head, ['timeout: 7', 'default_entry: 1'])
+
+    def test_a_failed_command_line_leaves_the_menu_alone(self):
+        write(self.esp / 'Aurora/limine/state', 'pending\n')
+        menu = write(self.esp / 'limine.conf', 'previous menu\n')
+        write(self.fstab, '')
+        self.assertNotEqual(self.update(check=False).returncode, 0)
+        self.assertEqual(menu.read_text(), 'previous menu\n')
+
+
+@unittest.skipUnless(LINUX, 'aurora-limine-update uses GNU stat and df')
+class MigrateTests(Fixture):
+    def migrate(self, *args, check=True):
+        return run([str(BOOT / 'aurora-limine-migrate'), *args], self.env, check=check)
+
+    def boot_through_limine(self):
+        write(self.efivars / f'LoaderEntrySelected-{uuid.UUID(bytes_le=LOADER)}',
+              b'\x06\0\0\0' + 'Aurora-Linux-linux-aurora\0'.encode('utf-16le'))
+
+    def bootnext(self):
+        v = {(g, n): d for g, n, _, _, d, _ in ubootvar.parse(self.store.read_bytes())}
+        return v.get((GLOBAL, 'BootNext')), v.get((GLOBAL, 'Boot0002'))
+
+    def test_stage_confirm_undo(self):
+        original = self.store.read_bytes()
+        self.migrate()
+        self.assertEqual(self.migrate('--status').stdout, 'pending\n')
+        self.assertEqual(self.bootnext()[0], b'\x02\x00')
+        self.assertEqual(self.grub_efi.read_bytes(), b'GRUB EFI')          # GRUB stays U-Boot's loader
+        self.assertEqual((self.esp / 'EFI/limine/BOOTAA64.EFI').read_bytes(), self.limine.read_bytes())
+        self.assertIn('systemctl enable aurora-limine-confirm.service', self.calls())
+        self.assertIn('fsck.vfat -a /dev/esp', self.calls())
+
+        self.boot_through_limine()
+        self.migrate('--confirm')
+        self.assertEqual(self.migrate('--status').stdout, 'switched\n')
+        self.assertEqual(self.grub_efi.read_bytes(), self.limine.read_bytes())
+        self.assertEqual((self.esp / 'EFI/grub/grubaa64.efi').read_bytes(), b'GRUB EFI')
+        self.assertIn('path: boot():/EFI/grub/grubaa64.efi', (self.esp / 'limine.conf').read_text())
+        self.assertFalse((self.esp / 'EFI/limine').exists())
+        self.assertEqual(self.store.read_bytes(), original)
+        self.assertEqual(self.calls()[-1], 'systemctl disable aurora-limine-confirm.service')
+
+        self.migrate('--undo')
+        self.assertEqual(self.migrate('--status').stdout, 'none\n')
+        self.assertEqual(self.grub_efi.read_bytes(), b'GRUB EFI')
+        for gone in ('limine.conf', 'Aurora/limine', 'EFI/grub/grubaa64.efi', 'EFI/limine'):
+            self.assertFalse((self.esp / gone).exists(), gone)
+        self.assertEqual(self.store.read_bytes(), original)
+
+    def test_a_boot_that_did_not_come_through_limine_leaves_grub(self):
+        original = self.store.read_bytes()
+        self.migrate()
+        self.migrate('--confirm')
+        self.assertEqual(self.grub_efi.read_bytes(), b'GRUB EFI')
+        self.assertFalse((self.esp / 'EFI/grub/grubaa64.efi').exists())
+        self.assertEqual(self.store.read_bytes(), original)
+        self.assertEqual(self.migrate('--status').stdout, 'pending\n')
+        # It can be staged again, and backed out.
+        self.migrate()
+        self.assertEqual(self.bootnext()[0], b'\x02\x00')
+        self.migrate('--undo')
+        self.assertEqual(self.store.read_bytes(), original)
+        self.assertFalse((self.esp / 'limine.conf').exists())
+
+    def test_confirm_without_a_staged_move_does_nothing(self):
+        self.boot_through_limine()
+        self.migrate('--confirm')
+        self.assertEqual(self.grub_efi.read_bytes(), b'GRUB EFI')
+        self.assertEqual(self.calls(), ['systemctl disable aurora-limine-confirm.service'])
+
+    def test_a_menu_it_did_not_write_is_left_alone(self):
+        for menu in ('limine.conf', 'EFI/BOOT/limine.conf'):
+            with self.subTest(menu=menu):
+                f = write(self.esp / menu, 'someone else\n')
+                self.assertNotEqual(self.migrate(check=False).returncode, 0)
+                self.assertEqual(f.read_text(), 'someone else\n')
+                self.assertEqual(self.bootnext(), (None, None))
+                f.unlink()
+
+    def test_unmounted_esp_is_refused(self):
+        write(self.bin / 'mountpoint', '#!/bin/sh\nexit 1\n', 0o755)
+        self.assertNotEqual(self.migrate(check=False).returncode, 0)
+        self.assertFalse((self.esp / 'Aurora').exists())
+
+    def test_failed_trial_efi_write_cleans_up_and_recovers_on_retry(self):
+        original = self.store.read_bytes()
+        real_install = shutil.which('install')
+        fail_flag = self.root / 'fail-efi'
+        fail_flag.write_text('1\n')
+        write(self.bin / 'install',
+              f'#!/bin/sh\n'
+              f'if [ -f "{fail_flag}" ]; then\n'
+              f'  for a in "$@"; do\n'
+              f'    case "$a" in */EFI/limine/BOOTAA64.EFI.new) exit 1 ;; esac\n'
+              f'  done\n'
+              f'fi\n'
+              f'exec "{real_install}" "$@"\n', 0o755)
+
+        self.assertNotEqual(self.migrate(check=False).returncode, 0)
+        self.assertEqual(self.migrate('--status').stdout, 'none\n')
+        self.assertEqual(self.grub_efi.read_bytes(), b'GRUB EFI')
+        self.assertEqual(self.store.read_bytes(), original)
+        for gone in ('limine.conf', 'Aurora/limine', 'EFI/limine'):
+            self.assertFalse((self.esp / gone).exists(), gone)
+
+        # Once the write recovers, retrying stages, confirms and undoes cleanly.
+        fail_flag.unlink()
+        self.migrate()
+        self.assertEqual(self.migrate('--status').stdout, 'pending\n')
+        self.assertEqual((self.esp / 'EFI/limine/BOOTAA64.EFI').read_bytes(), self.limine.read_bytes())
+        self.assertEqual(self.bootnext()[0], b'\x02\x00')
+        self.boot_through_limine()
+        self.migrate('--confirm')
+        self.assertEqual(self.migrate('--status').stdout, 'switched\n')
+        self.migrate('--undo')
+        self.assertEqual(self.migrate('--status').stdout, 'none\n')
+        self.assertEqual(self.store.read_bytes(), original)
+
+    def test_failed_update_after_menu_write_cleans_up_and_recovers_on_retry(self):
+        # Even if an update fails after writing ESP/limine.conf, migrate removes staging files so retry works.
+        stub = self.root / 'stub-lib'
+        stub.mkdir()
+        for f in ('aurora-limine-cmdline', 'aurora-ubootvar', 'aurora-limine-update'):
+            shutil.copy2(BOOT / f, stub / f)
+        fail_flag = self.root / 'fail-after-menu'
+        fail_flag.write_text('1\n')
+        write(stub / 'aurora-limine-update',
+              f'#!/bin/bash\n'
+              f'if [[ -f "{fail_flag}" ]]; then\n'
+              f'  echo "partial menu" > "$ESP/limine.conf"\n'
+              f'  exit 1\n'
+              f'fi\n'
+              f'exec "{BOOT / "aurora-limine-update"}" "$@"\n', 0o755)
+        env = dict(self.env, AURORA_LIMINE_LIB=str(stub))
+
+        self.assertNotEqual(run([str(BOOT / 'aurora-limine-migrate')], env, check=False).returncode, 0)
+        self.assertEqual(run([str(BOOT / 'aurora-limine-migrate'), '--status'], env).stdout, 'none\n')
+        for gone in ('limine.conf', 'Aurora/limine', 'EFI/limine'):
+            self.assertFalse((self.esp / gone).exists(), gone)
+
+        fail_flag.unlink()
+        run([str(BOOT / 'aurora-limine-migrate')], env)
+        self.assertEqual(run([str(BOOT / 'aurora-limine-migrate'), '--status'], env).stdout, 'pending\n')
+        run([str(BOOT / 'aurora-limine-migrate'), '--undo'], env)
+        self.assertEqual(run([str(BOOT / 'aurora-limine-migrate'), '--status'], env).stdout, 'none\n')
+
+    def test_existing_unowned_trial_dirs_are_refused_and_preserved(self):
+        original = self.store.read_bytes()
+        # Preseed EFI/limine with both BOOTAA64.EFI and an unrelated EFI app, plus break cmdline derivation.
+        existing_boot = write(self.esp / 'EFI/limine/BOOTAA64.EFI', b'CUSTOM LIMINE')
+        unrelated = write(self.esp / 'EFI/limine/other.efi', b'OTHER APP')
+        write(self.fstab, '')
+
+        self.assertNotEqual(self.migrate(check=False).returncode, 0)
+        self.assertEqual(self.migrate('--status').stdout, 'none\n')
+        self.assertEqual(existing_boot.read_bytes(), b'CUSTOM LIMINE')
+        self.assertEqual(unrelated.read_bytes(), b'OTHER APP')
+        self.assertEqual(self.grub_efi.read_bytes(), b'GRUB EFI')
+        self.assertEqual(self.store.read_bytes(), original)
+        self.assertFalse((self.esp / 'Aurora/limine').exists())
+
+        # Also refuse a pre-existing Aurora/limine directory that lacks a migration state marker.
+        shutil.rmtree(self.esp / 'EFI/limine')
+        custom_dir = write(self.esp / 'Aurora/limine/notes.txt', 'keep\n')
+        self.assertNotEqual(self.migrate(check=False).returncode, 0)
+        self.assertEqual(self.migrate('--status').stdout, 'none\n')
+        self.assertEqual(custom_dir.read_text(), 'keep\n')
+        self.assertEqual(self.grub_efi.read_bytes(), b'GRUB EFI')
+        self.assertEqual(self.store.read_bytes(), original)
+
+
+    def test_native_install_refuses_undo_and_noop_stages(self):
+        write(self.esp / 'Aurora/limine/state', 'native\n')
+        self.assertEqual(self.migrate('--status').stdout, 'native\n')
+        self.assertEqual(self.migrate().returncode, 0)
+        self.assertNotEqual(self.migrate('--undo', check=False).returncode, 0)
+        self.assertEqual(self.migrate('--status').stdout, 'native\n')
+
+
+class PackageTests(unittest.TestCase):
+    def test_local_sources_match_their_checksums(self):
+        sources = re.search(r'(?s)\nsource=\((.*?)\)\n', PKGBUILD).group(1).replace("'", '').split()
+        sums = re.search(r'(?s)\nsha256sums=\((.*?)\)\n', PKGBUILD).group(1).replace("'", '').split()
+        self.assertEqual(len(sources), len(sums))
+        for source, digest in zip(sources, sums):
+            with self.subTest(source=source):
+                self.assertEqual(hashlib.sha256((BOOT / source).read_bytes()).hexdigest(), digest)
+
+    def test_limine_is_a_dependency_without_grub_and_never_pinned(self):
+        depends = re.search(r"depends=\((.*?)\)", PKGBUILD).group(1).split()
+        self.assertIn("'limine'", depends)
+        self.assertNotIn("'grub'", depends)
+
+    def test_hook_runs_after_every_initramfs_rebuild(self):
+        self.assertIn('"$pkgdir/usr/share/libalpm/hooks/99-aurora-limine.hook"', PKGBUILD)
+        self.assertIn('install -Dm755 aurora-limine.initcpio-post "$pkgdir/usr/lib/initcpio/post/95-aurora-limine"', PKGBUILD)
+        rebuilders = []
+        for pkgbuild in (ROOT / 'packages').glob('*/PKGBUILD'):
+            for m in re.finditer(r'install -Dm644 "?(?:\$srcdir/)?([\w.-]+)"? "\$pkgdir/usr/share/libalpm/hooks/([\w.-]+)"',
+                                 pkgbuild.read_text()):
+                if re.search(r'(?m)^Exec = .*mkinitcpio', (pkgbuild.parent / m.group(1)).read_text()):
+                    rebuilders.append(m.group(2))
+        self.assertIn('95-aurora-boot.hook', rebuilders)
+        for name in rebuilders + ['90-mkinitcpio-install.hook']:
+            self.assertLess(name, '99-aurora-limine.hook')
+        hook = (BOOT / 'aurora-limine.hook').read_text()
+        self.assertIn('Type = Package\nTarget = limine\n', hook)
+        self.assertIn('Exec = /usr/lib/aurora/aurora-limine-update\n', hook)
+
+    def test_migration_is_opt_in(self):
+        # No install scriptlet or preset stages it; the confirm unit is enabled only by the command itself.
+        self.assertNotRegex(PKGBUILD, r'(?m)^install=')
+        for preset in BOOT.glob('*.preset'):
+            self.assertNotIn('aurora-limine', preset.read_text())
+        self.assertIn('ExecStart=/usr/lib/aurora/aurora-limine-migrate --confirm',
+                      (BOOT / 'aurora-limine-confirm.service').read_text())
+
+
+if __name__ == '__main__':
+    unittest.main()
