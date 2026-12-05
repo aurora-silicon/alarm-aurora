@@ -1,11 +1,11 @@
 {
   "kernel-aurora": {
     "repository": "https://github.com/aurora-silicon/linux",
-    "commit": "9177b2d474f8796f237c7429a0770ff55ca6e1cd",
+    "commit": "43600d85f38649ddb648d8b4163da0f4d629f173",
     "version": "7.3.0",
-    "source_url": "https://codeload.github.com/aurora-silicon/linux/tar.gz/9177b2d474f8796f237c7429a0770ff55ca6e1cd",
-    "archive_root": "linux-9177b2d474f8796f237c7429a0770ff55ca6e1cd",
-    "sha256": "0d67c85a17a8d3eed00d15cf223d342be9a86527e490792b3eb0c18c25e23e67"
+    "source_url": "https://codeload.github.com/aurora-silicon/linux/tar.gz/43600d85f38649ddb648d8b4163da0f4d629f173",
+    "archive_root": "linux-43600d85f38649ddb648d8b4163da0f4d629f173",
+    "sha256": "3528d1558ed8034227d39cfcdb3d3ed465c021eaacffd7ddb1bd5a50721c4f9e"
   },
   "aura": {
     "repository": "https://github.com/aurora-silicon/aura",
@@ -25,11 +25,11 @@
   },
   "mesa-aurora": {
     "repository": "https://github.com/aurora-silicon/mesa",
-    "commit": "d1c183b2c39e8be2a5ffd3b99c350c241b793725",
+    "commit": "932669a560f1ffbcb5b00a3d3ca546f6d2759eec",
     "version": "26.3.0",
-    "source_url": "https://codeload.github.com/aurora-silicon/mesa/tar.gz/d1c183b2c39e8be2a5ffd3b99c350c241b793725",
-    "archive_root": "mesa-d1c183b2c39e8be2a5ffd3b99c350c241b793725",
-    "sha256": "f2a9abe5ade222521565a7c738fe863a5218abb91b855cbc721bf7c284f7c11d"
+    "source_url": "https://codeload.github.com/aurora-silicon/mesa/tar.gz/932669a560f1ffbcb5b00a3d3ca546f6d2759eec",
+    "archive_root": "mesa-932669a560f1ffbcb5b00a3d3ca546f6d2759eec",
+    "sha256": "5edb1d878cc8222a0a08f802c172e1d89bc2cf0eb3a6c0ff0859882ab3f1f884"
   },
   "speakerguardd-v2": {
     "repository": "https://github.com/aurora-silicon/speakerguardd",
@@ -49,11 +49,11 @@
   },
   "aurora-kbd-light": {
     "repository": "https://github.com/aurora-silicon/kbd-light",
-    "commit": "619dc6a05ac7f82542969e8690142f7f8e7f274b",
+    "commit": "76fe26f71d050248bd81b7265eed28740908b99a",
     "version": "0.1.0",
-    "source_url": "https://codeload.github.com/aurora-silicon/kbd-light/tar.gz/619dc6a05ac7f82542969e8690142f7f8e7f274b",
-    "archive_root": "kbd-light-619dc6a05ac7f82542969e8690142f7f8e7f274b",
-    "sha256": "8bfa327121f81667cc2787429d5aaa89e469c79e3dc885b82d9213fe1d402a6f"
+    "source_url": "https://codeload.github.com/aurora-silicon/kbd-light/tar.gz/76fe26f71d050248bd81b7265eed28740908b99a",
+    "archive_root": "kbd-light-76fe26f71d050248bd81b7265eed28740908b99a",
+    "sha256": "06ded21213c5dfa4795f95126d44f8e76eb8f720ff4dfba25b9a139d0bc251ff"
   },
   "aurora-xart": {
     "repository": "https://github.com/aurora-silicon/aurora-xart",
@@ -145,11 +145,11 @@
   },
   "mesa-aurora-fex-guest": {
     "repository": "https://github.com/aurora-silicon/mesa",
-    "commit": "d1c183b2c39e8be2a5ffd3b99c350c241b793725",
+    "commit": "932669a560f1ffbcb5b00a3d3ca546f6d2759eec",
     "version": "26.3.0",
-    "source_url": "https://codeload.github.com/aurora-silicon/mesa/tar.gz/d1c183b2c39e8be2a5ffd3b99c350c241b793725",
-    "archive_root": "mesa-d1c183b2c39e8be2a5ffd3b99c350c241b793725",
-    "sha256": "f2a9abe5ade222521565a7c738fe863a5218abb91b855cbc721bf7c284f7c11d"
+    "source_url": "https://codeload.github.com/aurora-silicon/mesa/tar.gz/932669a560f1ffbcb5b00a3d3ca546f6d2759eec",
+    "archive_root": "mesa-932669a560f1ffbcb5b00a3d3ca546f6d2759eec",
+    "sha256": "5edb1d878cc8222a0a08f802c172e1d89bc2cf0eb3a6c0ff0859882ab3f1f884"
   },
   "alsa-utils": {
     "repository": "https://github.com/alsa-project/alsa-utils",
@@ -356,11 +356,11 @@
   },
   "aurora-wifi-firmware": {
     "repository": "https://github.com/aurora-silicon/aurora-installer",
-    "commit": "8b33067731a5c16bd3958791e637f95e1edee522",
+    "commit": "28e555818bb232d0c707d60e7f5909331e88498f",
     "version": "0.3",
-    "source_url": "https://codeload.github.com/aurora-silicon/aurora-installer/tar.gz/8b33067731a5c16bd3958791e637f95e1edee522",
-    "archive_root": "aurora-installer-8b33067731a5c16bd3958791e637f95e1edee522",
-    "sha256": "516054256f5b311d79a2a707e47e60bc6793ff6ff69f4c8c5d300ea794190b83"
+    "source_url": "https://codeload.github.com/aurora-silicon/aurora-installer/tar.gz/28e555818bb232d0c707d60e7f5909331e88498f",
+    "archive_root": "aurora-installer-28e555818bb232d0c707d60e7f5909331e88498f",
+    "sha256": "b5302b43dbf3f5ea442a66cb2b91abfb73bdbafaa7e74639f1f513ee1760c8bc"
   },
   "aurora-sep-host-state": {
     "repository": "https://github.com/aurora-silicon/aurora-sep-userspace",
