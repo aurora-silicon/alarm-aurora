@@ -1,25 +1,33 @@
 pkgname=aurora-speaker-upgrade
 pkgver=0.1
-pkgrel=0.16
-pkgdesc='Move the speakers to speakerguardd v2 with this Mac'"'"'s own tuning (ships disabled; the legacy protection stays installed, --revert goes back)'
+pkgrel=0.36
+pkgdesc='Move the speakers to speakerguardd v2 with the pinned macOS restore image'"'"'s tuning and this Mac'"'"'s calibration (enabled by preset; a refused Mac keeps its speakers at the kernel floor)'
 arch=('any')
 groups=('aurora-platform-apple-silicon')
 url='https://github.com/aurora-silicon/speakerguardd/tree/v2/packaging/upgrade'
 license=('MIT')
-_commit=bbd9ed30ac43ff4fee3a8b279ff994180d8148cb
+_commit=5144ca722ba007bace65991f79718b6e03bae859
 makedepends=('git' 'make' 'python' 'python-cryptography')
 depends=('python' 'python-cryptography' 'util-linux' 'alsa-utils' 'systemd')
-# The switch needs speakerguardd v2; without it the tool refuses and the
-# legacy protection keeps the speakers.
+# The switch needs speakerguardd v2, the only speaker stack; aurora-audio
+# depends on both. Neither v2 nor lzfse (packages/lzfse) can be a hard
+# dependency here: both are in-tree, and the CI builds this package against
+# the stock ALARM repositories (makepkg --syncdeps). Aurora images install
+# them (scripts/build-image). Without them the tool refuses and the speakers
+# stay at the kernel's floor.
 optdepends=('speakerguardd-v2: the protection it switches to'
-            'lzfse: route 2 (Apple'"'"'s restore image) and LZFSE-compressed macOS files')
-source=("speakerguardd::git+https://github.com/aurora-silicon/speakerguardd.git#commit=$_commit")
-sha256sums=('SKIP')
+            'lzfse: reading the pinned macOS restore image (required for a switch)')
+install=aurora-speaker-upgrade.install
+source=("speakerguardd::git+https://github.com/aurora-silicon/speakerguardd.git#commit=$_commit"
+        90-aurora-speaker-upgrade.preset)
+sha256sums=('SKIP'
+            'ac43089ef4b51e7d44fa2b071b4a5a5e620b75d528500433607ad7de371cda45')
 check() {
   cd speakerguardd
   python3 -I -m unittest discover -s packaging/upgrade/tests
 }
 package() {
+  install -Dm644 90-aurora-speaker-upgrade.preset "$pkgdir/usr/lib/systemd/system-preset/90-aurora-speaker-upgrade.preset"
   cd speakerguardd
   make -C packaging/upgrade install DESTDIR="$pkgdir" PREFIX=/usr UNITDIR=/usr/lib/systemd/system V2UNIT=speakerguardd-v2.service
   # speakerguardd-v2 installs its helpers in /usr/lib/speakerguardd-v2 on Arch

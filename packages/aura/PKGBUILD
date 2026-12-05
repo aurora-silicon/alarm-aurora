@@ -1,13 +1,13 @@
 # Aurora bootloader; ordinary updates refresh ESP Stage 2, never enroll Stage 1.
 pkgname=aura
-pkgver=1.0.0b13.1
+pkgver=1.0.0b19
 pkgrel=1
 pkgdesc='Aurora Silicon bootloader for Apple Silicon'
 arch=('aarch64')
 groups=('aurora-platform-apple-silicon')
 url='https://github.com/aurora-silicon/aura'
 license=('MIT' 'GPL-2.0-only')
-_commit=5dcf62d0bf28e42c0e3f4ece44908643ffd40837
+_commit=b226aae125ac8ada2a227a786d1c57aeb9ac99f4
 # 1 once the pinned source has no monitor (aura#77); prepare() checks it. Such an
 # aura moves the kernel into the CTXR window, so it requires a kernel built with
 # CONFIG_ARM64_CTXR_EXECMEM, which linux-aurora provides as aurora-ctxr-execmem.
@@ -21,7 +21,7 @@ replaces=('m1n1-neo')
 makedepends=('git' 'clang' 'lld' 'llvm' 'rustup' 'make' 'python')
 options=('!strip' '!debug')
 source=("aura::git+$url.git#commit=$_commit" build-qualification.json validate-qualification.py)
-sha256sums=('SKIP' '1ca7c5a6f51f88ea3d62aedd27d261c4d93f80bb1096067f09cfa1309c905f9f' 'd89f89a68105e4663bdf14bf9d4d70f3fad79538a4c566e8fae73c0b40a9be26')
+sha256sums=('SKIP' '4bddbfacf303436df89aaaf6d0220e9c8f8bc9d36a53fed3588d9e2d2f017805' 'd89f89a68105e4663bdf14bf9d4d70f3fad79538a4c566e8fae73c0b40a9be26')
 prepare() {
   rustup toolchain install 1.99.0 --profile minimal --target aarch64-unknown-none-softfloat
   [[ $(git -C aura rev-parse HEAD) == "$_commit" ]]
@@ -35,9 +35,20 @@ prepare() {
 build() {
   cd aura
   export RUSTUP_TOOLCHAIN=1.99.0
-  # The pin is not a release tag: label the build <VERSION>-g<commit>, as the
-  # Fedora and NixOS archive builds do (a tagged pin is labelled with its release).
-  export AURA_VERSION_TAG="$(cat VERSION)-g${_commit:0:8}"
+  # Label post-tag builds <VERSION>-<count>-g<commit> (matching aura's version.sh,
+  # aurora-silicon/aura#643) so Stage 2 downgrade checks can order commits within a
+  # release; fall back to <VERSION>-g<commit> when v<VERSION> is not an ancestor.
+  local release count
+  release="$(cat VERSION)"
+  if [[ "$(git describe --tags --exact-match HEAD 2>/dev/null)" == "v$release" ]]; then
+    export AURA_VERSION_TAG="$release"
+  elif git merge-base --is-ancestor "v$release" HEAD 2>/dev/null &&
+       count="$(git rev-list --count "v$release..HEAD" 2>/dev/null)" &&
+       (( count > 0 )); then
+    export AURA_VERSION_TAG="${release}-${count}-g${_commit:0:8}"
+  else
+    export AURA_VERSION_TAG="${release}-g${_commit:0:8}"
+  fi
   make clean
   make -j"${OMARCHY_BUILD_JOBS:-10}" RELEASE=1 CHAINLOADING=1 USE_CLANG=1 BUILTIN_LOGO=aurora
   install -Dm644 build/aura.bin "$srcdir/stage1/aura-raw.bin"

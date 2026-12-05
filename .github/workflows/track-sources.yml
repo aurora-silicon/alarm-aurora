@@ -18,6 +18,7 @@ on:
       - scripts/track-sources.py
       - scripts/trackerlib.py
       - scripts/updatelib.py
+      - scripts/check-publish-health.py
       - tracking.json
 permissions: {}
 defaults:
@@ -173,3 +174,31 @@ jobs:
       - env:
           GH_TOKEN: ${{ github.token }}
         run: python3 scripts/track-sources.py mirror --dry-run 2>&1 | tee -a "$GITHUB_STEP_SUMMARY"
+
+  publish-health:
+    # Fail red on schedule/main when testing snapshot publication failed, was
+    # skipped, or fell behind main's packaging commits. Pull requests run with
+    # --warn-only so a pre-existing publication outage does not block fixes.
+    needs: mode
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT: ${{ github.event_name }}
+          TRACK_SOURCES: ${{ vars.TRACK_SOURCES }}
+          AUTO_PUBLISH_TESTING: ${{ vars.AUTO_PUBLISH_TESTING }}
+          AUTO_DEPLOY_TESTING: ${{ vars.AUTO_DEPLOY_TESTING }}
+        run: |
+          set -euo pipefail
+          flags=()
+          if [[ $EVENT == pull_request ]]; then
+            flags+=(--warn-only)
+          fi
+          python3 scripts/check-publish-health.py --repository "$GITHUB_REPOSITORY" \
+            "${flags[@]}" 2>&1 | tee -a "$GITHUB_STEP_SUMMARY"
