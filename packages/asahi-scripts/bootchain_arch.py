@@ -34,6 +34,12 @@ _DNF = re.compile(r"`sudo dnf remove ((?:'[^']*'(?: |(?=`)))+)`")
 
 class ArchUpdate(bootchain.Update):
     def __init__(self, root=Path('/'), env=None, allow_downgrade=False):
+        env = dict(os.environ if env is None else env)
+        source = env.get('SOURCE') or '/usr/lib/asahi-boot'
+        if not env.get('M1N1'):
+            env['M1N1'] = f'{source}/m1n1.bin'
+        if not env.get('U_BOOT'):
+            env['U_BOOT'] = f'{source}/u-boot-nodtb.bin'
         super().__init__(root, env, allow_downgrade)
         self._dtb_only_images = None
         # A pacman hook cannot take arguments: AURORA_STAGE2_ALLOW_DOWNGRADE=1
