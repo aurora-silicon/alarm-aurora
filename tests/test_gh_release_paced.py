@@ -162,9 +162,10 @@ class GhReleasePaced(unittest.TestCase):
 
 class PlanStep(unittest.TestCase):
     """The tag check of publish.yml's plan step, run with a fake gh-retry."""
+    WORKFLOW = "publish.yml"
 
     def run_check(self, draft):
-        text = (ROOT / ".github" / "workflows" / "publish.yml").read_text()
+        text = (ROOT / ".github" / "workflows" / self.WORKFLOW).read_text()
         m = re.search(r"\n( +)draft=\$\(.*?\n\1fi\n", text, re.S)
         self.assertIsNotNone(m)
         d = tempfile.mkdtemp()
@@ -174,7 +175,9 @@ class PlanStep(unittest.TestCase):
         fake.write_text(f"#!/bin/bash\n{body}\n")
         fake.chmod(fake.stat().st_mode | stat.S_IEXEC)
         env = dict(os.environ, GITHUB_WORKSPACE=d, RELEASE_TAG="testing-1", GITHUB_REPOSITORY="x/y")
-        return subprocess.run(["bash", "-euo", "pipefail", "-c", m.group(0)], env=env, capture_output=True, text=True)
+        # cwd is the fake workspace: publish-edge.yml calls scripts/gh-retry relative to it
+        return subprocess.run(["bash", "-euo", "pipefail", "-c", m.group(0)], env=env, capture_output=True, text=True,
+                              cwd=d)
 
     def test_no_release_passes(self):
         self.assertEqual(self.run_check(None).returncode, 0)
@@ -186,6 +189,16 @@ class PlanStep(unittest.TestCase):
 
     def test_a_published_release_is_refused(self):
         self.assertNotEqual(self.run_check("false").returncode, 0)
+
+    def test_the_release_step_publishes_through_gh_release_paced(self):
+        text = (ROOT / ".github" / "workflows" / self.WORKFLOW).read_text()
+        self.assertIn('"$GITHUB_WORKSPACE/scripts/gh-release-paced" "$RELEASE_TAG"', text)
+        self.assertNotRegex(text, r"gh(-retry\"?)? release create")
+
+
+class EdgePlanStep(PlanStep):
+    """The same checks for publish-edge.yml, whose release also goes through gh-release-paced."""
+    WORKFLOW = "publish-edge.yml"
 
 
 if __name__ == "__main__":
