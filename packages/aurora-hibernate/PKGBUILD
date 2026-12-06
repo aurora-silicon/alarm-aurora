@@ -1,0 +1,38 @@
+pkgname=aurora-hibernate
+pkgver=1
+pkgrel=1
+pkgdesc='Hibernation on Macs whose boot loader gives Linux the fixed hibernation layout (M5: J813, J815)'
+arch=('any')
+license=('MIT')
+url='https://github.com/aurora-silicon/alarm-aurora'
+depends=('bash' 'btrfs-progs' 'systemd' 'util-linux' 'coreutils' 'gawk' 'grep' 'sed' 'psmisc' 'alsa-utils' 'kmod' 'e2fsprogs')
+backup=('etc/aurora-hibernate.conf')
+install=aurora-hibernate.install
+source=('aurora-hibernate-setup' 'aurora-hibernate-setup.service' 'aurora-hibernate-audio' 'aurora-hibernate-audio.service'
+        'hibernate-audio.conf' 'aurora-hibernate.conf' 'README.md' 'LICENSE')
+sha256sums=('15a49b69ff5e36b1a8e728e58643e49801fffb52b6c2db10140cadf4b4760140' '24b24ffc5e925d38112285531fa612ae8ce27d43238d60a248b6a3dcef4ae682' '13480595a7965d3c3516bfaed92d0d8b4b8dbec0704ac80baacf483e32ee5553' '77c0ff779b040aa5f73ede1d8c78c6ba9f1d65cf572ee775fda3d923a244c368'
+            '10a3d7e8d5b5f068fdf7e0df126f3da1dc5710e03389120d0f76f66a96046c51' 'ef188aa9449aefb495ceb71f5479a9fc9a1e5e98ad3a03a783091323eb4c9ac3' '4ba1163f22fe264bcd04180dc9f59e7e7ba0a3ce0748d548dde55209ff95698b' '811207d92b81da5b5e97cdfa52542769d8783325da5b422262ccecfa2d23c5a9')
+check() {
+  bash -n aurora-hibernate-setup
+  sh -n aurora-hibernate-audio
+  grep -qx 'ConditionPathExists=/proc/device-tree/chosen/aura,hibernate-layout' aurora-hibernate-setup.service
+  grep -qx 'ConditionPathExists=/proc/device-tree/chosen/aura,hibernate-layout' aurora-hibernate-audio.service
+  grep -qx 'Requires=aurora-hibernate-audio.service' hibernate-audio.conf
+}
+package() {
+  install -Dm755 aurora-hibernate-setup "$pkgdir/usr/lib/aurora/aurora-hibernate-setup"
+  install -Dm755 aurora-hibernate-audio "$pkgdir/usr/lib/aurora/aurora-hibernate-audio"
+  install -Dm644 aurora-hibernate-setup.service "$pkgdir/usr/lib/systemd/system/aurora-hibernate-setup.service"
+  install -Dm644 aurora-hibernate-audio.service "$pkgdir/usr/lib/systemd/system/aurora-hibernate-audio.service"
+  # Wanted by multi-user.target itself: a preset would not reach Macs that already have the package.
+  # The unit's condition skips every Mac without the layout.
+  install -d "$pkgdir/usr/lib/systemd/system/multi-user.target.wants"
+  ln -s ../aurora-hibernate-setup.service "$pkgdir/usr/lib/systemd/system/multi-user.target.wants/aurora-hibernate-setup.service"
+  local name
+  for name in systemd-hibernate systemd-hybrid-sleep systemd-suspend-then-hibernate; do
+    install -Dm644 hibernate-audio.conf "$pkgdir/usr/lib/systemd/system/$name.service.d/50-aurora-hibernate-audio.conf"
+  done
+  install -Dm644 aurora-hibernate.conf "$pkgdir/etc/aurora-hibernate.conf"
+  install -Dm644 README.md "$pkgdir/usr/share/doc/$pkgname/README.md"
+  install -Dm644 LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+}

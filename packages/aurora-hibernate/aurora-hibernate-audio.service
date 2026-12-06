@@ -1,0 +1,17 @@
+[Unit]
+Description=Internal audio off across a hibernation
+Documentation=file:///usr/share/doc/aurora-hibernate/README.md
+ConditionPathExists=/proc/device-tree/chosen/aura,hibernate-layout
+# Started by the hibernation services (Requires= in their drop-ins); stopped once they are done, which
+# loads audio again. A failed start (a sound device still open) fails the hibernation instead.
+StopWhenUnneeded=yes
+DefaultDependencies=no
+Before=sleep.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/lib/aurora/aurora-hibernate-audio pre
+ExecStopPost=/usr/lib/aurora/aurora-hibernate-audio post
+TimeoutStartSec=90
+TimeoutStopSec=150
