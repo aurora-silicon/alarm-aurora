@@ -3,13 +3,17 @@ name: Track ALARM Firefox
 # (packages/firefox, scripts/import-alarm-firefox.py). [aurora] comes before
 # ALARM's repositories, so every ALARM Firefox update needs a rebuild here.
 # Each run:
-#   1. merges a proposal whose dispatched native build (packages.yml, which
-#      also runs the tests) passed, with a merge commit so publication can use
-#      that build, then starts publication;
-#   2. imports ALARM's newest extra/firefox and, when it changed, pushes a
-#      proposal branch auto/firefox-<version>-<commit> and dispatches its build;
-#      when that proposal exists but holds a different import (the importer or
-#      Aurora's patches changed), it moves the branch forward and rebuilds it.
+#   1. imports ALARM's newest extra/firefox into a staged snapshot so every
+#      step compares proposals against the current import;
+#   2. merges a proposal whose packages/firefox matches the current import and
+#      whose dispatched native build (packages.yml, which also runs the tests)
+#      passed, with a merge commit so publication can use that build, then
+#      starts publication;
+#   3. when packages/firefox on main still differs from the current import,
+#      pushes a proposal branch auto/firefox-<version>-<commit> and dispatches
+#      its build; when that proposal exists but holds a different import (the
+#      importer or Aurora's patches changed), it moves the branch forward and
+#      rebuilds it.
 # A failed proposal build fails this workflow until a newer import replaces it.
 # Disable with the repository variable TRACK_FIREFOX=false; keep proposals
 # unmerged with AUTO_MERGE_FIREFOX=false.
@@ -51,8 +55,35 @@ jobs:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
           fetch-depth: 0
+      - name: Import ALARM's current Firefox
+        id: import
+        run: |
+          set -euo pipefail
+          python3 scripts/import-alarm-firefox.py | tee -a "$GITHUB_STEP_SUMMARY"
+          version=$(sed -n 's/^pkgver=//p' packages/firefox/PKGBUILD)
+          upstream=$(sed -n 's/^# extra\/firefox at \([0-9a-f]*\)).*/\1/p' packages/firefox/PKGBUILD)
+          [[ -n $version && -n $upstream ]] || { echo "::error::could not read version/upstream from imported PKGBUILD"; exit 1; }
+          branch=auto/firefox-$version-${upstream:0:7}
+          import_dir="$RUNNER_TEMP/firefox-import"
+          rm -rf "$import_dir"
+          mkdir -p "$import_dir"
+          cp -a packages/firefox/. "$import_dir"
+          git add -A packages/firefox
+          tree=$(git write-tree --prefix=packages/firefox/)
+          git reset -q --hard
+          git clean -fdq packages/firefox
+          {
+            echo "version=$version"
+            echo "upstream=$upstream"
+            echo "branch=$branch"
+            echo "tree=$tree"
+            echo "dir=$import_dir"
+          } >> "$GITHUB_OUTPUT"
       - name: Merge a proposal that passed
         id: merge
+        env:
+          IMPORT_BRANCH: ${{ steps.import.outputs.branch }}
+          IMPORT_TREE: ${{ steps.import.outputs.tree }}
         run: |
           set -euo pipefail
           git config user.name 'github-actions[bot]'
@@ -67,6 +98,15 @@ jobs:
             head=$(git rev-parse "origin/$branch")
             if git merge-base --is-ancestor "$head" HEAD; then
               act git push origin --delete "$branch"
+              continue
+            fi
+            tree=$(git rev-parse -q --verify "origin/$branch:packages/firefox" || true)
+            if [[ $branch != "$IMPORT_BRANCH" || $tree != "$IMPORT_TREE" ]]; then
+              say "$branch ${head:0:12}: stale (does not match current import $IMPORT_BRANCH); skipping merge"
+              continue
+            fi
+            if [[ $(git rev-parse HEAD:packages/firefox) == "$IMPORT_TREE" ]]; then
+              say "$branch ${head:0:12}: main already matches current import; skipping merge"
               continue
             fi
             rpm=$(gh api "repos/$REPOSITORY/actions/workflows/packages.yml/runs?head_sha=$head&event=workflow_dispatch&per_page=20" \
@@ -100,21 +140,25 @@ jobs:
           done
           echo "failed=$failed" >> "$GITHUB_OUTPUT"
       - name: Propose ALARM's current Firefox
+        env:
+          IMPORT_VERSION: ${{ steps.import.outputs.version }}
+          IMPORT_UPSTREAM: ${{ steps.import.outputs.upstream }}
+          IMPORT_BRANCH: ${{ steps.import.outputs.branch }}
+          IMPORT_TREE: ${{ steps.import.outputs.tree }}
+          IMPORT_DIR: ${{ steps.import.outputs.dir }}
         run: |
           set -euo pipefail
           say() { echo "$*" | tee -a "$GITHUB_STEP_SUMMARY"; }
           act() { if [[ $LIVE == true ]]; then "$@"; else say "dry run: $*"; fi; }
-          python3 scripts/import-alarm-firefox.py | tee -a "$GITHUB_STEP_SUMMARY"
-          if [[ -z $(git status --porcelain packages/firefox) ]]; then
+          if [[ $(git rev-parse HEAD:packages/firefox) == "$IMPORT_TREE" ]]; then
             say 'packages/firefox matches ALARM'
             exit 0
           fi
-          version=$(sed -n 's/^pkgver=//p' packages/firefox/PKGBUILD)
-          upstream=$(sed -n 's/^# extra\/firefox at \([0-9a-f]*\)).*/\1/p' packages/firefox/PKGBUILD)
-          branch=auto/firefox-$version-${upstream:0:7}
-          git add -A packages/firefox
+          version=$IMPORT_VERSION
+          upstream=$IMPORT_UPSTREAM
+          branch=$IMPORT_BRANCH
           if git rev-parse -q --verify "origin/$branch" >/dev/null; then
-            if git diff --cached --quiet "origin/$branch" -- packages/firefox; then
+            if [[ $(git rev-parse -q --verify "origin/$branch:packages/firefox" || true) == "$IMPORT_TREE" ]]; then
               say "$branch is already proposed"
               exit 0
             fi
@@ -123,16 +167,12 @@ jobs:
             # Bring main into the proposal first: its build checks every
             # package against the published versions, so a proposal left on an
             # old main fails on packages main has bumped since.
-            import=$(mktemp -d)
-            cp -a packages/firefox/. "$import"
-            git reset -q --hard
-            git clean -fdq packages/firefox
             main=$(git rev-parse HEAD)
             git switch -q --detach "origin/$branch"
             git merge -q --no-edit -X theirs "$main" -m "Merge main into $branch"
             git rm -rq packages/firefox
             mkdir -p packages/firefox
-            cp -a "$import"/. packages/firefox
+            cp -a "$IMPORT_DIR"/. packages/firefox
             git add -A packages/firefox
             git commit -q -m "firefox: refresh the ALARM Firefox $version import" \
               -m "archlinuxarm/PKGBUILDs extra/firefox at $upstream, imported again by the current scripts/import-alarm-firefox.py."
@@ -142,6 +182,9 @@ jobs:
             exit 0
           fi
           git switch -q -c "$branch" "$(git rev-parse HEAD)"
+          git rm -rq packages/firefox
+          mkdir -p packages/firefox
+          cp -a "$IMPORT_DIR"/. packages/firefox
           git add -A packages/firefox
           git commit -q -m "firefox: rebuild ALARM's Firefox $version" \
             -m "archlinuxarm/PKGBUILDs extra/firefox at $upstream, with the RDD V4L2 Request patch."
