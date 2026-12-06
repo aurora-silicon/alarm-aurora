@@ -1,7 +1,11 @@
 """Firefox: Arch Linux ARM's recipe with the RDD V4L2 Request patch, rebuilt per update."""
 import importlib.util
+import os
 from pathlib import Path
 import re
+import stat
+import subprocess
+import tempfile
 import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -102,6 +106,254 @@ class FirefoxRecipeTests(unittest.TestCase):
     def test_patch_matches_the_fedora_and_nixos_copy(self):
         # Same bytes as fedora-aurora packages/firefox/rdd-v4l2-request.patch.
         self.assertTrue((PACKAGE / 'rdd-v4l2-request.patch').read_text().startswith('From '))
+
+
+def _workflow_steps(path):
+    """Extract {step_name: bash_script} for every run: | step in a workflow."""
+    lines = path.read_text().splitlines()
+    steps = {}
+    name = None
+    i = 0
+    while i < len(lines):
+        m = re.match(r'^      - name:\s*(.+)$', lines[i])
+        if m:
+            name = m[1].strip()
+            i += 1
+            continue
+        if name and re.match(r'^        run:\s*\|$', lines[i]):
+            i += 1
+            body = []
+            while i < len(lines) and (lines[i].startswith('          ') or lines[i] == ''):
+                body.append(lines[i][10:] if lines[i].startswith('          ') else '')
+                i += 1
+            steps[name] = '\n'.join(body) + '\n'
+            continue
+        i += 1
+    return steps
+
+
+def _make_pkgbuild(version, commit, marker):
+    return (
+        '# aurora-builder: heavy\n'
+        '# Aurora Silicon: Arch Linux ARM\'s firefox recipe (archlinuxarm/PKGBUILDs\n'
+        f'# extra/firefox at {commit[:12]}), imported by scripts/import-alarm-firefox.py;\n'
+        '# edit that script, not this file.\n'
+        f'pkgver={version}\n'
+        f'# marker={marker}\n'
+    )
+
+
+class TrackFirefoxWorkflowTests(unittest.TestCase):
+    WORKFLOW = ROOT / '.github' / 'workflows' / 'track-firefox.yml'
+
+    def _run_workflow(self, *, main_pkg, proposal_branch, proposal_pkg,
+                      import_pkg, gh_run_status='completed:success:42',
+                      gh_artifacts='alarm-firefox'):
+        steps = _workflow_steps(self.WORKFLOW)
+        self.assertIn("Import ALARM's current Firefox", steps)
+        self.assertIn('Merge a proposal that passed', steps)
+        self.assertIn("Propose ALARM's current Firefox", steps)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            origin = root / 'origin.git'
+            work = root / 'work'
+            bin_dir = root / 'bin'
+            runner_temp = root / 'runner-temp'
+            gh_log = root / 'gh.log'
+            summary = root / 'summary.md'
+            bin_dir.mkdir()
+            runner_temp.mkdir()
+
+            def git(cwd, *args):
+                return subprocess.run(
+                    ['git', *args], cwd=cwd, check=True,
+                    capture_output=True, text=True,
+                ).stdout.strip()
+
+            git(root, 'init', '--bare', '-b', 'main', str(origin))
+            git(root, 'clone', str(origin), str(work))
+            git(work, 'config', 'user.name', 'Test')
+            git(work, 'config', 'user.email', 'test@example.com')
+
+            (work / 'packages' / 'firefox').mkdir(parents=True)
+            (work / 'scripts').mkdir()
+            for name, text in main_pkg.items():
+                (work / 'packages' / 'firefox' / name).write_text(text)
+
+            importer_script = work / 'scripts' / 'import-alarm-firefox.py'
+            importer_script.write_text(
+                'import json, pathlib\n'
+                'pkg = pathlib.Path("packages/firefox")\n'
+                f'wanted = {import_pkg!r}\n'
+                'for p in list(pkg.iterdir()):\n'
+                '    if p.name not in wanted:\n'
+                '        p.unlink()\n'
+                'for k, v in wanted.items():\n'
+                '    (pkg / k).write_text(v)\n'
+                'print("Imported test firefox")\n'
+            )
+            git(work, 'add', '.')
+            git(work, 'commit', '-m', 'initial main')
+            git(work, 'push', '-u', 'origin', 'main')
+            main_before = git(work, 'rev-parse', 'HEAD')
+
+            if proposal_branch is not None:
+                git(work, 'checkout', '-b', proposal_branch)
+                for p in list((work / 'packages' / 'firefox').iterdir()):
+                    p.unlink()
+                for name, text in proposal_pkg.items():
+                    (work / 'packages' / 'firefox' / name).write_text(text)
+                git(work, 'add', '-A', 'packages/firefox')
+                git(work, 'commit', '-m', f'propose {proposal_branch}')
+                git(work, 'push', 'origin', proposal_branch)
+                git(work, 'checkout', 'main')
+                git(work, 'branch', '-D', proposal_branch)
+                git(work, 'fetch', 'origin')
+
+            gh_stub = bin_dir / 'gh'
+            gh_stub.write_text(
+                '#!/usr/bin/env bash\n'
+                'set -euo pipefail\n'
+                f'echo "$*" >> {str(gh_log)!r}\n'
+                'if [[ $1 == api ]]; then\n'
+                '  if [[ $2 == *"/workflows/packages.yml/runs"* ]]; then\n'
+                f'    echo {gh_run_status!r}\n'
+                '    exit 0\n'
+                '  fi\n'
+                '  if [[ $2 == *"/artifacts" ]]; then\n'
+                f'    echo {gh_artifacts!r}\n'
+                '    exit 0\n'
+                '  fi\n'
+                'fi\n'
+                'exit 0\n'
+            )
+            gh_stub.chmod(gh_stub.stat().st_mode | stat.S_IXUSR)
+
+            base_env = os.environ.copy()
+            base_env.update({
+                'PATH': f'{bin_dir}:{base_env["PATH"]}',
+                'REPOSITORY': 'aurora-silicon/alarm-aurora',
+                'LIVE': 'true',
+                'AUTO_MERGE': 'true',
+                'RUNNER_TEMP': str(runner_temp),
+                'GITHUB_STEP_SUMMARY': str(summary),
+            })
+
+            def run_step(step_name, extra_env=None):
+                out_file = root / f'out-{len(extra_env or {})}-{step_name.split()[0]}.txt'
+                out_file.write_text('')
+                env = dict(base_env)
+                env['GITHUB_OUTPUT'] = str(out_file)
+                if extra_env:
+                    env.update(extra_env)
+                subprocess.run(
+                    ['bash', '-e', '-u', '-o', 'pipefail', '-c', steps[step_name]],
+                    cwd=work, env=env, check=True,
+                    capture_output=True, text=True,
+                )
+                outputs = {}
+                for line in out_file.read_text().splitlines():
+                    if '=' in line:
+                        k, v = line.split('=', 1)
+                        outputs[k] = v
+                return outputs
+
+            imp = run_step("Import ALARM's current Firefox")
+            merge = run_step('Merge a proposal that passed', {
+                'IMPORT_BRANCH': imp['branch'],
+                'IMPORT_TREE': imp['tree'],
+            })
+            run_step("Propose ALARM's current Firefox", {
+                'IMPORT_VERSION': imp['version'],
+                'IMPORT_UPSTREAM': imp['upstream'],
+                'IMPORT_BRANCH': imp['branch'],
+                'IMPORT_TREE': imp['tree'],
+                'IMPORT_DIR': imp['dir'],
+            })
+
+            origin_refs = git(origin, 'for-each-ref', '--format=%(refname:short)').splitlines()
+            main_after = git(origin, 'rev-parse', 'refs/heads/main')
+            gh_calls = gh_log.read_text().splitlines() if gh_log.exists() else []
+            branch_trees = {}
+            for ref in origin_refs:
+                if ref.startswith('auto/firefox-'):
+                    branch_trees[ref] = git(origin, 'show', f'{ref}:packages/firefox/PKGBUILD')
+            return {
+                'main_changed': main_after != main_before,
+                'main_pkgbuild': git(origin, 'show', 'refs/heads/main:packages/firefox/PKGBUILD'),
+                'origin_refs': set(origin_refs),
+                'branch_trees': branch_trees,
+                'gh_calls': gh_calls,
+                'merge_failed': merge['failed'],
+                'summary': summary.read_text(),
+            }
+
+    def test_stale_green_proposal_is_refreshed_not_merged(self):
+        branch = 'auto/firefox-161.0-aaaaaaa'
+        res = self._run_workflow(
+            main_pkg={'PKGBUILD': _make_pkgbuild('160.0', '0' * 40, 'old-main')},
+            proposal_branch=branch,
+            proposal_pkg={'PKGBUILD': _make_pkgbuild('161.0', 'a' * 40, 'stale-import')},
+            import_pkg={'PKGBUILD': _make_pkgbuild('161.0', 'a' * 40, 'fresh-import')},
+        )
+        self.assertFalse(res['main_changed'])
+        self.assertEqual(res['merge_failed'], '0')
+        self.assertIn(branch, res['origin_refs'])
+        self.assertIn('# marker=fresh-import', res['branch_trees'][branch])
+        self.assertFalse(any('publish.yml' in c for c in res['gh_calls']))
+        self.assertTrue(any(f'workflow run packages.yml --repo aurora-silicon/alarm-aurora --ref {branch}' in c
+                            for c in res['gh_calls']))
+
+    def test_matching_green_proposal_is_merged_and_published(self):
+        branch = 'auto/firefox-161.0-aaaaaaa'
+        pkg = {'PKGBUILD': _make_pkgbuild('161.0', 'a' * 40, 'fresh-import')}
+        res = self._run_workflow(
+            main_pkg={'PKGBUILD': _make_pkgbuild('160.0', '0' * 40, 'old-main')},
+            proposal_branch=branch,
+            proposal_pkg=pkg,
+            import_pkg=pkg,
+        )
+        self.assertTrue(res['main_changed'])
+        self.assertEqual(res['merge_failed'], '0')
+        self.assertIn('# marker=fresh-import', res['main_pkgbuild'])
+        self.assertNotIn(branch, res['origin_refs'])
+        self.assertTrue(any('workflow run publish.yml' in c for c in res['gh_calls']))
+        self.assertFalse(any('workflow run packages.yml' in c for c in res['gh_calls']))
+
+    def test_superseded_green_proposal_is_skipped_and_deleted(self):
+        old_branch = 'auto/firefox-161.0-aaaaaaa'
+        new_branch = 'auto/firefox-162.0-bbbbbbb'
+        res = self._run_workflow(
+            main_pkg={'PKGBUILD': _make_pkgbuild('160.0', '0' * 40, 'old-main')},
+            proposal_branch=old_branch,
+            proposal_pkg={'PKGBUILD': _make_pkgbuild('161.0', 'a' * 40, 'old-proposal')},
+            import_pkg={'PKGBUILD': _make_pkgbuild('162.0', 'b' * 40, 'new-upstream')},
+        )
+        self.assertFalse(res['main_changed'])
+        self.assertEqual(res['merge_failed'], '0')
+        self.assertNotIn(old_branch, res['origin_refs'])
+        self.assertIn(new_branch, res['origin_refs'])
+        self.assertIn('# marker=new-upstream', res['branch_trees'][new_branch])
+        self.assertFalse(any('publish.yml' in c for c in res['gh_calls']))
+        self.assertTrue(any(f'workflow run packages.yml --repo aurora-silicon/alarm-aurora --ref {new_branch}' in c
+                            for c in res['gh_calls']))
+
+    def test_stale_failed_proposal_does_not_fail_refresh(self):
+        branch = 'auto/firefox-161.0-aaaaaaa'
+        res = self._run_workflow(
+            main_pkg={'PKGBUILD': _make_pkgbuild('160.0', '0' * 40, 'old-main')},
+            proposal_branch=branch,
+            proposal_pkg={'PKGBUILD': _make_pkgbuild('161.0', 'a' * 40, 'broken-import')},
+            import_pkg={'PKGBUILD': _make_pkgbuild('161.0', 'a' * 40, 'fixed-import')},
+            gh_run_status='completed:failure:99',
+        )
+        self.assertFalse(res['main_changed'])
+        self.assertEqual(res['merge_failed'], '0')
+        self.assertIn(branch, res['origin_refs'])
+        self.assertIn('# marker=fixed-import', res['branch_trees'][branch])
+        self.assertTrue(any(f'workflow run packages.yml --repo aurora-silicon/alarm-aurora --ref {branch}' in c
+                            for c in res['gh_calls']))
 
 
 if __name__ == '__main__':
