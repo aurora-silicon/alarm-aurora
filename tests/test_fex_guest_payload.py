@@ -169,6 +169,31 @@ class FinishedPayloadTests(unittest.TestCase):
             self.assertIn(name + ': expected little-endian ELF', self.errors())
             self.write(name, elf(elf_class, machine))
 
+    def rename_to_new_names(self):
+        # Mesa renames libvulkan_asahi.so/asahi_icd to libvulkan_aurora.so/aurora_icd.
+        for _, arch, libdir, _, _ in validator.ARCHITECTURES:
+            (self.layer / f'usr/{libdir}/libvulkan_asahi.so').rename(
+                self.layer / f'usr/{libdir}/libvulkan_aurora.so')
+            (self.layer / f'usr/share/vulkan/icd.d/asahi_icd.{arch}.json').unlink()
+            self.write(f'usr/share/vulkan/icd.d/aurora_icd.{arch}.json',
+                       json.dumps({'ICD': {'library_path': f'/usr/{libdir}/libvulkan_aurora.so'}}))
+
+    def test_new_vulkan_names_only(self):
+        self.rename_to_new_names()
+        self.assertEqual(self.errors(), '')
+
+    def test_new_icd_is_checked_ahead_of_a_stale_old_one(self):
+        self.rename_to_new_names()
+        for _, arch, libdir, elf_class, _ in validator.ARCHITECTURES:
+            name = f'usr/{libdir}/libvulkan_aurora.so'
+            self.write(f'usr/share/vulkan/icd.d/asahi_icd.{arch}.json',
+                       json.dumps({'ICD': {'library_path': f'/usr/{libdir}/libvulkan_asahi.so'}}))
+            self.write(name, elf(elf_class, 183))
+            self.assertIn(name + ': expected little-endian ELF', self.errors())
+            self.write(f'usr/share/vulkan/icd.d/aurora_icd.{arch}.json',
+                       json.dumps({'ICD': {'library_path': f'/usr/{libdir}/libvulkan_asahi.so'}}))
+            self.assertIn(f'aurora_icd.{arch}.json: ICD.library_path must be', self.errors())
+
     def test_benign_guest_symlinks(self):
         (self.layer / 'usr/lib64').symlink_to('lib')
         path = self.layer / 'usr/lib/libdisplay-info.so.3'

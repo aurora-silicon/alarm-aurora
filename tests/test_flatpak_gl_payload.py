@@ -73,6 +73,39 @@ class PayloadValidationTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'wrong driver'):
             validator.validate_payload(self.root, COMMIT)
 
+    def rename_to_new_names(self):
+        # The names Mesa installs after renaming asahi -> aurora and hk -> borealis.
+        (self.root / 'lib/libvulkan_asahi.so').rename(self.root / 'lib/libvulkan_aurora.so')
+        (self.root / 'vulkan/icd.d/asahi_icd.aarch64.json').unlink()
+        self.write('vulkan/icd.d/aurora_icd.aarch64.json', json.dumps(
+            {'ICD': {'library_path': '/usr/lib/aarch64-linux-gnu/GL/aurora/lib/libvulkan_aurora.so'}}))
+        (self.root / 'share/drirc.d/00-hk-defaults.conf').rename(
+            self.root / 'share/drirc.d/00-borealis-defaults.conf')
+
+    def test_new_names_only_payload(self):
+        self.rename_to_new_names()
+        validator.validate_payload(self.root, COMMIT)
+
+    def test_new_names_unstamped_driver_info_is_rejected(self):
+        self.rename_to_new_names()
+        path = self.root / 'lib/libvulkan_aurora.so'
+        path.write_bytes(path.read_bytes()[:20] + b'Mesa 26.3.0-devel, Borealis')
+        with self.assertRaisesRegex(ValueError, 'driverInfo'):
+            validator.validate_payload(self.root, COMMIT)
+
+    def test_new_icd_selecting_the_old_driver_is_rejected(self):
+        self.rename_to_new_names()
+        self.write('lib/libvulkan_asahi.so', b'stale')
+        self.write('vulkan/icd.d/aurora_icd.aarch64.json', json.dumps(
+            {'ICD': {'library_path': 'libvulkan_asahi.so'}}))
+        with self.assertRaisesRegex(ValueError, 'wrong driver'):
+            validator.validate_payload(self.root, COMMIT)
+
+    def test_missing_drirc_defaults_is_rejected(self):
+        (self.root / 'share/drirc.d/00-hk-defaults.conf').unlink()
+        with self.assertRaisesRegex(ValueError, 'none of'):
+            validator.validate_payload(self.root, COMMIT)
+
 
 class RepositoryValidationTests(PayloadValidationTests):
     def setUp(self):
