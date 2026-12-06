@@ -19,7 +19,14 @@ remote=aurora-gl
 id=org.freedesktop.Platform.GL.aurora
 gl=/usr/lib/aarch64-linux-gnu/GL
 overrides=${AURORA_FLATPAK_GL_OVERRIDES:-/var/lib/flatpak/overrides/global}
-env_vk="VK_DRIVER_FILES=$gl/vulkan/icd.d/asahi_icd.aarch64.json:$gl/vulkan/icd.d/lvp_icd.aarch64.json"
+# Mesa renames asahi_icd.aarch64.json to aurora_icd.aarch64.json. Each is a
+# line this script may have written; enable picks the one the installed
+# extension has (the new name when it cannot tell) and disable removes both.
+vk_line() {
+  echo "VK_DRIVER_FILES=$gl/vulkan/icd.d/$1:$gl/vulkan/icd.d/lvp_icd.aarch64.json"
+}
+env_vk_new=$(vk_line aurora_icd.aarch64.json)
+env_vk_old=$(vk_line asahi_icd.aarch64.json)
 env_egl="__EGL_VENDOR_LIBRARY_FILENAMES=$gl/glvnd/egl_vendor.d/50_mesa.json"
 env_dri="LIBGL_DRIVERS_PATH=$gl/lib/dri"
 
@@ -35,6 +42,20 @@ installed_refs() {
     return 1
   }
   printf '%s\n' "$refs" | grep "^$id/" | sed 's|^|runtime/|'
+}
+
+# The VK_DRIVER_FILES line for the Mesa ICD the installed extension ships.
+installed_vk_line() {
+  local ref location
+  for ref in $(installed_refs 2>/dev/null); do
+    location=$(flatpak info --system --show-location "$ref" 2>/dev/null) || continue
+    if [ -e "$location/files/vulkan/icd.d/aurora_icd.aarch64.json" ]; then
+      echo "$env_vk_new"; return
+    elif [ -e "$location/files/vulkan/icd.d/asahi_icd.aarch64.json" ]; then
+      echo "$env_vk_old"; return
+    fi
+  done
+  echo "$env_vk_new"
 }
 
 remote_names() {
@@ -60,12 +81,17 @@ enable() {
     # Unpinned, "flatpak uninstall --unused" would remove it.
     flatpak pin --system "$ref" >/dev/null || rc=1
   done
-  local line key
+  local line key env_vk
+  env_vk=$(installed_vk_line)
   for line in "$env_vk" "$env_egl" "$env_dri"; do
     key=${line%%=*}
-    # An administrator's explicit loader choice wins over packaged policy.
+    # An administrator's explicit loader choice wins over packaged policy;
+    # a Vulkan line this script wrote for the other ICD name is replaced.
     if [ -f "$overrides" ] && grep -q "^$key=" "$overrides"; then
-      continue
+      if [ "$key" != VK_DRIVER_FILES ] ||
+         grep "^$key=" "$overrides" | grep -qvxF -e "$env_vk_new" -e "$env_vk_old"; then
+        continue
+      fi
     fi
     flatpak override --system --env="$line" || rc=1
   done
@@ -84,7 +110,7 @@ remove_overrides() {
   # Check the redirection separately: a shell open failure can also return 1,
   # whereas grep returning 1 means the filter validly selected no lines.
   if exec {output_fd}>"$tmp"; then
-    grep -vxF -e "$env_vk" -e "$env_egl" -e "$env_dri" "$overrides" >&"$output_fd" || filter_rc=$?
+    grep -vxF -e "$env_vk_new" -e "$env_vk_old" -e "$env_egl" -e "$env_dri" "$overrides" >&"$output_fd" || filter_rc=$?
     exec {output_fd}>&- || filter_rc=2
   else
     filter_rc=2

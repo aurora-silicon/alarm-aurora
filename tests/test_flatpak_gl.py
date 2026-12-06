@@ -30,6 +30,7 @@ case $cmd in
   remote-modify) ;;
   remote-delete) grep -vxF "${args[0]}" "$s/remotes" > "$s/r.tmp"; mv "$s/r.tmp" "$s/remotes" ;;
   list) cat "$s/installed" ;;
+  info) [ -d "$s/location/${args[0]#runtime/}" ] && echo "$s/location/${args[0]#runtime/}" ;;
   install)
     ref=${args[1]#runtime/}
     grep -qxF "$ref" "$s/installed" || echo "$ref" >> "$s/installed"
@@ -43,7 +44,10 @@ case $cmd in
     fi ;;
   override)
     grep -qx '\[Environment\]' "$OVERRIDES" 2>/dev/null || echo '[Environment]' >> "$OVERRIDES"
-    for a in "$@"; do case $a in --env=*) grep -qxF "${a#--env=}" "$OVERRIDES" || echo "${a#--env=}" >> "$OVERRIDES" ;; esac; done ;;
+    # Like Flatpak, a key set again replaces its previous value.
+    for a in "$@"; do case $a in --env=*)
+      v=${a#--env=}; grep -v "^${v%%=*}=" "$OVERRIDES" > "$OVERRIDES.tmp"; mv "$OVERRIDES.tmp" "$OVERRIDES"
+      echo "$v" >> "$OVERRIDES" ;; esac; done ;;
 esac
 '''
 
@@ -108,6 +112,51 @@ class FlatpakGlHelperTests(unittest.TestCase):
         self.env['FAKE_FLATPAK_FAIL'] = 'pin'
         self.assertEqual(self.run_helper('disable').returncode, 0)
 
+    def vk_line(self, icd):
+        gl = '/usr/lib/aarch64-linux-gnu/GL/vulkan/icd.d'
+        return f'VK_DRIVER_FILES={gl}/{icd}:{gl}/lvp_icd.aarch64.json'
+
+    def ship_icd(self, icd):
+        # The Mesa ICD file name the installed GL.aurora extension carries.
+        for branch in ('25.08', '26.08'):
+            files = self.state / 'location' / ID / 'aarch64' / branch / 'files/vulkan/icd.d'
+            files.mkdir(parents=True, exist_ok=True)
+            (files / icd).write_text('{}')
+
+    def vk_overrides(self):
+        return [l for l in self.overrides.read_text().splitlines() if l.startswith('VK_DRIVER_FILES=')]
+
+    def test_enable_selects_the_installed_icd_name(self):
+        # Mesa renames asahi_icd to aurora_icd; either build must stay selectable.
+        for icd in ('asahi_icd.aarch64.json', 'aurora_icd.aarch64.json'):
+            with self.subTest(icd=icd):
+                shutil.rmtree(self.state / 'location', ignore_errors=True)
+                self.overrides.unlink(missing_ok=True)
+                self.ship_icd(icd)
+                self.assert_success('enable')
+                self.assertEqual(self.vk_overrides(), [self.vk_line(icd)])
+                self.assert_success('disable')
+                self.assertFalse(self.overrides.exists())
+
+    def test_enable_defaults_to_the_new_icd_name(self):
+        self.assert_success('enable')
+        self.assertEqual(self.vk_overrides(), [self.vk_line('aurora_icd.aarch64.json')])
+
+    def test_enable_replaces_its_own_old_line_but_not_an_admin_value(self):
+        self.overrides.write_text('[Environment]\n' + self.vk_line('asahi_icd.aarch64.json') + '\n')
+        self.ship_icd('aurora_icd.aarch64.json')
+        self.assert_success('enable')
+        self.assertEqual(self.vk_overrides(), [self.vk_line('aurora_icd.aarch64.json')])
+        self.overrides.write_text('[Environment]\nVK_DRIVER_FILES=/admin/custom.json\n')
+        self.assert_success('enable')
+        self.assertEqual(self.vk_overrides(), ['VK_DRIVER_FILES=/admin/custom.json'])
+
+    def test_disable_removes_either_icd_line(self):
+        for icd in ('asahi_icd.aarch64.json', 'aurora_icd.aarch64.json'):
+            with self.subTest(icd=icd):
+                self.overrides.write_text('[Environment]\n' + self.vk_line(icd) + '\nOTHER=keep\n')
+                self.assert_success('disable')
+                self.assertEqual(self.overrides.read_text(), '[Environment]\nOTHER=keep\n')
 
     def calls(self):
         return (self.state / 'calls').read_text().splitlines()

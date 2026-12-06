@@ -15,13 +15,28 @@ import tempfile
 
 BRANCHES = ('25.08', '26.08')
 ID = 'org.freedesktop.Platform.GL.aurora'
+# Mesa renames the Vulkan driver, its ICD and the Borealis drirc defaults
+# (asahi -> aurora, hk -> borealis); a payload may carry either name, new first.
+VULKAN_NAMES = (('libvulkan_aurora.so', 'aurora_icd.aarch64.json'),
+                ('libvulkan_asahi.so', 'asahi_icd.aarch64.json'))
+DEFAULTS_NAMES = ('00-borealis-defaults.conf', '00-hk-defaults.conf')
+
+
+def first_present(root, names):
+    for name in names:
+        if (root / name).exists():
+            return name
+    raise ValueError(f'GL payload has none of {", ".join(names)}')
 
 
 def validate_payload(root, commit):
     root = Path(root).resolve()
     if (root / '.aurora-mesa-commit').read_text().strip() != commit:
         raise ValueError('GL payload has the wrong Mesa commit')
-    for name in ('lib/libvulkan_asahi.so', 'lib/libvulkan_lvp.so',
+    vulkan_library, icd = next(((library, icd) for library, icd in VULKAN_NAMES
+                                if (root / 'lib' / library).exists()), VULKAN_NAMES[0])
+    vulkan = f'lib/{vulkan_library}'
+    for name in (vulkan, 'lib/libvulkan_lvp.so',
                  'lib/libEGL_mesa.so.0', 'lib/libGLX_mesa.so.0',
                  'lib/libLLVM.so.22.1', 'lib/dri/aurora_dri.so', 'lib/dri/asahi_dri.so',
                  'lib/dri/zink_dri.so', 'lib/dri/swrast_dri.so'):
@@ -33,7 +48,7 @@ def validate_payload(root, commit):
         if len(header) != 20 or header[:6] != b'\x7fELF\x02\x01' or struct.unpack('<H', header[18:20])[0] != 183:
             raise ValueError(f'{name}: not an AArch64 ELF library')
     for name, expected_library in (
-            ('vulkan/icd.d/asahi_icd.aarch64.json', 'libvulkan_asahi.so'),
+            (f'vulkan/icd.d/{icd}', vulkan_library),
             ('vulkan/icd.d/lvp_icd.aarch64.json', 'libvulkan_lvp.so'),
             ('glvnd/egl_vendor.d/50_mesa.json', 'libEGL_mesa.so.0')):
         data = json.loads((root / name).read_text())['ICD']
@@ -44,10 +59,10 @@ def validate_payload(root, commit):
             raise ValueError(f'{name}: library_path is absent from the payload')
         if path.resolve() != (root / 'lib' / expected_library).resolve(strict=True):
             raise ValueError(f'{name}: library_path selects the wrong driver')
-    defaults = (root / 'share/drirc.d/00-hk-defaults.conf').read_text()
+    defaults = (root / 'share/drirc.d' / first_present(root / 'share/drirc.d', DEFAULTS_NAMES)).read_text()
     if 'hk_report_honeykrisp_driver_id' not in defaults:
         raise ValueError('GL payload lacks the DXVK/vkd3d driver-ID defaults')
-    blob = (root / 'lib/libvulkan_asahi.so').read_bytes()
+    blob = (root / vulkan).read_bytes()
     expected = f'(git-{commit[:10]}), Borealis'.encode()
     if expected not in blob:
         raise ValueError('GL driverInfo lacks the pinned commit and Borealis name')
