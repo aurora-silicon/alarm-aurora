@@ -62,6 +62,19 @@ class FirefoxRecipeTests(unittest.TestCase):
             with self.subTest(removed=old), self.assertRaises(SystemExit):
                 importer.edit_pkgbuild(ALARM.replace(old, ''), 'a' * 40, {'rdd-v4l2-request.patch': b'patch'})
 
+    def test_local_sources_follow_the_recipe(self):
+        # A patch ALARM adds to its source array is imported with it
+        # (8ae66f05 added 0002-Update-aho-corasick-to-1.1.5.patch).
+        recipe = ALARM.replace('  $pkgname.desktop\n', "  $pkgname.desktop\n\n  # Fix\n  0002-fix.patch\n  '${pkgname}-y.diff::x.diff'\n")
+        self.assertEqual(importer.local_sources(recipe), ['firefox.desktop', '0002-fix.patch', 'firefox-y.diff'])
+        with self.assertRaises(SystemExit):
+            importer.local_sources(ALARM.replace('$pkgname.desktop', '$_unknown.desktop'))
+
+    def test_imported_recipe_has_every_local_source(self):
+        text = (PACKAGE / 'PKGBUILD').read_text()
+        for name in importer.local_sources(text):
+            self.assertTrue((PACKAGE / name).is_file(), name)
+
     def test_imported_recipe(self):
         text = (PACKAGE / 'PKGBUILD').read_text()
         self.assertTrue(text.startswith('# aurora-builder: heavy\n'))

@@ -34,8 +34,9 @@ OURS = {
     'rdd-v4l2-request.patch': 'V4L2 stateless decoders in RDD (Mozilla bug 2080696)',
     'wayland-shm-texture2d.patch': 'Wayland SHM video textures are Texture2D (Mozilla bug 2084900 backport)',
 }
-KEEP = ('PKGBUILD', 'firefox-symbolic.svg', 'firefox.desktop', 'org.mozilla.firefox.metainfo.xml',
-        '0001-Install-under-remoting-name.patch', 'LICENSE')
+# Besides PKGBUILD and LICENSE, every local file the recipe's source array
+# names is imported (local_sources), so a patch ALARM adds is never left behind.
+KEEP = ('PKGBUILD', 'LICENSE')
 SUBREL = 3
 
 
@@ -50,6 +51,24 @@ def array(text, name):
     if not match:
         raise SystemExit(f'PKGBUILD: no {name} array')
     return match
+
+
+def local_sources(text):
+    """File names of the source array entries that are not URLs, in order."""
+    pkgname = re.search(r'^pkgname=(\S+)$', text, re.M)
+    if not pkgname:
+        raise SystemExit('PKGBUILD: no pkgname')
+    names = []
+    for line in array(text, 'source')[1].splitlines():
+        entry = line.split('#', 1)[0].strip().strip('\'"')
+        if not entry or '://' in entry:
+            continue
+        entry = entry.split('::', 1)[0]  # makepkg's file name
+        entry = entry.replace('${pkgname}', pkgname[1]).replace('$pkgname', pkgname[1])
+        if not re.fullmatch(r'[A-Za-z0-9._+-]+', entry):
+            raise SystemExit(f'PKGBUILD: cannot resolve local source {entry!r}')
+        names.append(entry)
+    return names
 
 
 def edit_pkgbuild(text, commit, patches):
@@ -101,9 +120,14 @@ def main():
     commit = args.commit or api(f'repos/{UPSTREAM}/commits?path={PATH}&per_page=1')[0]['sha']
     patches = {name: (PACKAGE / name).read_bytes() for name in OURS}
     wanted = dict(patches)
-    for name in KEEP:
-        data = base64.b64decode(api(f'repos/{UPSTREAM}/contents/{PATH}/{name}?ref={commit}')['content'])
-        wanted[name] = edit_pkgbuild(data.decode(), commit, patches).encode() if name == 'PKGBUILD' else data
+    def fetch(name):
+        return base64.b64decode(api(f'repos/{UPSTREAM}/contents/{PATH}/{name}?ref={commit}')['content'])
+    recipe = fetch('PKGBUILD').decode()
+    wanted['PKGBUILD'] = edit_pkgbuild(recipe, commit, patches).encode()
+    for name in KEEP[1:] + tuple(n for n in local_sources(recipe) if n not in KEEP):
+        if name in OURS:
+            raise SystemExit(f'{UPSTREAM} {PATH} now has its own {name}')
+        wanted[name] = fetch(name)
     present = {p.name: p.read_bytes() for p in PACKAGE.iterdir() if p.is_file()}
     if args.check:
         if present != wanted:
