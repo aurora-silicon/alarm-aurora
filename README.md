@@ -41,3 +41,15 @@ PipeWire (`packages/pipewire`) is Arch Linux ARM's 1.6.11 recipe with the Aurora
 ProRes video uses the ProRes engine of Apple silicon Macs through V4L2 mem2mem. `packages/ffmpeg` is Arch Linux ARM's FFmpeg 9.1 recipe (2:9.1-2.1) with the `prores_v4l2m2m` decoder and encoder and the V4L2 buffer stride and raw format fixes they need; `packages/gst-plugins-good` is the gst-plugins-good package of ALARM's GStreamer 1.28.9 recipe (1.28.9-3.1), built on its own, with the `v4l2proresdec` and `v4l2proresenc` elements and a v4l2videodec fix that switches to a supported capture format before acquiring it. Only that package of the `gstreamer` pkgbase is replaced; it requires `gstreamer` and `gst-plugins-base-libs` at 1.28.9 or newer, so ALARM's builds of the other GStreamer packages install alongside it. fedora-aurora carries the same patches.
 
 x86-64 containers run under QEMU's user-mode emulators through binfmt. `packages/qemu-user-static` builds the `qemu-user-static` and `qemu-user-static-binfmt` packages of Arch's QEMU 11.1.3 recipe (1:11.1.3-1.1) on their own, with three linux-user patches x86-64 programs need on the 16K kernel: 64-bit guest mappings stay inside the guest's 47 bits (with 4K user pages the host placed them above 2^47, which x86-64 code takes for kernel addresses), Linux AIO passes through to the host kernel, and upstream QEMU's fix that reports the real trap number in `sigcontext.trapno` (in QEMU 11.2), without which a program that grows its stacks on a guard-page fault dies instead. SQL Server 2022 needs all three. `qemu-user-static-binfmt` also runs containerd under `userpages 4k` when the kernel allows it, so images built for 4 KiB pages map; without `user4k=on` containerd starts as before. Epoch 1 sorts above the Debian repackaging that Omarchy's repository ships under these names.
+
+### Firmware for external devices
+
+Aurora provisions firmware for the Mac itself, so the image leaves out the
+stock `linux-firmware` bundle. It keeps the split firmware packages for the
+devices the image drives out of the box: `linux-firmware-amdgpu`,
+`linux-firmware-radeon` and `linux-firmware-nvidia` for PCIe eGPUs (the
+kernel builds amdgpu, radeon and nouveau, and Mesa carries their drivers), and
+`linux-firmware-realtek` for the Realtek network chips common in Thunderbolt
+and USB-C docks. For another USB Wi-Fi or Bluetooth adapter, install the
+firmware package for its chipset with Pacman, or `linux-firmware` for all of
+them. Existing systems keep the packages they already have.
