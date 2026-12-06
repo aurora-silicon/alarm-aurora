@@ -1,7 +1,7 @@
 pkgbase=aurora-audio
 pkgname=('aurora-audio' 'aurora-audio-legacy-speakers')
 pkgver=4.1.aurora2
-pkgrel=24
+pkgrel=25
 pkgdesc='Aurora Apple Silicon PipeWire/WirePlumber microphone, jack and card profiles (speakers: speakerguardd v2)'
 arch=('any')
 url='https://github.com/aurora-silicon/asahi-audio'
@@ -85,7 +85,7 @@ package_aurora-audio() {
   # The profile files can be packaged without installing the target audio stack.
   # speakerguardd v2 is the only speaker protection; aurora-speaker-upgrade
   # moves a Mac to it with its own tuning.
-  depends=('alsa-ucm-conf-aurora' 'pipewire-audio' 'wireplumber>=0.5.16' 'bankstown' 'triforce-lv2'
+  depends=('alsa-ucm-conf-aurora' 'pipewire-audio' 'wireplumber>=0.5.16' 'rtkit' 'bankstown' 'triforce-lv2'
            'lsp-plugins-lv2' 'alsa-utils-aurora' 'python'
            'speakerguardd-v2>=1.0.0alpha.2-13' 'aurora-speaker-upgrade>=0.1-0.29')
   make -C "asahi-audio-$_commit" install DESTDIR="$pkgdir" PREFIX=/usr

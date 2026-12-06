@@ -57,8 +57,13 @@ jobs:
             RELEASE_TAG=$(git tag --list 'edge-*' | python3 scripts/next-tag.py edge-)
           fi
           python3 -c 'import os,sys; sys.path.insert(0,"scripts"); import edgelib; edgelib.snapshot(os.environ["RELEASE_TAG"])'
-          if gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+          # A draft is what an interrupted release step leaves (it has no tag yet, so next-tag.py picks
+          # its name again); the release step resumes it. A published release is final.
+          draft=$(scripts/gh-retry release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --json isDraft --jq .isDraft 2>/dev/null || true)
+          if [[ $draft == false ]]; then
             echo "Release $RELEASE_TAG already exists" >&2; exit 1
+          elif [[ $draft == true ]]; then
+            echo "Release $RELEASE_TAG is a draft left by an interrupted run; the release step resumes it" >&2
           fi
           echo "tag=$RELEASE_TAG" >> "$GITHUB_OUTPUT"
       - id: packaged-sources
@@ -246,7 +251,8 @@ jobs:
           RELEASE_TAG: ${{ needs.collect.outputs.tag }}
         run: |
           set -euo pipefail
-          gh release create "$RELEASE_TAG" repository/* --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
-            --prerelease --title "Aurora Alarm $RELEASE_TAG" \
-            --notes 'Signed [aurora-edge] overlay with the immutable [aurora] userland base named in edge-sources.json. Every asset carries a GitHub build provenance attestation (SHA256SUMS). The Edge feed serves it only after the Edge train that names it is adopted.'
+          # Upload as a draft in paced batches, then publish (scripts/gh-release-paced), so a secondary
+          # rate limit cannot drop the release.
+          "$GITHUB_WORKSPACE/scripts/gh-release-paced" "$RELEASE_TAG" repository "Aurora Alarm $RELEASE_TAG" \
+            'Signed [aurora-edge] overlay with the immutable [aurora] userland base named in edge-sources.json. Every asset carries a GitHub build provenance attestation (SHA256SUMS). The Edge feed serves it only after the Edge train that names it is adopted.'
           echo "Published [$RELEASE_TAG](https://github.com/$GITHUB_REPOSITORY/releases/tag/$RELEASE_TAG)." >> "$GITHUB_STEP_SUMMARY"
