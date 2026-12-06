@@ -1,9 +1,12 @@
 #!/bin/bash
 # The asahi hook carries the Type-C port controllers; carry their
-# USB4/Thunderbolt router too, so the ports find it when they probe. udev
-# loads it. MODULES can't hold it: the systemd hook copies MODULES into
+# USB4/Thunderbolt router, DWC3 Apple glue, and Apple HID driver too, so
+# Type-C ports and USB keyboards work at the LUKS passphrase prompt. udev
+# loads them. MODULES can't hold them: the systemd hook copies MODULES into
 # modules-load.d verbatim, "?" suffix included.
 build() {
   add_module thunderbolt_apple?
+  add_module dwc3-apple?
+  add_module hid-apple?
 }
-help() { echo 'Add the Apple USB4/Thunderbolt router next to the Type-C port controllers.'; }
+help() { echo 'Add the Apple USB4/Thunderbolt router and Type-C USB keyboard drivers to the initramfs.'; }
