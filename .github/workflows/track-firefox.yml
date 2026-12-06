@@ -7,7 +7,9 @@ name: Track ALARM Firefox
 #      also runs the tests) passed, with a merge commit so publication can use
 #      that build, then starts publication;
 #   2. imports ALARM's newest extra/firefox and, when it changed, pushes a
-#      proposal branch auto/firefox-<version>-<commit> and dispatches its build.
+#      proposal branch auto/firefox-<version>-<commit> and dispatches its build;
+#      when that proposal exists but holds a different import (the importer or
+#      Aurora's patches changed), it moves the branch forward and rebuilds it.
 # A failed proposal build fails this workflow until a newer import replaces it.
 # Disable with the repository variable TRACK_FIREFOX=false; keep proposals
 # unmerged with AUTO_MERGE_FIREFOX=false.
@@ -110,8 +112,28 @@ jobs:
           version=$(sed -n 's/^pkgver=//p' packages/firefox/PKGBUILD)
           upstream=$(sed -n 's/^# extra\/firefox at \([0-9a-f]*\)).*/\1/p' packages/firefox/PKGBUILD)
           branch=auto/firefox-$version-${upstream:0:7}
+          git add -A packages/firefox
           if git rev-parse -q --verify "origin/$branch" >/dev/null; then
-            say "$branch is already proposed"
+            if git diff --cached --quiet "origin/$branch" -- packages/firefox; then
+              say "$branch is already proposed"
+              exit 0
+            fi
+            # Same ALARM commit, different import (the importer or Aurora's
+            # patches changed since): move the proposal forward to this import.
+            import=$(mktemp -d)
+            cp -a packages/firefox/. "$import"
+            git reset -q --hard
+            git clean -fdq packages/firefox
+            git switch -q --detach "origin/$branch"
+            git rm -rq packages/firefox
+            mkdir -p packages/firefox
+            cp -a "$import"/. packages/firefox
+            git add -A packages/firefox
+            git commit -q -m "firefox: refresh the ALARM Firefox $version import" \
+              -m "archlinuxarm/PKGBUILDs extra/firefox at $upstream, imported again by the current scripts/import-alarm-firefox.py."
+            act git push origin "HEAD:refs/heads/$branch"
+            act gh workflow run packages.yml --repo "$REPOSITORY" --ref "$branch" -f packages=firefox
+            say "refreshed $branch"
             exit 0
           fi
           git switch -q -c "$branch" "$(git rev-parse HEAD)"
