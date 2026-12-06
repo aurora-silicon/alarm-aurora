@@ -100,6 +100,30 @@ class ArchLayout(unittest.TestCase):
         self.assertEqual(self.backup.read_bytes(), b'GOOD-STAGE2')
         self.assertEqual(self.target.read_bytes(), payload)
 
+    def test_arch_default_boot_paths_without_wrapper_env(self):
+        # Running bootchain_arch.py directly (e.g. --check without update-m1n1)
+        # must resolve Arch's /usr/lib/asahi-boot paths instead of Fedora's.
+        blob = self.kernel('7.3.0-1-24-ARCH', pkgbase='linux-aurora').read_bytes()
+        arch.ArchUpdate(self.root, {'TARGET': '/esp/m1n1/boot.bin'}).apply()
+        default_payload = self.target.read_bytes()
+        self.assertTrue(default_payload.startswith(b'AURA' + blob))
+        # SOURCE overrides the directory; explicit M1N1/U_BOOT override SOURCE.
+        self.put('/opt/boot/m1n1.bin', b'ALT-AURA')
+        self.put('/opt/boot/u-boot-nodtb.bin', b'ALT-UBOOT')
+        arch.ArchUpdate(self.root, {'TARGET': '/esp/m1n1/boot.bin', 'SOURCE': '/opt/boot'}).apply()
+        alt_payload = self.target.read_bytes()
+        self.assertTrue(alt_payload.startswith(b'ALT-AURA' + blob))
+        self.assertNotEqual(default_payload[len(b'AURA') + len(blob):],
+                            alt_payload[len(b'ALT-AURA') + len(blob):])
+        # Explicit M1N1/U_BOOT override SOURCE; empty values fall back to SOURCE.
+        self.put('/custom/m1n1.bin', b'EXPLICIT-AURA')
+        arch.ArchUpdate(self.root, {'TARGET': '/esp/m1n1/boot.bin', 'SOURCE': '/opt/boot',
+                                    'M1N1': '/custom/m1n1.bin', 'U_BOOT': ''}).apply()
+        explicit_payload = self.target.read_bytes()
+        self.assertTrue(explicit_payload.startswith(b'EXPLICIT-AURA' + blob))
+        self.assertEqual(explicit_payload[len(b'EXPLICIT-AURA') + len(blob):],
+                         alt_payload[len(b'ALT-AURA') + len(blob):])
+
     def test_retained_older_generation_refuses_and_names_pacman(self):
         self.kernel('7.1.0-1-1-ARCH', generation=0, pkgbase='linux-aurora-old')
         self.kernel('7.2.0-1-1-ARCH', generation=1)

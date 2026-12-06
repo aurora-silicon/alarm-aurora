@@ -164,6 +164,7 @@ class Fixture(unittest.TestCase):
                         AURORA_LIMINE_BOOT=str(r / 'boot'), AURORA_LIMINE_MODULES=str(r / 'usr/lib/modules'),
                         AURORA_LIMINE_EFI=str(self.limine), AURORA_LIMINE_OS_RELEASE=str(r / 'etc/os-release'),
                         AURORA_LIMINE_EFIVARS=str(self.efivars),
+                        AURORA_OMARCHY_LIMINE_GATE=str(r / 'var/lib/omarchy/limine.enabled'),
                         AURORA_LIMINE_MONITOR_FREE=str(r / 'usr/share/aura/monitor-free'),
                         AURORA_LIMINE_COMPATIBLE=str(r / 'proc/device-tree/compatible'),
                         AURORA_LIMINE_UKI_STUB=str(self.uki_stub))
@@ -196,6 +197,94 @@ class CmdlineTests(Fixture):
         result = self.cmdline(check=False)
         self.assertNotEqual(result.returncode, 0)
         self.assertEqual(result.stdout, '')
+
+
+class OmarchyGateTests(Fixture):
+    def test_update_and_initcpio_post_yield_when_omarchy_limine_gate_is_present(self):
+        write(self.esp / 'Aurora/limine/state', 'native\n')
+        menu = write(self.esp / 'limine.conf', 'interface_branding: Omarchy Bootloader\n')
+        write(self.root / 'var/lib/omarchy/limine.enabled', '')
+
+        # aurora-limine-update exits 0 without touching the ESP.
+        before = sorted(p.relative_to(self.esp) for p in self.esp.rglob('*'))
+        result = run([str(BOOT / 'aurora-limine-update')], self.env)
+        self.assertEqual(result.returncode, 0)
+        self.assertEqual(menu.read_text(), 'interface_branding: Omarchy Bootloader\n')
+        self.assertEqual(sorted(p.relative_to(self.esp) for p in self.esp.rglob('*')), before)
+
+        # Independently prove aurora-limine.initcpio-post exits before invoking the updater.
+        spy_log = self.root / 'spy.log'
+        spy = write(self.root / 'bin/spy-update', f'#!/bin/sh\necho called >> {spy_log}\nexit 99\n', 0o755)
+        post = str(BOOT / 'aurora-limine.initcpio-post')
+        env = dict(self.env, AURORA_LIMINE_UPDATE=str(spy))
+        boot = self.root / 'boot'
+        result = run([post, str(boot / 'vmlinuz-linux-aurora'),
+                      str(boot / 'initramfs-linux-aurora.img'), ''], env)
+        self.assertEqual(result.returncode, 0)
+        self.assertFalse(spy_log.exists())
+        self.assertEqual(menu.read_text(), 'interface_branding: Omarchy Bootloader\n')
+        self.assertEqual(self.calls(), [])
+
+    def test_migrate_refuses_mutations_and_disables_confirm_when_omarchy_owns_limine(self):
+        original = self.store.read_bytes()
+        num = run([str(BOOT / 'aurora-ubootvar'), '--store', str(self.store),
+                   'bootnext-set', 'Limine', r'\EFI\limine\BOOTAA64.EFI'], self.env).stdout.strip()
+        write(self.esp / 'Aurora/limine/state', 'pending\n')
+        write(self.esp / 'Aurora/limine/bootnext', f'{num}\n')
+        menu = write(self.esp / 'limine.conf', 'interface_branding: Omarchy Bootloader\n')
+        uki = write(self.esp / 'EFI/Linux/omarchy_linux-aurora.efi', b'UKI')
+        write(self.root / 'var/lib/omarchy/limine.enabled', '')
+
+        migrate = str(BOOT / 'aurora-limine-migrate')
+        self.assertEqual(run([migrate, '--status'], self.env).stdout, 'omarchy\n')
+        self.assertNotEqual(run([migrate], self.env, check=False).returncode, 0)
+        self.assertNotEqual(run([migrate, '--undo'], self.env, check=False).returncode, 0)
+        self.assertEqual(menu.read_text(), 'interface_branding: Omarchy Bootloader\n')
+        self.assertEqual(uki.read_bytes(), b'UKI')
+
+        # --confirm clears Aurora's BootNext, cleans the ESP dirty bit, disables the confirm unit, and leaves Omarchy's ESP untouched.
+        res = run([migrate, '--confirm'], self.env)
+        self.assertEqual(res.returncode, 0)
+        self.assertFalse((self.esp / 'Aurora/limine/bootnext').exists())
+        self.assertEqual(self.store.read_bytes(), original)
+        self.assertIn('fsck.vfat -a /dev/esp', self.calls())
+        self.assertIn('systemctl disable aurora-limine-confirm.service', self.calls())
+        self.assertEqual(menu.read_text(), 'interface_branding: Omarchy Bootloader\n')
+        self.assertEqual(uki.read_bytes(), b'UKI')
+
+    def test_omarchy_confirm_keeps_marker_on_store_failure_and_disables_unit(self):
+        num = run([str(BOOT / 'aurora-ubootvar'), '--store', str(self.store),
+                   'bootnext-set', 'Limine', r'\EFI\limine\BOOTAA64.EFI'], self.env).stdout.strip()
+        before_store = self.store.read_bytes()
+        pending = write(self.esp / 'Aurora/limine/bootnext', f'{num}\n')
+        write(self.root / 'var/lib/omarchy/limine.enabled', '')
+
+        stub = self.root / 'stub-fail-ubootvar'
+        stub.mkdir()
+        write(stub / 'aurora-ubootvar', '#!/bin/sh\nexit 42\n', 0o755)
+        env = dict(self.env, AURORA_LIMINE_LIB=str(stub))
+
+        res = run([str(BOOT / 'aurora-limine-migrate'), '--confirm'], env, check=False)
+        self.assertEqual(res.returncode, 42)
+        self.assertTrue(pending.exists())
+        self.assertEqual(self.store.read_bytes(), before_store)
+        self.assertIn('systemctl disable aurora-limine-confirm.service', self.calls())
+
+    def test_omarchy_confirm_preserves_reused_owner_bootnext_and_handles_remount_failure(self):
+        # Owner reused option 0002 for their own one-shot while a stale marker remained.
+        num = run([str(BOOT / 'aurora-ubootvar'), '--store', str(self.store),
+                   'bootnext-set', 'OwnerOS', r'\EFI\owner\BOOTAA64.EFI'], self.env).stdout.strip()
+        owner_store = self.store.read_bytes()
+        write(self.esp / 'Aurora/limine/state', 'switched\n')
+        pending = write(self.esp / 'Aurora/limine/bootnext', f'{num}\n')
+        write(self.root / 'var/lib/omarchy/limine.enabled', '')
+        write(self.bin / 'mount', '#!/bin/sh\nexit 33\n', 0o755)
+
+        res = run([str(BOOT / 'aurora-limine-migrate'), '--confirm'], self.env, check=False)
+        self.assertEqual(res.returncode, 0, res.stderr)
+        self.assertFalse(pending.exists())
+        self.assertEqual(self.store.read_bytes(), owner_store)
+        self.assertIn('systemctl disable aurora-limine-confirm.service', self.calls())
 
 
 @unittest.skipUnless(LINUX, 'aurora-limine-update uses GNU stat and df')
@@ -320,6 +409,12 @@ remember_last_entry: no
 
     def test_an_image_build_without_a_devicetree_boots_ukis(self):
         self.ctxr()
+        self.update()
+        self.assertTrue((self.esp / 'Aurora/limine/linux-aurora/linux.efi').is_file())
+        self.assertIn('/Aurora Linux (linux-aurora, UKI)\n  protocol: efi\n', (self.esp / 'limine.conf').read_text())
+
+    def test_macbook_neo_t8140_boots_ukis(self):
+        self.ctxr('apple,j700', 'apple,t8140', 'apple,arm-platform')
         self.update()
         self.assertTrue((self.esp / 'Aurora/limine/linux-aurora/linux.efi').is_file())
         self.assertIn('/Aurora Linux (linux-aurora, UKI)\n  protocol: efi\n', (self.esp / 'limine.conf').read_text())
@@ -665,6 +760,9 @@ class PackageTests(unittest.TestCase):
             self.assertLess(name, '99-aurora-limine.hook')
         hook = (BOOT / 'aurora-limine.hook').read_text()
         self.assertIn('Type = Package\nTarget = limine\n', hook)
+        self.assertIn('Target = usr/share/aura/monitor-free\n', hook)
+        self.assertIn('Target = usr/lib/systemd/boot/efi/linuxaa64.efi.stub\n', hook)
+        self.assertIn('Target = usr/lib/aurora/aurora-limine-*\n', hook)
         self.assertIn('Exec = /usr/lib/aurora/aurora-limine-update\n', hook)
 
     def test_migration_is_opt_in(self):
