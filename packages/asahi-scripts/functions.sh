@@ -20,14 +20,24 @@ warn() {
 }
 
 # Read a valid UUID from a single /chosen device-tree property file, stopping
-# at the first NUL byte and stripping surrounding whitespace.
-aurora_read_dt_uuid_file() {
+# at the first NUL byte and stripping surrounding whitespace only (never
+# embedded whitespace).
+aurora_read_dt_uuid_file() (
+    LC_ALL=C
     prop="$1"
     [ -f "$prop" ] && [ -r "$prop" ] || return 1
-    val="$(tr '\0' '\n' < "$prop" 2>/dev/null | head -n 1 | tr -d ' \t\r\n')"
-    printf '%s\n' "$val" | grep -Eq '^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$' || return 1
+    val="$(tr '\n\0' '\r\n' < "$prop" 2>/dev/null | head -n 1)"
+    val="${val#"${val%%[![:space:]]*}"}"
+    val="${val%"${val##*[![:space:]]}"}"
+    case "$val" in
+        [0-9a-fA-F][0-9a-fA-F][0-9a-fA-F][0-9a-fA-F][0-9a-fA-F][0-9a-fA-F][0-9a-fA-F][0-9a-fA-F]-[0-9a-fA-F][0-9a-fA-F][0-9a-fA-F][0-9a-fA-F]-[0-9a-fA-F][0-9a-fA-F][0-9a-fA-F][0-9a-fA-F]-[0-9a-fA-F][0-9a-fA-F][0-9a-fA-F][0-9a-fA-F]-[0-9a-fA-F][0-9a-fA-F][0-9a-fA-F][0-9a-fA-F][0-9a-fA-F][0-9a-fA-F][0-9a-fA-F][0-9a-fA-F][0-9a-fA-F][0-9a-fA-F][0-9a-fA-F][0-9a-fA-F])
+            ;;
+        *)
+            return 1
+            ;;
+    esac
     printf '%s\n' "$val"
-}
+)
 
 # Prefer aurora,efi-system-partition; LEGACY-ASAHI(2027-02-28): aura builds
 # before the rename write only asahi,efi-system-partition.
