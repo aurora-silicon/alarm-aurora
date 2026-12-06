@@ -1,0 +1,16 @@
+[Unit]
+Description=Swap file and resume target for hibernation
+Documentation=file:///usr/share/doc/aurora-hibernate/README.md
+# aura hands Linux the fixed hibernation layout; without it the kernel offers no hibernation.
+ConditionPathExists=/proc/device-tree/chosen/aura,hibernate-layout
+After=local-fs.target
+# Before the desktop: Plasma and GNOME ask logind at start whether hibernation is offered.
+Before=display-manager.service sleep.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/lib/aurora/aurora-hibernate-setup
+
+[Install]
+WantedBy=multi-user.target

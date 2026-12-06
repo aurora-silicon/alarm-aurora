@@ -1,0 +1,145 @@
+#!/bin/sh
+# aurora-hibernate-audio pre|post: the internal audio across a hibernation (aurora-hibernate-audio.service,
+# which systemd-hibernate, systemd-hybrid-sleep and systemd-suspend-then-hibernate require).
+#
+# A resume from disk starts from a cold boot: the AOP and the speaker amps lose power and come back
+# unconfigured, and the restored kernel probes the AOP again, whose audio child belongs to the sound card.
+# A sound card that is unbound while a file on it is open waits for that file forever, and amps that come
+# back without their speaker protection must not play. So, before the image:
+#   pre:  stop the speaker daemon, stop the users' PipeWire, unload the audio drivers and block them
+#         (/run/modprobe.d) until post. Fails (and the hibernation does not start) when a sound device
+#         stays open or a driver stays loaded.
+#   post: load them again in the boot order, start speakerguardd-v2 and wait until it owns the speakers on
+#         the interface it had before; otherwise unload and block audio again until the next boot (fail closed).
+#         Also puts the battery charge limit back: the SMC starts at 0 after the cold boot.
+# Runs after a refused or failed hibernation too (ExecStopPost). Does nothing on a Mac without these drivers.
+set -u
+state=${AURORA_HIBERNATE_STATE:-/run/aurora-hibernate}
+block=/run/modprobe.d/aurora-hibernate-noaudio.conf
+# Unload order (users first); post loads them again in aurora-late's boot order.
+mods="snd_soc_macaudio snd_soc_aop snd_soc_t8152_aop_audio snd_soc_apple_mca snd_soc_cs42l84 snd_soc_tas2764 apple_admac"
+load_order="apple_admac snd_soc_tas2764 snd_soc_cs42l84 snd_soc_aop snd_soc_t8152_aop_audio snd_soc_apple_mca snd_soc_macaudio"
+
+log() { echo "aurora-hibernate-audio: $*"; }
+loaded() { grep -q "^$1 " /proc/modules; }
+# /proc/asound/cards: " 1 [AppleJ815      ]: macaudio - MacBook Air J815" (the id is padded inside the brackets).
+cards() { awk '/\]: (macaudio|aop_audio) - / {print $1}' /proc/asound/cards 2>/dev/null; }
+speaker_card() { awk '/\]: macaudio - / {print $1; exit}' /proc/asound/cards 2>/dev/null; }
+iface() {
+  c=$(speaker_card); [ -n "$c" ] || return 0
+  amixer -c "$c" cget name='Speaker Protection Interface' 2>/dev/null | sed -n 's/^.*: values=//p'
+}
+holders() {
+  for n in $(cards); do fuser /dev/snd/controlC"$n" /dev/snd/pcmC"$n"D* 2>/dev/null; done |
+    tr -c '0-9' '\n' | grep -E '^[0-9]+$' | sort -u
+}
+wait_closed() { w=0; while [ -n "$(holders)" ] && [ "$w" -lt "$1" ]; do sleep 1; w=$((w + 1)); done; [ -z "$(holders)" ]; }
+block() { mkdir -p "${block%/*}"; for m in $mods; do echo "install $m /bin/false"; done > "$block"; }
+unload() {
+  left=""; for m in $mods; do loaded "$m" && left="$left $m"; done
+  pass=0
+  while [ -n "$left" ] && [ $pass -lt 4 ]; do
+    next=""; for m in $left; do modprobe -r "$m" 2>/dev/null && echo "$m" >> "$state/unloaded" || next="$next $m"; done
+    [ "$next" = "$left" ] && break
+    left=$next; pass=$((pass + 1))
+  done
+  [ -z "$left" ] || { log "still loaded:$left"; return 1; }
+}
+pw_start() {
+  for u in $(cat "$state/pipewire" 2>/dev/null); do
+    systemctl --user -M "$u@" start pipewire.socket pipewire-pulse.socket wireplumber.service 2>/dev/null &&
+      log "started $u's PipeWire again"
+  done
+}
+off_again() {
+  log "$1: audio stays off until the next boot"
+  [ -n "$unit" ] && systemctl stop "$unit" 2>/dev/null
+  unload || log "audio drivers still loaded: power the Mac off before playing any sound"
+  block
+}
+
+battery=""
+for b in /sys/class/power_supply/*; do [ "$(cat "$b/type" 2>/dev/null)" = Battery ] && { battery=$b; break; }; done
+
+case "${1:-}" in
+pre)
+  rm -rf "$state"; mkdir -p "$state"
+  if [ -n "$battery" ]; then
+    cat "$battery/charge_control_end_threshold" > "$state/charge_end" 2>/dev/null
+    sed -n 's/.*\[\([^]]*\)\].*/\1/p' "$battery/charge_behaviour" > "$state/charge_behaviour" 2>/dev/null
+  fi
+  any=0; for m in $mods; do loaded "$m" && any=1; done
+  [ "$any" = 1 ] || { log "no internal audio drivers loaded: nothing to do"; exit 0; }
+  unit=""
+  for u in speakerguardd-v2.service speakersafetyd.service; do
+    systemctl is-active -q "$u" && { unit=$u; break; }
+  done
+  echo "$unit" > "$state/unit"; iface > "$state/iface"
+  [ -n "$unit" ] && systemctl stop "$unit"
+  if ! wait_closed 10; then
+    for p in $(holders); do
+      u=$(stat -c %U /proc/"$p" 2>/dev/null)
+      [ -n "$u" ] && [ "$u" != root ] && echo "$u"
+    done | sort -u > "$state/pipewire"
+    for u in $(cat "$state/pipewire"); do
+      systemctl --user -M "$u@" stop wireplumber.service pipewire-pulse.socket pipewire-pulse.service \
+        pipewire.socket pipewire.service 2>/dev/null && log "stopped $u's PipeWire"
+    done
+    if ! wait_closed 10; then
+      for p in $(holders); do log "sound device still open by $(cat /proc/"$p"/comm 2>/dev/null) [$p]"; done
+      log "not hibernating: a sound card is never unloaded while open"
+      exit 1
+    fi
+  fi
+  block
+  unload || { log "not hibernating: an audio driver stayed loaded"; exit 1; }
+  log "audio unloaded ($(tr '\n' ' ' < "$state/unloaded")) and blocked; ${unit:-no speaker daemon} stopped"
+  ;;
+post)
+  [ -d "$state" ] || exit 0
+  if [ -n "$battery" ] && [ -s "$state/charge_end" ]; then
+    end=$(cat "$state/charge_end"); beh=$(cat "$state/charge_behaviour" 2>/dev/null)
+    [ "$(cat "$battery/charge_control_end_threshold" 2>/dev/null)" = "$end" ] ||
+      echo "$end" > "$battery/charge_control_end_threshold" || log "could not put the charge limit back ($end %)"
+    [ -z "$beh" ] || grep -q "\[$beh\]" "$battery/charge_behaviour" 2>/dev/null ||
+      echo "$beh" > "$battery/charge_behaviour" || log "could not put the charge behaviour back ($beh)"
+  fi
+  [ -f "$state/unit" ] || exit 0
+  unit=$(cat "$state/unit"); was=$(cat "$state/iface" 2>/dev/null)
+  if [ ! -s "$state/unloaded" ]; then
+    # Nothing was unloaded (refused before that): the daemon only needs to start again.
+    rm -f "$block"
+    [ -n "$unit" ] && { systemctl reset-failed "$unit" 2>/dev/null; systemctl start --no-block "$unit"; }
+    pw_start; exit 0
+  fi
+  if [ "$unit" != speakerguardd-v2.service ]; then
+    log "${unit:-no speaker daemon} ran before the hibernation (a reload is proven with speakerguardd-v2 only): audio stays off until the next boot"
+    pw_start; exit 0
+  fi
+  for m in aop i2c_pasemi_platform; do
+    loaded "$m" || { off_again "$m is not loaded"; pw_start; exit 0; }
+  done
+  rm -f "$block"
+  for m in $load_order; do
+    grep -qx "$m" "$state/unloaded" && { modprobe "$m" || log "modprobe $m failed"; }
+  done
+  w=0; while [ -z "$(iface)" ] && [ $w -lt 20 ]; do sleep 1; w=$((w + 1)); done
+  if [ -z "$(iface)" ]; then off_again "no speaker card 20 s after the reload"; pw_start; exit 0; fi
+  systemctl reset-failed "$unit" 2>/dev/null
+  systemctl start --no-block "$unit"
+  w=0
+  while [ $w -lt 60 ]; do
+    systemctl is-active -q "$unit" && [ "$(iface)" = "$was" ] && break
+    systemctl is-failed -q "$unit" && break
+    sleep 1; w=$((w + 1))
+  done
+  if systemctl is-active -q "$unit" && [ "$(iface)" = "$was" ]; then
+    log "audio back: $unit active after $w s on interface $was"
+  else
+    off_again "$unit $(systemctl is-active "$unit") after $w s, interface $(iface) (was $was)"
+  fi
+  pw_start
+  ;;
+*) echo "usage: $0 pre|post" >&2; exit 2 ;;
+esac
+exit 0

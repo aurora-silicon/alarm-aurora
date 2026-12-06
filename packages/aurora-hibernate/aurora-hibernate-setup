@@ -1,0 +1,108 @@
+#!/bin/bash
+# aurora-hibernate-setup: give hibernation a swap file and a resume target on a Mac whose boot loader
+# hands Linux the fixed hibernation layout (aura publishes /chosen/aura,hibernate-layout; the kernel then
+# offers "disk" in /sys/power/state). Runs at every boot (aurora-hibernate-setup.service):
+#   1. makes SWAP_FILE once (btrfs, its own subvolume, NOCOW, starting on a kernel page) and turns it on;
+#   2. points /sys/power/resume and resume_offset at it, so logind offers hibernation (no EFI variables
+#      on these Macs, so logind needs resume= set: CanHibernate is "na" without it);
+#   3. keeps resume=UUID=<root> resume_offset=<pages> in /etc/default/grub.d/60-aurora-hibernate.cfg, so
+#      systemd-hibernate-resume in the initramfs finds the image, and refreshes Limine or GRUB when it changes.
+# Does nothing on a Mac without the layout. Settings: /etc/aurora-hibernate.conf.
+set -uo pipefail
+
+conf=${AURORA_HIBERNATE_CONF:-/etc/aurora-hibernate.conf}
+dt=${AURORA_HIBERNATE_DT:-/proc/device-tree}
+power=${AURORA_HIBERNATE_POWER:-/sys/power}
+dropin=${AURORA_HIBERNATE_DROPIN:-/etc/default/grub.d/60-aurora-hibernate.cfg}
+limine_update=${AURORA_HIBERNATE_LIMINE_UPDATE:-/usr/lib/aurora/aurora-limine-update}
+grub_cfg=${AURORA_HIBERNATE_GRUB_CFG:-/boot/grub/grub.cfg}
+
+HIBERNATE=auto
+SWAP_FILE=/var/swap/hibernate
+SWAP_SIZE_GIB=auto
+MIN_FREE_GIB=8
+# shellcheck disable=SC1090
+[[ -r $conf ]] && . "$conf"
+
+log() { echo "aurora-hibernate: $*"; }
+
+[[ $HIBERNATE != no ]] || { log "HIBERNATE=no in $conf: nothing set up"; exit 0; }
+[[ -e $dt/chosen/aura,hibernate-layout ]] || exit 0
+grep -qw disk "$power/state" 2>/dev/null || { log "the kernel offers no hibernation (no 'disk' in $power/state)"; exit 0; }
+
+# The kernel's page size: the swap header and resume_offset count in it. Not getconf alone: a process tree
+# run with 4K user pages (user4k) on the 16K kernel sees 4096 there. The default huge page is a PMD, which
+# tells the kernel page in every process.
+kernel_page_size() {
+  case "$(awk '/^Hugepagesize:/ {print $2}' /proc/meminfo 2>/dev/null)" in
+    2048) echo 4096 ;; 32768) echo 16384 ;; 524288) echo 65536 ;; *) getconf PAGESIZE ;;
+  esac
+}
+physical_start() { btrfs inspect-internal map-swapfile "$1" 2>/dev/null | awk '/^Physical start:/ {print $3}'; }
+
+page=$(kernel_page_size)
+dir=${SWAP_FILE%/*}
+
+if [[ ! -f $SWAP_FILE ]]; then
+  parent=$dir; while [[ ! -d $parent ]]; do parent=${parent%/*}; done
+  [[ $(findmnt -n -o FSTYPE -T "${parent:-/}") == btrfs ]] || { log "${parent:-/} is not btrfs: make a swap partition or file and set resume= by hand"; exit 0; }
+  if [[ $SWAP_SIZE_GIB == auto ]]; then
+    # Half the memory: the kernel shrinks the image to 2/5 of it (image_size) before writing.
+    mem_kib=$(awk '/^MemTotal:/ {print $2}' /proc/meminfo)
+    SWAP_SIZE_GIB=$(( (mem_kib + 2 * 1048576 - 1) / (2 * 1048576) ))
+  fi
+  [[ $SWAP_SIZE_GIB =~ ^[1-9][0-9]*$ ]] || { log "SWAP_SIZE_GIB=$SWAP_SIZE_GIB is not a size in GiB"; exit 1; }
+  avail_gib=$(( $(findmnt -n -b -o AVAIL -T "$parent") / 1073741824 ))
+  if (( avail_gib < SWAP_SIZE_GIB + MIN_FREE_GIB )); then
+    log "only $avail_gib GiB free: a $SWAP_SIZE_GIB GiB swap file needs $((SWAP_SIZE_GIB + MIN_FREE_GIB)) GiB (MIN_FREE_GIB=$MIN_FREE_GIB); no hibernation"
+    exit 0
+  fi
+  # Its own subvolume, so snapshots of the root leave it out.
+  [[ -d $dir ]] || btrfs subvolume create "$dir" >/dev/null || exit 1
+  chmod 700 "$dir"
+  # The swap area must start on a kernel page: the kernel reads the header at resume_offset pages, and
+  # btrfs allocates in 4K sectors. A file that lands mid-page is made again behind a NOCOW pad that takes
+  # up the gap (the pad is deleted afterwards; the file keeps its extents).
+  pad=$dir/.aurora-hibernate-pad
+  rm -f "$pad"
+  for try in 1 2 3 4 5 6; do
+    btrfs filesystem mkswapfile --pagesize "$page" --size "${SWAP_SIZE_GIB}g" "$SWAP_FILE" >/dev/null || { rm -f "$pad"; exit 1; }
+    phys=$(physical_start "$SWAP_FILE")
+    [[ -n $phys ]] && (( phys % page == 0 )) && break
+    rm -f "$SWAP_FILE"; sync
+    (( try < 6 )) || { rm -f "$pad"; log "could not place $SWAP_FILE on a page boundary"; exit 1; }
+    touch "$pad"; chattr +C "$pad"
+    fallocate -l $(( $(stat -c %s "$pad") + 268435456 + (page - ${phys:-0} % page) % page )) "$pad" || { rm -f "$pad"; exit 1; }
+    sync
+  done
+  rm -f "$pad"
+  log "made $SWAP_FILE ($SWAP_SIZE_GIB GiB)"
+fi
+
+swaps=$(swapon --show=NAME --noheadings)
+if ! grep -qxF "$SWAP_FILE" <<<"$swaps"; then
+  # A file that still holds an image (a resume that did not happen) is refused: make it a plain swap again.
+  swapon "$SWAP_FILE" 2>/dev/null || { mkswap -p "$page" "$SWAP_FILE" >/dev/null && swapon "$SWAP_FILE"; } || exit 1
+fi
+
+phys=$(physical_start "$SWAP_FILE")
+[[ -n $phys ]] || { log "btrfs inspect-internal map-swapfile failed on $SWAP_FILE"; exit 1; }
+(( phys % page == 0 )) || { log "$SWAP_FILE starts $((phys % page)) bytes into a page: delete it and start this unit again"; exit 1; }
+offset=$(( phys / page ))
+source=$(findmnt -n -o SOURCE -T "$SWAP_FILE"); source=${source%%\[*}
+uuid=$(findmnt -n -o UUID -T "$SWAP_FILE")
+devno=$(cat "/sys/class/block/${source##*/}/dev" 2>/dev/null) || { log "no block device for $source"; exit 1; }
+
+# The swap is on, so the kernel finds no image behind this (it refuses a swap area in use).
+echo "$offset" > "$power/resume_offset" && echo "$devno" > "$power/resume" || exit 1
+log "resume from $source ($devno) at page $offset"
+
+want="GRUB_CMDLINE_LINUX=\"\${GRUB_CMDLINE_LINUX:+\$GRUB_CMDLINE_LINUX }resume=UUID=$uuid resume_offset=$offset\""
+if [[ "$(grep -v '^#' "$dropin" 2>/dev/null)" != "$want" ]]; then
+  mkdir -p "${dropin%/*}"
+  printf '# Written by aurora-hibernate-setup: the swap file hibernation writes its image to.\n%s\n' "$want" > "$dropin"
+  log "kernel command line: resume=UUID=$uuid resume_offset=$offset"
+  [[ -x $limine_update ]] && "$limine_update"
+  [[ -f $grub_cfg && -x /usr/bin/grub-mkconfig ]] && grub-mkconfig -o "$grub_cfg" >/dev/null 2>&1
+fi
+exit 0
