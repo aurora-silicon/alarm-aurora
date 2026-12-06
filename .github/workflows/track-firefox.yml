@@ -120,11 +120,16 @@ jobs:
             fi
             # Same ALARM commit, different import (the importer or Aurora's
             # patches changed since): move the proposal forward to this import.
+            # Bring main into the proposal first: its build checks every
+            # package against the published versions, so a proposal left on an
+            # old main fails on packages main has bumped since.
             import=$(mktemp -d)
             cp -a packages/firefox/. "$import"
             git reset -q --hard
             git clean -fdq packages/firefox
+            main=$(git rev-parse HEAD)
             git switch -q --detach "origin/$branch"
+            git merge -q --no-edit -X theirs "$main" -m "Merge main into $branch"
             git rm -rq packages/firefox
             mkdir -p packages/firefox
             cp -a "$import"/. packages/firefox
