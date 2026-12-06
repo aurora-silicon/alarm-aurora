@@ -1,6 +1,6 @@
 pkgname=aurora-boot
 pkgver=20261018
-pkgrel=26
+pkgrel=31
 pkgdesc='Aurora Alarm boot integration'
 arch=('any')
 license=('MIT')
@@ -11,7 +11,7 @@ sha256sums=('9e0d1f9c7f1410ab2d84dce18e4fa4b5b5fc025b778bd567da6e617e7fc5c69a'
             'd1abff109369303df4e5ead2977d2642e0c13ce8a43a8841b97f9625aed6b59c'
             '7390bb98858ef1a2634bd846bb760b1d7fdfa43c089a5e6e4395f32c3a739a68'
             '92eddf89ceab1c399a7601d16571d6b22f515b6a7148fd25300dcdb9f4ea6ec2'
-            '83c9f4a85658401161aa860544cbf4e4ddeb2e26c0759e2605dc775774d41d2d'
+            '9f53c71e017a7771f1d5d82c1d2f6a8d37f8ec4450c43be25e61eb7f6518dd79'
             'c76ddae94811c2b1f55be9a0ec1622c9c66496b929de322e0ea45628f714a710'
             '911b9dc0799ba4e578552d2ce3ead2621e2f805c218ae2897bc01ace08a9bdb8'
             '2f5340c4fcdba96be0e7d3df9089f054b799400f032656de8fcaad483f0a9e56'
@@ -20,20 +20,23 @@ sha256sums=('9e0d1f9c7f1410ab2d84dce18e4fa4b5b5fc025b778bd567da6e617e7fc5c69a'
             '97c44e78ac06ae3610ce102b4966ae636073e15ffb4723a7ffbe257a4abb947c'
             'c25b8ced2773f7d129d35ef24092355f65fdacb7beed5b29b253638b30dcbb7b'
             'c9c484403313cec79d278d4f2dff226fc876856924fb2c6aa75078b2e8cb3d74'
-            '1b50f992e7a6a0c7ddb15ec0f60d6182b29fad8d15b198b00ea44785a56ffd55'
+            '0083299b672fcb4942dbe7a1e87938fbf32e0980299e3e0cb2c38276169220ac'
             'a1e727c7b6be0c16dbbefcfe119df2b4b1f25bfcbde0bbe61cd56c560159f43f'
-            '17ae053a7cf3d3bdd4258183767fe80b7e1e62253dc98bd5533bd8b9791c2f16'
-            '5e6e0f4401e04676f2083f95aa40145395edaf2c5e23817b78ec2f673c03954f'
+            '12ad26e21150696d41f693c3f9a7a3baf3dbb51604dcacf3159f3183d000daa7'
+            'fd6b7efa3416a6d79613eb080a323a5709bba262fc40bc5af79e68990d7ede78'
             'adb42efe4e324a1e93d558fdc34fed4b2300ff47857f850940ddcedffade6847'
-            'e8f92a5df94c14caec5586fa32635869fed1d7bc49aa3ef731c755e9a28fda51'
+            '673a5428723e85f492ed01a8c6b0b3429834bf3dcd03eec635ba2ecafb3b23ae'
             '67485bed74cc405250e4e51584ed64726afea9002162516df1397cb71b9e3eae'
-            '1cbc126a14bd30a8957082cf67552a70b61bdb1bba28f3521aaf1a7f5f79d967'
+            '055a09f4de9319bfb77b5cc0b752f2bd972520785aeacf13cb8725220cb5a523'
             'f616604c4f5f6f1951867fbf3cccf342dce831254432557b1f4ef074c316b170'
-            'c1e04a1240f41bc8948c836dca7d0cd65ffd0c0440f2886b7d84c8a2231c7f0c')
+            'f8e12c35e54effc684f4004ead1c1f42fb683b15bc22ff3dba0bd5d7530be506')
 package() {
   # T6050 boots without arm64.nomte (45-aurora-mte.cfg): aura 1.0.0b13 reserves the MTE tag
   # storage, and linux-aurora 7.3.0.aurora1-37 keeps MTE off on an Apple SoC that reserves none.
-  depends=('mkinitcpio' 'limine' 'python' 'asahi-scripts' 'aura>=1.0.0b13' 'linux-aurora>=7.3.0.aurora1-37' 'uboot-aurora' 'aurora-firmware' 'aurora-firstboot' 'aurora-power-budget' 'aurora-neo-platform-config' 'aurora-m5-platform-config' 'aurora-audio>=4.1.aurora2-19' 'aurora-keyring' 'asahi-alarm-keyring')
+  # bolt authorizes USB4 and Thunderbolt devices, whose PCIe tunnels the kernel
+  # builds only on that authorization (the domain's security level is user).
+  # Plasma and GNOME pull it in; this brings it to minimal installs too.
+  depends=('mkinitcpio' 'limine' 'binutils' 'systemd' 'python' 'dosfstools' 'asahi-scripts' 'aura>=1.0.0b13' 'linux-aurora>=7.3.0.aurora1-37' 'uboot-aurora' 'aurora-firmware' 'aurora-firstboot' 'aurora-power-budget' 'aurora-neo-platform-config' 'aurora-m5-platform-config' 'aurora-audio>=4.1.aurora2-19' 'aurora-keyring' 'asahi-alarm-keyring' 'bolt')
   optdepends=('grub: fallback bootloader on systems that have not migrated to Limine')
   install -Dm644 90-aurora.conf "$pkgdir/etc/mkinitcpio.conf.d/90-aurora.conf"
   install -Dm644 aurora-usb4.install "$pkgdir/usr/lib/initcpio/install/aurora-usb4"
