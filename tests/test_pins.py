@@ -17,6 +17,17 @@ class PinTests(unittest.TestCase):
         self.assertIn(pins['aurora-firstboot']['commit'], firstboot)
         self.assertIn(pins['aurora-firstboot']['sha256'], firstboot)
         self.assertRegex(firstboot, rf"(?m)^pkgver={re.escape(pins['aurora-firstboot']['version'])}$")
+    def test_avd_vaapi_driver_builds_from_the_aurora_fork(self):
+        # alarm-aurora#568: fixes merged in aurora-silicon/libva-v4l2_request
+        # only reach users when the package builds from that fork.
+        pin = json.loads((ROOT / 'sources.json').read_text())['libva-v4l2-request-avd']
+        self.assertEqual(pin['repository'], 'https://github.com/aurora-silicon/libva-v4l2_request')
+        self.assertTrue(pin['source_url'].startswith('https://codeload.github.com/aurora-silicon/libva-v4l2_request/'))
+        recipe = (ROOT / 'packages/libva-v4l2-request-avd/PKGBUILD').read_text()
+        self.assertIn(f"_commit={pin['commit']}", recipe)
+        self.assertIn(pin['sha256'], recipe)
+        self.assertIn('codeload.github.com/aurora-silicon/libva-v4l2_request/', recipe)
+        self.assertNotIn('codeload.github.com/omacom/', recipe)
     def test_kernel_depends_on_the_avd_firmware_that_fits_the_t8122_sram_window(self):
         # linux#2586 maps the T8122 (M3) CM3 SRAM at +0x90000, which only the
         # 64 KiB v4 image of avd-fw ea8ae7c8 (0.1.aurora4) fits; the older
