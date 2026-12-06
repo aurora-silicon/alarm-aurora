@@ -174,7 +174,7 @@ jobs:
             mkdir -p packages/firefox
             cp -a "$IMPORT_DIR"/. packages/firefox
             git add -A packages/firefox
-            git commit -q -m "firefox: refresh the ALARM Firefox $version import" \
+            git diff --cached --quiet || git commit -q -m "firefox: refresh the ALARM Firefox $version import" \
               -m "archlinuxarm/PKGBUILDs extra/firefox at $upstream, imported again by the current scripts/import-alarm-firefox.py."
             act git push origin "HEAD:refs/heads/$branch"
             act gh workflow run packages.yml --repo "$REPOSITORY" --ref "$branch" -f packages=firefox
