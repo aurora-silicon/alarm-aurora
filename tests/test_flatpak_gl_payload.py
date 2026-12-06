@@ -151,3 +151,13 @@ class RepositoryValidationTests(PayloadValidationTests):
         shutil.rmtree(self.repo / '25.08/files')
         with self.assertRaises(FileNotFoundError):
             self.validate_repo()
+
+    def test_mismatched_branch_icd_names_are_rejected(self):
+        b26 = self.repo / '26.08/files'
+        (b26 / 'lib/libvulkan_asahi.so').rename(b26 / 'lib/libvulkan_aurora.so')
+        (b26 / 'vulkan/icd.d/asahi_icd.aarch64.json').unlink()
+        (b26 / 'vulkan/icd.d/aurora_icd.aarch64.json').write_text(json.dumps(
+            {'ICD': {'library_path': '/usr/lib/aarch64-linux-gnu/GL/aurora/lib/libvulkan_aurora.so'}}))
+        (b26 / 'share/drirc.d/00-hk-defaults.conf').rename(b26 / 'share/drirc.d/00-borealis-defaults.conf')
+        with self.assertRaisesRegex(ValueError, 'disagree on the Vulkan ICD name'):
+            self.validate_repo()

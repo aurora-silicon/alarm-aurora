@@ -20,6 +20,7 @@ GL = '/usr/lib/aarch64-linux-gnu/GL'
 OWNED = (
     f'VK_DRIVER_FILES={GL}/vulkan/icd.d/asahi_icd.aarch64.json:{GL}/vulkan/icd.d/lvp_icd.aarch64.json',
     f'VK_DRIVER_FILES={GL}/vulkan/icd.d/aurora_icd.aarch64.json:{GL}/vulkan/icd.d/lvp_icd.aarch64.json',
+    f'VK_DRIVER_FILES={GL}/aurora/vulkan/icd.d/aurora_icd.aarch64.json:{GL}/aurora/vulkan/icd.d/asahi_icd.aarch64.json:{GL}/vulkan/icd.d/lvp_icd.aarch64.json',
     f'__EGL_VENDOR_LIBRARY_FILENAMES={GL}/glvnd/egl_vendor.d/50_mesa.json',
     f'LIBGL_DRIVERS_PATH={GL}/lib/dri',
 )
