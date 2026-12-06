@@ -17,6 +17,17 @@ class PinTests(unittest.TestCase):
         self.assertIn(pins['aurora-firstboot']['commit'], firstboot)
         self.assertIn(pins['aurora-firstboot']['sha256'], firstboot)
         self.assertRegex(firstboot, rf"(?m)^pkgver={re.escape(pins['aurora-firstboot']['version'])}$")
+    def test_avd_vaapi_driver_builds_from_the_aurora_fork(self):
+        # alarm-aurora#568: fixes merged in aurora-silicon/libva-v4l2_request
+        # only reach users when the package builds from that fork.
+        pin = json.loads((ROOT / 'sources.json').read_text())['libva-v4l2-request-avd']
+        self.assertEqual(pin['repository'], 'https://github.com/aurora-silicon/libva-v4l2_request')
+        self.assertTrue(pin['source_url'].startswith('https://codeload.github.com/aurora-silicon/libva-v4l2_request/'))
+        recipe = (ROOT / 'packages/libva-v4l2-request-avd/PKGBUILD').read_text()
+        self.assertIn(f"_commit={pin['commit']}", recipe)
+        self.assertIn(pin['sha256'], recipe)
+        self.assertIn('codeload.github.com/aurora-silicon/libva-v4l2_request/', recipe)
+        self.assertNotIn('codeload.github.com/omacom/', recipe)
     def test_kernel_depends_on_the_avd_firmware_that_fits_the_t8122_sram_window(self):
         # linux#2586 maps the T8122 (M3) CM3 SRAM at +0x90000, which only the
         # 64 KiB v4 image of avd-fw ea8ae7c8 (0.1.aurora4) fits; the older
@@ -63,14 +74,18 @@ class PinTests(unittest.TestCase):
         for name in ('speakersafetyd', 'speakersafetyd-aurora-profiles', 'speakerguardd'):
             self.assertFalse((ROOT / 'packages' / name).exists(), name)
             self.assertNotIn(name, json.loads((ROOT / 'sources.json').read_text()))
-        audio = (ROOT / 'packages/aurora-audio/PKGBUILD').read_text()
-        deps = re.search(r"(?ms)^\s*depends=\((.*?)\)", audio.split('package() {', 1)[1]).group(1).split()
+        recipe = (ROOT / 'packages/aurora-audio/PKGBUILD').read_text()
+        self.assertRegex(recipe, r"(?m)^pkgname=\('aurora-audio' 'aurora-audio-legacy-speakers'\)$")
+        audio = recipe.split('\npackage_aurora-audio() {\n', 1)[1].split('\n}\n', 1)[0]
+        legacy = recipe.split('\npackage_aurora-audio-legacy-speakers() {\n', 1)[1].split('\n}\n', 1)[0]
+        deps = re.search(r"(?ms)^\s*depends=\((.*?)\)", audio).group(1).split()
         self.assertIn("'speakerguardd-v2>=1.0.0alpha.2-13'", deps)
         self.assertIn("'aurora-speaker-upgrade>=0.1-0.29'", deps)
+        self.assertIn("'rtkit'", deps)
         self.assertNotIn("'speakersafetyd'", deps)
         self.assertNotIn("'speakerguardd'", deps)
-        conflicts = re.search(r"(?ms)^conflicts=\((.*?)\)", audio).group(1).split()
-        replaces = re.search(r"(?ms)^replaces=\((.*?)\)", audio).group(1).split()
+        conflicts = re.search(r"(?ms)^\s*conflicts=\((.*?)\)", audio).group(1).split()
+        replaces = re.search(r"(?ms)^\s*replaces=\((.*?)\)", audio).group(1).split()
         for name in ("'speakerguardd<0.2'", "'asahi-audio-aurora'", "'speakerguardd-v2<=1.0.0alpha.1-25'"):
             self.assertIn(name, replaces)
         for name in ("'speakerguardd<0.2'", "'asahi-audio-aurora'", "'speakerguardd-v2<=1.0.0alpha.1-25'"):
@@ -84,14 +99,24 @@ class PinTests(unittest.TestCase):
         self.assertNotIn("'speakersafetyd<2.0.1-2'", replaces)
         self.assertFalse([n for n in conflicts if 'speakersafetyd' in n], conflicts)
         self.assertFalse([n for n in replaces if n.strip("'") in ('speakersafetyd', 'speakersafetyd-aurora-profiles')], replaces)
-        self.assertIn("'asahi-audio'", re.search(r"(?ms)^conflicts=\((.*?)\)", audio).group(1).split())
+        self.assertIn("'asahi-audio'", conflicts)
         # A v2 build at that floor exists in this tree.
         self.assertGreaterEqual(updatelib.alpm_vercmp(
             '1.0.0alpha.2-' + re.search(r'(?m)^pkgrel=(\S+)$', text).group(1), '1.0.0alpha.2-13'), 0)
-        # The Asahi speaker graphs are not restored or installed for any Mac.
-        self.assertNotIn('0001-restore-legacy-speaker-graphs.patch', audio)
-        self.assertIn('0001-install-no-speaker-graphs.patch', audio)
-        self.assertIn('99-aurora-speaker-irq.conf', audio)
+        # aurora-audio installs no Asahi speaker graph for any Mac.
+        self.assertNotIn('0001-restore-legacy-speaker-graphs.patch', recipe)
+        self.assertIn('0001-install-no-speaker-graphs.patch', recipe)
+        self.assertIn('99-aurora-speaker-irq.conf', recipe)
+        # The Asahi speaker DSP of the speakersafetyd user opt-out is opt-in:
+        # no group, no replaces/provides, nothing depends on it, and check()
+        # keeps it out of wireplumber.conf.d (aurora-speaker-stack links it).
+        self.assertNotRegex(legacy, r'(?m)^\s*(groups|replaces|provides|conflicts|install)=')
+        self.assertNotRegex(recipe.split('\nprepare() {', 1)[0], r'(?m)^(groups|replaces|provides|conflicts|install|backup)=')
+        self.assertIn('"aurora-audio=$pkgver-$pkgrel"', legacy)
+        self.assertIn("-path '*/wireplumber.conf.d/*'", recipe)
+        for pkg in (ROOT / 'packages').glob('*/PKGBUILD'):
+            for m in re.finditer(r"(?ms)^\s*(?:make)?depends=\((.*?)\)", pkg.read_text()):
+                self.assertNotIn('aurora-audio-legacy-speakers', m.group(1), pkg)
         # User opt-out tool, docs, and upgrade migration hook.
         self.assertIn('install=aurora-audio.install', audio)
         self.assertIn('aurora-speaker-stack', audio)

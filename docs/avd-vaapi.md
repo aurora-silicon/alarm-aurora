@@ -1,8 +1,9 @@
 # AVD VA-API driver
 
 `libva-v4l2-request-avd` packages commit
-`4f60c51f7841dd74bb61c94a4ad31e630bbdab01` from the public
-`omacom/libva-v4l2_request` `avd-fixes` branch. It installs:
+`4781759f430c2ee523b9395ce697743793bd78f9` from the `avd-fixes` branch of
+Aurora's fork, `aurora-silicon/libva-v4l2_request`. Driver fixes land in that
+fork first, so the package is pinned to its commits. It installs:
 
 ```text
 /usr/lib/dri/v4l2_request_drv_video.so

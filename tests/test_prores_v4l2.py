@@ -43,8 +43,8 @@ class ProResV4l2Tests(unittest.TestCase):
     def test_ffmpeg_requires_v4l2_mem2mem_and_replaces_alarm(self):
         text = (ROOT / 'packages/ffmpeg/PKGBUILD').read_text()
         self.assertIn('    --enable-v4l2-m2m \\\n', text)
-        # ALARM's 2:9.0.2-5; the Aurora pkgrel sorts above it.
-        self.assertEqual(recipe('ffmpeg', 'echo "$epoch:$pkgver-$pkgrel"').strip(), '2:9.0.2-5.1')
+        # ALARM's 2:9.1-2; the Aurora pkgrel sorts above it.
+        self.assertEqual(recipe('ffmpeg', 'echo "$epoch:$pkgver-$pkgrel"').strip(), '2:9.1-2.1')
 
     def test_gst_plugins_good_installs_with_alarms_gstreamer_rebuilds(self):
         depends = recipe('gst-plugins-good', 'printf "%s\\n" "${depends[@]}"').split()

@@ -157,6 +157,50 @@ class ParityTests(unittest.TestCase):
         self.assertIn('install -Dm644 90-aurora-reboot-watchdog.conf '
                       '"$pkgdir/usr/lib/systemd/system.conf.d/90-aurora-reboot-watchdog.conf"', recipe)
 
+    def test_oomd_protects_compositor_from_app_slice_memory_hogs(self):
+        # Match Fedora's oomd thresholds (80%/20s) without MemoryHigh=, protect
+        # session.slice via MemoryMin/MemoryLow, enable systemd-oomd, and sort
+        # ahead of Omarchy's 10-oomd.conf and /etc/systemd/oomd.conf.d/10-omarchy.conf.
+        directory = ROOT / 'packages' / 'aurora-system-fixes'
+        conf = (directory / '10-aurora-oomd.conf').read_text()
+        self.assertIn('[Slice]', conf.splitlines())
+        self.assertNotRegex(conf, r'(?m)^\s*MemoryHigh=')
+        self.assertNotRegex(conf, r'(?m)^\s*ManagedOOMMemoryPressureLimit=')
+        self.assertIn('ManagedOOMMemoryPressure=kill', conf.splitlines())
+        self.assertIn('ManagedOOMSwap=kill', conf.splitlines())
+        self.assertLess('10-aurora-oomd.conf', '10-oomd.conf')
+        defaults = (directory / '10-aurora-oomd-defaults.conf').read_text()
+        self.assertIn('[OOM]', defaults.splitlines())
+        self.assertIn('DefaultMemoryPressureLimit=80%', defaults.splitlines())
+        self.assertIn('DefaultMemoryPressureDurationSec=20s', defaults.splitlines())
+        self.assertLess('10-aurora-oomd-defaults.conf', '10-omarchy.conf')
+        user_protect = (directory / '50-aurora-user-slice-protect.conf').read_text()
+        self.assertIn('[Slice]', user_protect.splitlines())
+        self.assertIn('MemoryMin=256M', user_protect.splitlines())
+        self.assertIn('MemoryLow=512M', user_protect.splitlines())
+        svc_protect = (directory / '50-aurora-session-protect-user-service.conf').read_text()
+        self.assertIn('[Service]', svc_protect.splitlines())
+        self.assertIn('MemoryMin=256M', svc_protect.splitlines())
+        self.assertIn('MemoryLow=512M', svc_protect.splitlines())
+        sess_protect = (directory / '50-aurora-session-protect.conf').read_text()
+        self.assertIn('[Slice]', sess_protect.splitlines())
+        self.assertIn('MemoryMin=256M', sess_protect.splitlines())
+        self.assertIn('MemoryLow=512M', sess_protect.splitlines())
+        self.assertIn('ManagedOOMMemoryPressure=auto', sess_protect.splitlines())
+        self.assertIn('ManagedOOMSwap=auto', sess_protect.splitlines())
+        recipe = (directory / 'PKGBUILD').read_text()
+        for src, dst in (
+            ('10-aurora-oomd.conf', '"$pkgdir/usr/lib/systemd/user/app.slice.d/10-aurora-oomd.conf"'),
+            ('10-aurora-oomd-defaults.conf', '"$pkgdir/usr/lib/systemd/oomd.conf.d/10-aurora-oomd-defaults.conf"'),
+            ('50-aurora-user-slice-protect.conf', '"$pkgdir/usr/lib/systemd/system/user.slice.d/50-aurora-session-protect.conf"'),
+            ('50-aurora-user-slice-protect.conf', '"$pkgdir/usr/lib/systemd/system/user-.slice.d/50-aurora-session-protect.conf"'),
+            ('50-aurora-session-protect-user-service.conf', '"$pkgdir/usr/lib/systemd/system/user@.service.d/50-aurora-session-protect.conf"'),
+            ('50-aurora-session-protect.conf', '"$pkgdir/usr/lib/systemd/user/session.slice.d/50-aurora-session-protect.conf"'),
+        ):
+            self.assertIn(f'install -Dm644 {src} {dst}', recipe)
+        self.assertIn('multi-user.target.wants/systemd-oomd.service', recipe)
+        self.assertIn('sockets.target.wants/systemd-oomd.socket', recipe)
+
     def test_flatpak_install_upgrade_remove_preserves_admin_settings(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
