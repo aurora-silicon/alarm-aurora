@@ -5,8 +5,9 @@ Org decision: Limine on every Mac. `aurora-boot` ships the move from GRUB to Lim
 rows on more Macs. GRUB stays installed and its `grub.cfg` current throughout, and stays reachable from
 Limine's menu.
 
-Only the `limine` package from Arch's repositories is needed (never pinned). No UKIs, no
-limine-mkinitcpio-hook, no limine-entry-tool: alarm-aurora's mkinitcpio and kernel packages are unchanged.
+Only the `limine` package from Arch's repositories is needed (never pinned). No limine-mkinitcpio-hook, no
+limine-entry-tool: alarm-aurora's mkinitcpio and kernel packages are unchanged. UKIs only where a CTXR exec
+window needs them (below), built by `aurora-limine-update` itself from the same kernel copies.
 
 ## Layout
 
@@ -16,6 +17,7 @@ Limine reads only FAT, so the kernels it boots are copies on the ESP:
 ESP/limine.conf                              the menu, written by aurora-limine-update
 ESP/Aurora/limine/<pkgbase>/Image            copy of /boot/vmlinuz-<pkgbase>
 ESP/Aurora/limine/<pkgbase>/initramfs.img    copy of /boot/initramfs-<pkgbase>.img
+ESP/Aurora/limine/<pkgbase>/linux.efi        the two as a UKI, on a Mac with a CTXR exec window only
 ESP/Aurora/limine/state                      pending, switched, or native (absent: not moved)
 ESP/EFI/limine/BOOTAA64.EFI                  Limine while the move is pending
 ESP/EFI/BOOT/BOOTAA64.EFI                    U-Boot's loader slot: GRUB, then Limine once switched
@@ -26,6 +28,24 @@ One entry per installed kernel (`/usr/lib/modules/*/pkgbase` with its `/boot` fi
 the default. Each entry is `protocol: linux` with `path` and `module_path` on `boot():`, and **no `dtb_path`**:
 the kernel takes the devicetree Aura and U-Boot hand over, with its runtime fixups. A DTB loaded from a file
 lacks them (J413: black screen). The last entry, `GRUB (previous boot menu)`, is `protocol: efi`.
+
+### Macs with a CTXR exec window
+
+A monitor-free aura (`/usr/share/aura/monitor-free`) gives M3 and later Macs a CTXR exec window
+(`/chosen/aurora,ctxr-exec-window`), the chips `bootchain.py`'s `ctxr_board()` names. The kernel's code must run
+from that window; a kernel loaded outside it keeps its secondary CPUs offline (`ctxr-execmem: kernel image
+[...] does not fit window`), and on one CPU cpufreq, `macsmc-hwmon` and the GPU driver do not load. U-Boot
+places the kernel in the window only for a kernel it loads through `LoadImage` (GRUB) or one a UKI's stub
+allocates. Limine's `protocol: linux` loads the kernel itself, outside the window (J704: kernel at
+0x10314400000, window at 0x10007400000).
+
+On such a Mac each kernel is also a UKI, `Aurora/limine/<pkgbase>/linux.efi`: systemd's stub
+(`linuxaa64.efi.stub`) with `.osrel`, `.uname`, `.cmdline` (the line above), `.linux` and `.initrd` added by
+`objcopy` as mkinitcpio does without ukify, and no `.dtb`, so the kernel still takes the handed-over devicetree.
+Its `<name> (<pkgbase>, UKI)` entries, `protocol: efi`, come first and the first is the default; the
+`protocol: linux` entries follow as before. Without a devicetree to read (an image build) a monitor-free aura
+counts as a window, since the image may boot on any of those Macs. Elsewhere no UKI is built and any old
+`linux.efi` is removed.
 
 The command line comes from the inputs grub-mkconfig reads (`aurora-limine-cmdline`, the same logic as
 omarchy-aurora's `limine-cmdline`): `root=UUID=` and the subvolume from fstab's `/` row, `rw`, one `rootflags=`,
