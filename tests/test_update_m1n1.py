@@ -423,11 +423,11 @@ def git_blob(path):
     return hashlib.sha1(b'blob %d\0' % len(data) + data).hexdigest()
 
 
-# fedora-aurora packages/update-m1n1 (aurora-silicon/fedora-aurora#193, #207, #226, #232, #251, #324, #368,
-# #372, #453, #520, #601, #625) as git blob ids: these files are shared with Fedora byte for byte.
+# fedora-aurora packages/update-aura (aurora-silicon/fedora-aurora#193, #207, #226, #232, #251, #324, #368,
+# #372, #453, #520, #601, #625, #656) as git blob ids: these files are shared with Fedora byte for byte.
 FEDORA_BLOBS = {
-    'bootchain.py': '29a17b2fb1dc9aab672ae09ebc2767f897b54de8',
-    'test_bootchain.py': 'd910023d937045bd2ee2bea8d11e2bb9120c9376',
+    'bootchain.py': '010dc06e661d5d796442df7d63abf93a5849ac74',
+    'test_bootchain.py': 'e569f87366271f5b8c3009344b11296018c7159f',
     'aurora-stage2-commit.service': '6f9de701f9485dc4b869e8b73f4ef35aa67dbeae',
     'aurora-stage2-guard.service': '693a255c2bedb707e55fb0e7db45ae9d9d87949d',
     'aurora-stage2-guard.timer': '02dfb37c3eb71a9531276a026b25c62ac84ef1cb',
