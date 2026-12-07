@@ -7,11 +7,10 @@ fork first, so the package is pinned to its commits. It installs:
 
 ```text
 /usr/lib/dri/v4l2_request_drv_video.so
-/usr/lib/dri/asahi_drv_video.so -> v4l2_request_drv_video.so
 /usr/lib/dri/aurora_drv_video.so -> v4l2_request_drv_video.so
 ```
 
-The aliases cover the older and current render-node driver names, so libva's
+The alias matches Aurora's render-node driver name (`aurora`), so libva's
 normal discovery selects the driver. No global `LIBVA_DRIVER_NAME`, browser
 preference, firmware, permission change, or sandbox exception is installed.
 
