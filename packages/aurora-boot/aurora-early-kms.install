@@ -12,9 +12,11 @@ build() {
   add_module i2c-pasemi-platform?
   add_module phy-ti-cd2e22?
   add_module tps6598x?
+  add_module sn201202x?
   # Every Apple PHY driver, not a list of the ones known today: which PHYs
   # a display's DCPs need depends on the SoC (T6041's external DCPs need
-  # its USB2 PHY and the HDMI output's LPDPTX PHY besides the Type-C one).
+  # its USB2 PHY and the HDMI output's LPDPTX PHY besides the Type-C one,
+  # and T6050's external DCPs need atc-t6050-dp).
   # The image builder's autodetect runs on another machine, so without
   # them a fresh install starts appledrm only from the real root; when the
   # initramfs takes longer than the deferred probe timeout (the first
