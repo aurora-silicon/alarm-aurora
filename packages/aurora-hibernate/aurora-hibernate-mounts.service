@@ -1,0 +1,19 @@
+[Unit]
+Description=/boot and the ESP unmounted across a hibernation
+Documentation=file:///usr/share/doc/aurora-hibernate/README.md
+ConditionPathExists=/proc/device-tree/chosen/aura,hibernate-layout
+# The resume boot's initramfs may mount them before the image is restored (an Aurora image's
+# aurora-initrd-root mounts the Boot partition read-write). Started by the hibernation services (Requires=
+# in their drop-ins); stopped once they are done, which mounts them again. A failed start (one of them
+# busy) fails the hibernation instead.
+StopWhenUnneeded=yes
+DefaultDependencies=no
+Before=sleep.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/lib/aurora/aurora-hibernate-mounts pre
+ExecStopPost=/usr/lib/aurora/aurora-hibernate-mounts post
+TimeoutStartSec=60
+TimeoutStopSec=60
