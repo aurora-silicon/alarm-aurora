@@ -76,7 +76,8 @@ class PayloadValidationTests(unittest.TestCase):
     def rename_to_new_names(self):
         # The names Mesa installs after renaming asahi -> aurora and hk -> borealis.
         (self.root / 'lib/libvulkan_asahi.so').rename(self.root / 'lib/libvulkan_aurora.so')
-        (self.root / 'vulkan/icd.d/asahi_icd.aarch64.json').unlink()
+        self.write('vulkan/icd.d/asahi_icd.aarch64.json',
+                   json.dumps({'comment': 'Masked by org.freedesktop.Platform.GL.aurora'}) + '\n')
         self.write('vulkan/icd.d/aurora_icd.aarch64.json', json.dumps(
             {'ICD': {'library_path': '/usr/lib/aarch64-linux-gnu/GL/aurora/lib/libvulkan_aurora.so'}}))
         (self.root / 'share/drirc.d/00-hk-defaults.conf').rename(
@@ -85,6 +86,12 @@ class PayloadValidationTests(unittest.TestCase):
     def test_new_names_only_payload(self):
         self.rename_to_new_names()
         validator.validate_payload(self.root, COMMIT)
+
+    def test_new_names_without_shadow_mask_is_rejected(self):
+        self.rename_to_new_names()
+        (self.root / 'vulkan/icd.d/asahi_icd.aarch64.json').unlink()
+        with self.assertRaisesRegex(ValueError, 'shadow mask'):
+            validator.validate_payload(self.root, COMMIT)
 
     def test_new_names_unstamped_driver_info_is_rejected(self):
         self.rename_to_new_names()
@@ -155,7 +162,8 @@ class RepositoryValidationTests(PayloadValidationTests):
     def test_mismatched_branch_icd_names_are_rejected(self):
         b26 = self.repo / '26.08/files'
         (b26 / 'lib/libvulkan_asahi.so').rename(b26 / 'lib/libvulkan_aurora.so')
-        (b26 / 'vulkan/icd.d/asahi_icd.aarch64.json').unlink()
+        (b26 / 'vulkan/icd.d/asahi_icd.aarch64.json').write_text(
+            json.dumps({'comment': 'Masked by org.freedesktop.Platform.GL.aurora'}) + '\n')
         (b26 / 'vulkan/icd.d/aurora_icd.aarch64.json').write_text(json.dumps(
             {'ICD': {'library_path': '/usr/lib/aarch64-linux-gnu/GL/aurora/lib/libvulkan_aurora.so'}}))
         (b26 / 'share/drirc.d/00-hk-defaults.conf').rename(b26 / 'share/drirc.d/00-borealis-defaults.conf')

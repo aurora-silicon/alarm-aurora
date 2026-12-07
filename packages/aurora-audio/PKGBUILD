@@ -1,7 +1,7 @@
 pkgbase=aurora-audio
 pkgname=('aurora-audio' 'aurora-audio-legacy-speakers')
 pkgver=4.1.aurora2
-pkgrel=25
+pkgrel=26
 pkgdesc='Aurora Apple Silicon PipeWire/WirePlumber microphone, jack and card profiles (speakers: speakerguardd v2)'
 arch=('any')
 url='https://github.com/aurora-silicon/asahi-audio'
@@ -14,12 +14,14 @@ makedepends=('make' 'patch' 'python')
 # same tree, for a user who selects speakersafetyd.
 source=("aurora-audio-${_commit}.tar.gz::https://codeload.github.com/aurora-silicon/asahi-audio/tar.gz/$_commit"
         90-aurora-audio.conf aurora-audio.hook 0001-install-no-speaker-graphs.patch
+        0003-wireplumber-never-restore-a-stored-off-profile.patch
         99-aurora-speaker-irq.conf aurora-speaker-stack aurora-speaker-stack.8 README.md
         0002-legacy-speakers-restore-plan-a-boards.patch gen-legacy-speakers.py)
 sha256sums=('34367135f73e873f0277a8322d0d05b7b7d3db7a054960997dbb829cec606485'
             '51aa32a5520783b65c972e9721a571a7a47b802f0b278b5c9a3ff9fbc4885fa7'
             'a39355d15c1cfd16372d0921313c80def045c6524b6938d3c041551a322e7953'
             '4a64523df307151a92f635b64d7cbc72ee1de43efc3a08513da6ee298e376933'
+            '3b904e976d2363a2155e4514c77fff9f67c6e3fe65c8845850e03a81f4500815'
             '643cf124571214174d84a8b78ffb3e61edaffc12246890eeb00dd3437fc830a4'
             '28111cb1169c939a318b784233f035240e87a9bda9728936341a68ee6fcbe01f'
             '3de0be93347c72e88c79b28fa4cdb7dd2655faf71880fdcab6211c130cb808d2'
@@ -30,6 +32,7 @@ prepare() {
   rm -rf "legacy-$_commit"
   cp -a "asahi-audio-$_commit" "legacy-$_commit"
   patch -d "asahi-audio-$_commit" -Np1 < 0001-install-no-speaker-graphs.patch
+  patch -d "asahi-audio-$_commit" -Np1 < 0003-wireplumber-never-restore-a-stored-off-profile.patch
   patch -d "legacy-$_commit" -Np1 < 0002-legacy-speakers-restore-plan-a-boards.patch
 }
 build() {
@@ -49,6 +52,11 @@ check() {
     echo '99-asahi.conf still creates or locks a speaker path' >&2; return 1
   fi
   test ! -e "$root/usr/share/wireplumber/scripts/device/asahi-lock-volume.lua"
+  grep -qF 'session.dont-restore-off-profile = true' "$wp"
+  grep -qF 'event:get_properties () ["node.name"]' \
+    "$root/usr/share/wireplumber/scripts/device/asahi-jack-switch.lua"
+  ! grep -qF 'event:get_subject ().properties' \
+    "$root/usr/share/wireplumber/scripts/device/asahi-jack-switch.lua"
   # Every filter the rules create is installed: the microphone graphs.
   for f in $(grep -o '/usr/share/asahi-audio/[^"]*' "$wp"); do
     test -s "$root$f"
