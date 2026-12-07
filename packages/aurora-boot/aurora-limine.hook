@@ -25,6 +25,9 @@ Target = etc/mkinitcpio.conf.d/*
 Target = etc/mkinitcpio.d/*
 Target = etc/default/grub.d/*
 Target = usr/lib/systemd/system/systemd-tmpfiles-setup-dev.service.d/*
+Target = usr/share/aura/monitor-free
+Target = usr/lib/systemd/boot/efi/linuxaa64.efi.stub
+Target = usr/lib/aurora/aurora-limine-*
 
 [Action]
 Description = Updating Limine's files on the ESP...
