@@ -30,7 +30,7 @@ case $cmd in
   remote-modify) ;;
   remote-delete) grep -vxF "${args[0]}" "$s/remotes" > "$s/r.tmp"; mv "$s/r.tmp" "$s/remotes" ;;
   list) cat "$s/installed" ;;
-  info) [ -d "$s/location/${args[0]#runtime/}" ] && echo "$s/location/${args[0]#runtime/}" ;;
+  info) [ -d "$s/location/${args[0]#runtime/}" ] || exit 1; echo "$s/location/${args[0]#runtime/}" ;;
   install)
     if [ "${FAKE_FLATPAK_FAIL_REF:-}" = "${args[1]}" ]; then
       echo "error: install ${args[1]} failed" >&2
@@ -84,6 +84,7 @@ class FlatpakGlHelperTests(unittest.TestCase):
             directory = self.tmp / key.lower()
             directory.mkdir(mode=0o700)
             self.env[key] = str(directory)
+        self.ship_icd('aurora_icd.aarch64.json')
 
     def run_helper(self, action):
         return subprocess.run(['bash', str(HELPER), action], env=self.env, capture_output=True, text=True)
@@ -142,9 +143,21 @@ class FlatpakGlHelperTests(unittest.TestCase):
                 self.assert_success('disable')
                 self.assertFalse(self.overrides.exists())
 
-    def test_enable_defaults_to_the_new_icd_name(self):
+    def test_enable_refuses_to_guess_when_location_query_fails(self):
+        shutil.rmtree(self.state / 'location', ignore_errors=True)
+        self.ship_icd('asahi_icd.aarch64.json')
         self.assert_success('enable')
-        self.assertEqual(self.vk_overrides(), [self.vk_line('aurora_icd.aarch64.json')])
+        self.assertEqual(self.vk_overrides(), [self.vk_line('asahi_icd.aarch64.json')])
+        self.env['FAKE_FLATPAK_FAIL'] = 'info'
+        result = self.run_helper('enable')
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(self.vk_overrides(), [self.vk_line('asahi_icd.aarch64.json')])
+        # Missing manifest on one installed branch also leaves the global override alone.
+        self.env.pop('FAKE_FLATPAK_FAIL')
+        (self.state / 'location' / ID / 'aarch64' / '26.08' / 'files/vulkan/icd.d/asahi_icd.aarch64.json').unlink()
+        result = self.run_helper('enable')
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(self.vk_overrides(), [self.vk_line('asahi_icd.aarch64.json')])
 
     def test_enable_replaces_its_own_old_line_but_not_an_admin_value(self):
         self.overrides.write_text('[Environment]\n' + self.vk_line('asahi_icd.aarch64.json') + '\n')
@@ -157,8 +170,8 @@ class FlatpakGlHelperTests(unittest.TestCase):
 
     def test_disable_removes_either_icd_line(self):
         gl = '/usr/lib/aarch64-linux-gnu/GL'
-        mixed = (f'VK_DRIVER_FILES={gl}/aurora/vulkan/icd.d/aurora_icd.aarch64.json:'
-                 f'{gl}/aurora/vulkan/icd.d/asahi_icd.aarch64.json:{gl}/vulkan/icd.d/lvp_icd.aarch64.json')
+        mixed = (f'VK_DRIVER_FILES={gl}/vulkan/icd.d/aurora_icd.aarch64.json:'
+                 f'{gl}/vulkan/icd.d/asahi_icd.aarch64.json:{gl}/vulkan/icd.d/lvp_icd.aarch64.json')
         for line in (self.vk_line('asahi_icd.aarch64.json'), self.vk_line('aurora_icd.aarch64.json'), mixed):
             with self.subTest(line=line):
                 self.overrides.write_text('[Environment]\n' + line + '\nOTHER=keep\n')
@@ -167,6 +180,7 @@ class FlatpakGlHelperTests(unittest.TestCase):
 
     def test_partial_upgrade_mixed_branches_keep_both_working_and_recover(self):
         # 25.08 retains asahi_icd after a failed update while 26.08 moves to aurora_icd.
+        shutil.rmtree(self.state / 'location', ignore_errors=True)
         for branch, icd in (('25.08', 'asahi_icd.aarch64.json'), ('26.08', 'aurora_icd.aarch64.json')):
             files = self.state / 'location' / ID / 'aarch64' / branch / 'files/vulkan/icd.d'
             files.mkdir(parents=True, exist_ok=True)
@@ -177,8 +191,8 @@ class FlatpakGlHelperTests(unittest.TestCase):
         result = self.run_helper('enable')
         self.assertNotEqual(result.returncode, 0)
         gl = '/usr/lib/aarch64-linux-gnu/GL'
-        mixed = (f'VK_DRIVER_FILES={gl}/aurora/vulkan/icd.d/aurora_icd.aarch64.json:'
-                 f'{gl}/aurora/vulkan/icd.d/asahi_icd.aarch64.json:{gl}/vulkan/icd.d/lvp_icd.aarch64.json')
+        mixed = (f'VK_DRIVER_FILES={gl}/vulkan/icd.d/aurora_icd.aarch64.json:'
+                 f'{gl}/vulkan/icd.d/asahi_icd.aarch64.json:{gl}/vulkan/icd.d/lvp_icd.aarch64.json')
         self.assertEqual(self.vk_overrides(), [mixed])
         # Once 25.08 catches up, retry replaces the mixed line with single-manifest aurora_icd.
         self.env.pop('FAKE_FLATPAK_FAIL_REF')
