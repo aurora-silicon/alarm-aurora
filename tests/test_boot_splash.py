@@ -36,8 +36,16 @@ class BootSplashTests(unittest.TestCase):
         self.assertIn('\nExecStart=/usr/libexec/aurora/aurora-early-kms\n', unit)
         script = (BOOT/'aurora-early-kms').read_text()
         self.assertIn('*Capple,display-subsystem*|*Capple,dcp*)', script)
-        # appledrm waits for every DCP: an external DCP's Type-C chain comes up with it.
-        self.assertIn('*Capple,*atcphy*|*Capple,*-i2cC*|*Capple,i2c)', script)
+        # appledrm waits for every DCP: an external DCP's Type-C/DP chain comes up with it.
+        case_patterns = set()
+        for line in script.splitlines():
+            stripped = line.strip()
+            if stripped.endswith(') ;;'):
+                case_patterns.update(stripped[:-4].split('|'))
+        for pat in ('*Capple,*atcphy*', '*Capple,*-dp-phy*', '*Capple,*-combo-phy*',
+                    '*Capple,*-dptx-phy*', '*Capple,*-display-crossbar*',
+                    '*Capple,*-i2cC*', '*Capple,i2c'):
+            self.assertIn(pat, case_patterns)
         for module in ('i2c-pasemi-platform', 'phy-apple-atc', 'phy-ti-cd2e22', 'tps6598x'):
             self.assertIn(f'\n  add_module {module}?\n', install)
         self.assertIn('"$dev"/supplier:*', script)
