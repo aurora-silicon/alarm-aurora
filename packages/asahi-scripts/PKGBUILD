@@ -22,7 +22,7 @@
 # Stage 1; the stage2-sign-hook marker tells aurora-secboot stage1 build so.
 pkgname=asahi-scripts
 pkgver=20261023
-pkgrel=17
+pkgrel=18
 pkgdesc='Aurora Silicon maintenance scripts'
 arch=('any')
 url='https://github.com/aurora-silicon/alarm-aurora'
@@ -88,6 +88,8 @@ prepare() {
   install -m644 "${srcdir}/95-m1n1-install.hook" libalpm/hooks/95-m1n1-install.hook
   install -m644 "${srcdir}/functions.sh" functions.sh
   install -m644 "${srcdir}/initcpio-hook-aurora" initcpio/hooks/asahi
+  # The initramfs UUID parser needs coreutils tr, which BusyBox may omit.
+  sed -i '/# Hook dependencies/a\    add_binary /usr/bin/tr' initcpio/install/asahi
 }
 
 build() {
