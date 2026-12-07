@@ -20,6 +20,20 @@ class CameraDenoiseUnitTests(unittest.TestCase):
         self.assertIn('meson test -C build', pkgbuild.split('check()', 1)[1])
         self.assertIn(pins['aurora-camera-denoise']['sha256'], pkgbuild)
 
+    def test_framing_plugin_is_its_own_package(self):
+        # camera-denoise#25: the OpenCV-backed Center Stage plugin and its
+        # face model ship in aurora-camera-denoise-framing, as on Fedora.
+        pkgbuild = (PKG / 'PKGBUILD').read_text()
+        self.assertIn('pkgname=(aurora-camera-denoise aurora-camera-denoise-framing)', pkgbuild)
+        self.assertIn('-Dframing=enabled', pkgbuild.split('build()', 1)[1].split('check()', 1)[0])
+        main = pkgbuild.split('package_aurora-camera-denoise()', 1)[1].split('package_aurora-camera-denoise-framing()', 1)[0]
+        framing = pkgbuild.split('package_aurora-camera-denoise-framing()', 1)[1]
+        self.assertIn('rm -- "${pkgdir:?}/usr/lib/aurora-camera-denoise/libaurora-camera-framing.so"', main)
+        self.assertIn('rm -r -- "${pkgdir:?}/usr/share/aurora-camera-denoise/framing"', main)
+        self.assertIn('/usr/lib/aurora-camera-denoise/libaurora-camera-framing.so', framing)
+        self.assertIn('face_detection_yunet_2023mar.onnx', framing)
+        self.assertIn('"aurora-camera-denoise=$pkgver-$pkgrel"', framing)
+        self.assertIn("'opencv'", framing)
 
 if __name__ == '__main__':
     unittest.main()

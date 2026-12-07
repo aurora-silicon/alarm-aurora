@@ -25,27 +25,27 @@
   },
   "mesa-aurora": {
     "repository": "https://github.com/aurora-silicon/mesa",
-    "commit": "932669a560f1ffbcb5b00a3d3ca546f6d2759eec",
+    "commit": "73256d5c5e0b4b68b30fd657dd789994744019ec",
     "version": "26.3.0",
-    "source_url": "https://codeload.github.com/aurora-silicon/mesa/tar.gz/932669a560f1ffbcb5b00a3d3ca546f6d2759eec",
-    "archive_root": "mesa-932669a560f1ffbcb5b00a3d3ca546f6d2759eec",
-    "sha256": "5edb1d878cc8222a0a08f802c172e1d89bc2cf0eb3a6c0ff0859882ab3f1f884"
+    "source_url": "https://codeload.github.com/aurora-silicon/mesa/tar.gz/73256d5c5e0b4b68b30fd657dd789994744019ec",
+    "archive_root": "mesa-73256d5c5e0b4b68b30fd657dd789994744019ec",
+    "sha256": "86346f143630109e187bb2e1469d33d2bfab2a2f725369b59976740079f90ad2"
   },
   "speakerguardd-v2": {
     "repository": "https://github.com/aurora-silicon/speakerguardd",
-    "commit": "30876bef408c9584142252796cdc44fdf9d389eb",
+    "commit": "c147e6f6b276911660291bc34ce33c988243da15",
     "version": "1.0.0-alpha.2",
-    "source_url": "https://codeload.github.com/aurora-silicon/speakerguardd/tar.gz/30876bef408c9584142252796cdc44fdf9d389eb",
-    "archive_root": "speakerguardd-30876bef408c9584142252796cdc44fdf9d389eb",
-    "sha256": "13c538905f27bd8ef491ab107837f8812fba77420111001292851c42e13ac05c"
+    "source_url": "https://codeload.github.com/aurora-silicon/speakerguardd/tar.gz/c147e6f6b276911660291bc34ce33c988243da15",
+    "archive_root": "speakerguardd-c147e6f6b276911660291bc34ce33c988243da15",
+    "sha256": "c1801b3df6a66d2f86f2dfe8ae7343afa9a87643abc0bafe27a0917952b8eafe"
   },
   "aurora-camera-denoise": {
     "repository": "https://github.com/aurora-silicon/camera-denoise",
-    "commit": "fb366c1c3135e4a45cf52a754251ce61993c6357",
+    "commit": "9c404ec64ab5e1467c469c1cec19ef8b64c63c03",
     "version": "0.1.0",
-    "source_url": "https://codeload.github.com/aurora-silicon/camera-denoise/tar.gz/fb366c1c3135e4a45cf52a754251ce61993c6357",
-    "archive_root": "camera-denoise-fb366c1c3135e4a45cf52a754251ce61993c6357",
-    "sha256": "9661762615de08ad271b930245f71e93bb08040c09e773b883d8771cea61e4c2"
+    "source_url": "https://codeload.github.com/aurora-silicon/camera-denoise/tar.gz/9c404ec64ab5e1467c469c1cec19ef8b64c63c03",
+    "archive_root": "camera-denoise-9c404ec64ab5e1467c469c1cec19ef8b64c63c03",
+    "sha256": "e292a399116c48dbcd1ccab31d2c11a31e3593313ca2d3a860bb0b435b5d8215"
   },
   "aurora-kbd-light": {
     "repository": "https://github.com/aurora-silicon/kbd-light",
@@ -145,11 +145,11 @@
   },
   "mesa-aurora-fex-guest": {
     "repository": "https://github.com/aurora-silicon/mesa",
-    "commit": "932669a560f1ffbcb5b00a3d3ca546f6d2759eec",
+    "commit": "73256d5c5e0b4b68b30fd657dd789994744019ec",
     "version": "26.3.0",
-    "source_url": "https://codeload.github.com/aurora-silicon/mesa/tar.gz/932669a560f1ffbcb5b00a3d3ca546f6d2759eec",
-    "archive_root": "mesa-932669a560f1ffbcb5b00a3d3ca546f6d2759eec",
-    "sha256": "5edb1d878cc8222a0a08f802c172e1d89bc2cf0eb3a6c0ff0859882ab3f1f884"
+    "source_url": "https://codeload.github.com/aurora-silicon/mesa/tar.gz/73256d5c5e0b4b68b30fd657dd789994744019ec",
+    "archive_root": "mesa-73256d5c5e0b4b68b30fd657dd789994744019ec",
+    "sha256": "86346f143630109e187bb2e1469d33d2bfab2a2f725369b59976740079f90ad2"
   },
   "alsa-utils": {
     "repository": "https://github.com/alsa-project/alsa-utils",
@@ -332,11 +332,11 @@
   },
   "aurora-speaker-upgrade": {
     "repository": "https://github.com/aurora-silicon/speakerguardd",
-    "commit": "30876bef408c9584142252796cdc44fdf9d389eb",
+    "commit": "c147e6f6b276911660291bc34ce33c988243da15",
     "version": "0.1",
-    "source_url": "https://codeload.github.com/aurora-silicon/speakerguardd/tar.gz/30876bef408c9584142252796cdc44fdf9d389eb",
-    "archive_root": "speakerguardd-30876bef408c9584142252796cdc44fdf9d389eb",
-    "sha256": "13c538905f27bd8ef491ab107837f8812fba77420111001292851c42e13ac05c"
+    "source_url": "https://codeload.github.com/aurora-silicon/speakerguardd/tar.gz/c147e6f6b276911660291bc34ce33c988243da15",
+    "archive_root": "speakerguardd-c147e6f6b276911660291bc34ce33c988243da15",
+    "sha256": "c1801b3df6a66d2f86f2dfe8ae7343afa9a87643abc0bafe27a0917952b8eafe"
   },
   "aurora-sep-luks": {
     "repository": "https://github.com/aurora-silicon/aurora-sep-userspace",

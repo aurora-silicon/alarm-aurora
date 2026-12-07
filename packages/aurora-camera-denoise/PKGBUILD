@@ -1,17 +1,15 @@
-pkgname=aurora-camera-denoise
+pkgbase=aurora-camera-denoise
+pkgname=(aurora-camera-denoise aurora-camera-denoise-framing)
 pkgver=0.1.0
-pkgrel=12
+pkgrel=14
 pkgdesc='PipeWire filter that denoises the built-in camera on Apple silicon laptops, like macOS'
 arch=('aarch64')
-groups=('aurora-platform-apple-silicon')
 url='https://github.com/aurora-silicon/camera-denoise'
 license=('MIT')
-_commit=fb366c1c3135e4a45cf52a754251ce61993c6357
-depends=('glibc' 'pipewire')
-makedepends=('meson' 'ninja' 'systemd')
-install=aurora-camera-denoise.install
-source=("$pkgname-$_commit.tar.gz::https://codeload.github.com/aurora-silicon/camera-denoise/tar.gz/$_commit")
-sha256sums=('9661762615de08ad271b930245f71e93bb08040c09e773b883d8771cea61e4c2')
+_commit=9c404ec64ab5e1467c469c1cec19ef8b64c63c03
+makedepends=('meson' 'ninja' 'systemd' 'pipewire' 'opencv')
+source=("$pkgbase-$_commit.tar.gz::https://codeload.github.com/aurora-silicon/camera-denoise/tar.gz/$_commit")
+sha256sums=('e292a399116c48dbcd1ccab31d2c11a31e3593313ca2d3a860bb0b435b5d8215')
 
 build() {
   # The binary looks for backends in $prefix/$libdir/aurora-camera-denoise, so
@@ -20,6 +18,7 @@ build() {
     --libdir=lib \
     -Ddaemon=enabled \
     -Dgpu=disabled \
+    -Dframing=enabled \
     -Dsystemduserunitdir=/usr/lib/systemd/user
   meson compile -C build
 }
@@ -28,17 +27,38 @@ check() {
   meson test -C build --print-errorlogs
 }
 
-package() {
+package_aurora-camera-denoise() {
+  groups=('aurora-platform-apple-silicon')
+  depends=('glibc' 'pipewire')
+  optdepends=('aurora-camera-denoise-framing: Center Stage face framing on Macs whose camera supports it')
+  install=aurora-camera-denoise.install
   meson install -C build --destdir "$pkgdir"
   # Backends: cdn-backend-ave.so (the video encoder's temporal filter, used by
   # default where the kernel has it) and cdn-backend-ane.so (the Neural Engine
   # low-light stage, programs in /usr/share/aurora-camera-denoise/ane) install
   # here; without them the filter uses the built-in CPU backend.
   install -dm755 "$pkgdir/usr/lib/aurora-camera-denoise"
+  # The framing plugin and its face model go to aurora-camera-denoise-framing.
+  rm -- "${pkgdir:?}/usr/lib/aurora-camera-denoise/libaurora-camera-framing.so"
+  rm -r -- "${pkgdir:?}/usr/share/aurora-camera-denoise/framing"
   # On by default for every user, like the camera filtering on macOS. A user
   # turns it off in denoise.conf or with systemctl --user mask.
   install -Dm644 /dev/stdin "$pkgdir/usr/lib/systemd/user-preset/80-aurora-camera-denoise.preset" <<'PRESET'
 enable aurora-camera-denoise.service
 PRESET
   install -Dm644 "camera-denoise-$_commit/LICENSE" "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+}
+
+package_aurora-camera-denoise-framing() {
+  pkgdesc='Center Stage face framing for the built-in camera (camera-denoise effects plugin, OpenCV YuNet)'
+  # In the platform group so default installs frame like macOS; the plugin
+  # only runs on Macs whose boards.conf supports framing, while an app asks.
+  groups=('aurora-platform-apple-silicon')
+  depends=("aurora-camera-denoise=$pkgver-$pkgrel" 'gcc-libs' 'opencv')
+  local src="camera-denoise-$_commit"
+  install -Dm755 build/libaurora-camera-framing.so "$pkgdir/usr/lib/aurora-camera-denoise/libaurora-camera-framing.so"
+  install -Dm644 "$src/data/framing/face_detection_yunet_2023mar.onnx" \
+    "$pkgdir/usr/share/aurora-camera-denoise/framing/face_detection_yunet_2023mar.onnx"
+  install -Dm644 "$src/data/framing/LICENSE.yunet" "$pkgdir/usr/share/aurora-camera-denoise/framing/LICENSE.yunet"
+  install -Dm644 "$src/data/framing/LICENSE.yunet" "$pkgdir/usr/share/licenses/$pkgname/LICENSE.yunet"
 }
