@@ -238,6 +238,85 @@ class PeripheralAdmissionTests(unittest.TestCase):
             self.assertEqual(calls, ['admit 1'])
             self.assertFalse((root / 'search-path').exists())
 
+    def test_load_vendor_firmware_prefers_aurora_and_skips_degenerate(self):
+        good = b'5A1E0001-0000-4000-8000-00000000E5B0\0'
+        for case, aurora_val, asahi_val in (
+            ('aurora only', good, None),
+            ('asahi only', None, good),
+            ('empty aurora', b'', good),
+            ('nul aurora', b'\0', good),
+            ('leading nul aurora', b'\0' + good, good),
+            ('whitespace aurora', b'  \n\0', good),
+            ('malformed aurora', b'not-a-uuid\0', good),
+        ):
+            with self.subTest(case), tempfile.TemporaryDirectory() as temporary:
+                root = Path(temporary)
+                (root / 'esp/vendorfw').mkdir(parents=True)
+                (root / 'esp/vendorfw/firmware.cpio').write_bytes(b'fixture')
+                chosen = root / 'chosen'
+                chosen.mkdir()
+                if aurora_val is not None:
+                    (chosen / 'aurora,efi-system-partition').write_bytes(aurora_val)
+                if asahi_val is not None:
+                    (chosen / 'asahi,efi-system-partition').write_bytes(asahi_val)
+                (root / 'cmdline').write_text('root=fstab\n')
+                tools = root / 'bin'
+                tools.mkdir()
+                for name, body in (('udevadm', 'exit 0'), ('findmnt', f'echo "{root / "esp"}"'),
+                                   ('mount', 'exit 32'),
+                                   ('cpio', 'mkdir -p vendorfw; cat > vendorfw/.vendorfw.manifest')):
+                    (tools / name).write_text(f'#!/bin/sh\n{body}\n')
+                    (tools / name).chmod(0o755)
+                admit = root / 'admit'
+                admit.write_text('#!/bin/sh\nexit 0\n')
+                admit.chmod(0o755)
+                env = dict(os.environ, PATH=f'{tools}:{os.environ["PATH"]}',
+                           AURORA_DEVICE_TREE_CHOSEN=str(chosen),
+                           AURORA_KERNEL_CMDLINE=str(root / 'cmdline'),
+                           AURORA_PERIPHERAL_ADMISSION=str(admit),
+                           AURORA_FIRMWARE_DESTINATION=str(root / 'destination'),
+                           AURORA_FIRMWARE_SEARCH_PATH=str(root / 'search-path'))
+                env.pop('AURORA_ESP_PROPERTY', None)
+                result = subprocess.run(['bash', str(PACKAGE / 'load-vendor-firmware'), 'runtime'],
+                                        env=env, capture_output=True)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual((root / 'destination/vendorfw/.vendorfw.manifest').read_bytes(), b'fixture')
+
+    def test_asahi_scripts_functions_and_initcpio_hook_aurora_names(self):
+        scripts_dir = PACKAGE.parent / 'asahi-scripts'
+        functions = scripts_dir / 'functions.sh'
+        hook = (scripts_dir / 'initcpio-hook-aurora').read_text()
+        self.assertNotIn(':: Asahi', hook)
+        self.assertIn('aurora,efi-system-partition', hook)
+        self.assertIn('asahi,efi-system-partition', hook)
+        good = '5a1e0001-0000-4000-8000-00000000e5b0'
+        other = '6b2f0002-0000-4000-8000-00000000e5b1'
+        for name, aurora_val, asahi_val in (
+            ('aurora only', good.encode() + b'\0', None),
+            ('asahi only', None, good.encode() + b'\0'),
+            ('both valid aurora wins', good.encode() + b'\0', other.encode() + b'\0'),
+            ('empty aurora', b'', good.encode() + b'\0'),
+            ('nul aurora', b'\0', good.encode() + b'\0'),
+            ('leading nul aurora', b'\0' + other.encode(), good.encode() + b'\0'),
+            ('whitespace aurora', b' \t\n\0', good.encode() + b'\0'),
+            ('malformed aurora', b'not-a-uuid\0', good.encode() + b'\0'),
+        ):
+            with self.subTest(name), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                chosen = root / 'proc/device-tree/chosen'
+                chosen.mkdir(parents=True)
+                if aurora_val is not None:
+                    (chosen / 'aurora,efi-system-partition').write_bytes(aurora_val)
+                if asahi_val is not None:
+                    (chosen / 'asahi,efi-system-partition').write_bytes(asahi_val)
+                res = subprocess.run(
+                    ['sh', '-c', f'. "{functions}" && aurora_chosen_esp_uuid'],
+                    env=dict(os.environ, AURORA_INITRD_ROOT=str(root)),
+                    capture_output=True, text=True,
+                )
+                self.assertEqual(res.returncode, 0, res.stderr)
+                self.assertEqual(res.stdout.strip(), good)
+
 
 if __name__ == '__main__':
     unittest.main()
