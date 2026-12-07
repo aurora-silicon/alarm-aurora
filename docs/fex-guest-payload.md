@@ -39,8 +39,10 @@ packaging report in [#335](https://github.com/aurora-silicon/alarm-aurora/issues
   x86_64/i386 library, DRI and gconv paths to `/usr/lib` and `/usr/lib32`.
   The gconv directories belong to the underlying guest root and need not ship
   in the Mesa layer.
-- Each final Asahi Vulkan ICD selects `/usr/lib/libvulkan_asahi.so` (x86_64) or
-  `/usr/lib32/libvulkan_asahi.so` (i686), with its target present in this payload.
+- Each final Borealis Vulkan ICD (`aurora_icd.<arch>.json`, or `asahi_icd.<arch>.json`
+  from a Mesa before the rename) selects `/usr/lib/libvulkan_aurora.so` (x86_64) or
+  `/usr/lib32/libvulkan_aurora.so` (i686), or the matching `libvulkan_asahi.so`,
+  with its target present in this payload.
 - Both architectures have `libdisplay-info.so.3`, versioned `libgallium-*.so`,
   EGL, GLX, GBM, its DRI backend, and the Asahi, Zink and software DRI libraries.
   Required files have little-endian ELF shared-object headers of the correct

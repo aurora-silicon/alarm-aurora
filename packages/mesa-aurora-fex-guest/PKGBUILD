@@ -2,7 +2,7 @@
 pkgname=mesa-aurora-fex-guest
 epoch=1
 pkgver=26.3.0_devel.202612070125.73256d5c5e0
-pkgrel=2
+pkgrel=3
 pkgdesc='Aurora Mesa x86_64 and i686 graphics layer for the FEX guest'
 arch=('any')
 url='https://github.com/aurora-silicon/mesa'
@@ -82,13 +82,16 @@ EOF
 }
 
 check() {
-  local bits directory binary dependencies icd
+  local bits directory binary dependencies icd vulkan icd_file
   for bits in 64 32; do
     # The guest is an Arch root: x86_64 in usr/lib, i686 in usr/lib32.
     directory=lib
     [[ $bits == 64 ]] || directory=lib32
+    # Mesa renames libvulkan_asahi.so to libvulkan_aurora.so; check whichever it built.
+    vulkan=$srcdir/layer/usr/$directory/libvulkan_aurora.so
+    [[ -e $vulkan ]] || vulkan=$srcdir/layer/usr/$directory/libvulkan_asahi.so
     for binary in "$srcdir/layer/usr/$directory/"libgallium-*.so \
-                  "$srcdir/layer/usr/$directory/libvulkan_asahi.so" \
+                  "$vulkan" \
                   "/usr/$directory/libdisplay-info.so.3"; do
       readelf -h "$binary" | grep -q "Class:.*ELF$bits" || return 1
       if [[ $bits == 64 ]]; then
@@ -100,8 +103,9 @@ check() {
   done
   [[ ! -e $srcdir/layer/usr/lib64 ]] || { echo 'usr/lib64 would shadow the guest root' >&2; return 1; }
   for icd in x86_64:/usr/lib i686:/usr/lib32; do
-    grep -q "\"library_path\": \"${icd#*:}/libvulkan_asahi.so\"" \
-      "$srcdir/layer/usr/share/vulkan/icd.d/asahi_icd.${icd%%:*}.json" || return 1
+    icd_file=$srcdir/layer/usr/share/vulkan/icd.d/aurora_icd.${icd%%:*}.json
+    [[ -e $icd_file ]] || icd_file=$srcdir/layer/usr/share/vulkan/icd.d/asahi_icd.${icd%%:*}.json
+    grep -Eq "\"library_path\": \"${icd#*:}/libvulkan_(aurora|asahi)\.so\"" "$icd_file" || return 1
   done
   python -c 'import json, sys; json.load(open(sys.argv[1]))["graphics_provider_v0"]' \
     "$srcdir/graphics_provider.json" || return 1
