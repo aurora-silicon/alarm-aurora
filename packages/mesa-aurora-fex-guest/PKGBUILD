@@ -2,7 +2,7 @@
 pkgname=mesa-aurora-fex-guest
 epoch=1
 pkgver=26.3.0_devel.202612070125.73256d5c5e0
-pkgrel=1
+pkgrel=2
 pkgdesc='Aurora Mesa x86_64 and i686 graphics layer for the FEX guest'
 arch=('any')
 url='https://github.com/aurora-silicon/mesa'
@@ -80,12 +80,14 @@ EOF
 }
 
 check() {
-  local bits directory binary dependencies
+  local bits directory binary dependencies vulkan
   for bits in 64 32; do
     directory=lib64
     [[ $bits == 64 ]] || directory=lib
-    for binary in "$srcdir/layer/usr/$directory/"libgallium-*.so \
-                  "$srcdir/layer/usr/$directory/libvulkan_asahi.so"; do
+    # Mesa renames libvulkan_asahi.so to libvulkan_aurora.so; check whichever it built.
+    vulkan=$srcdir/layer/usr/$directory/libvulkan_aurora.so
+    [[ -e $vulkan ]] || vulkan=$srcdir/layer/usr/$directory/libvulkan_asahi.so
+    for binary in "$srcdir/layer/usr/$directory/"libgallium-*.so "$vulkan"; do
       readelf -h "$binary" | grep -q "Class:.*ELF$bits" || return 1
       if [[ $bits == 64 ]]; then
         readelf -h "$binary" | grep -q 'Machine:.*X86-64' || return 1
