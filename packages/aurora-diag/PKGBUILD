@@ -17,6 +17,7 @@ optdepends=('python-textual: the dashboard'
             'glib2: Mutter power save through gdbus'
             'python-gobject: privacy demo'
             'gtk4: privacy demo window'
+            'gst-plugins-base: privacy demo camera conversion and ALSA microphone'
             'gst-plugins-good: privacy demo camera and microphones'
             'gst-plugin-gtk4: privacy demo camera picture'
             'gst-plugin-pipewire: privacy demo main microphone')
