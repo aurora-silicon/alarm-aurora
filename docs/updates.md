@@ -43,18 +43,17 @@ SHA-256, root is on NVMe, no DT-described device is still in deferred probe (deb
 `devices_deferred`), every enabled DCP has a bound driver, and no installed kernel needs an older DT ABI
 generation. It saves `<target>.prev`, renames `.next` over the live image, flushes the ESP, verifies the
 live SHA-256 and removes the marker; a failed write or read-back restores the previous image and keeps
-the candidate. A DT device can still be deferred when the service starts and bind moments later
-(apple-mcc waits for the DCP to retire the boot framebuffer, a hot-enumerated PCIe function for its
-supplier), so before `update-m1n1` takes its lock the service runs `bootchain_arch.py --wait-probe`: it
-waits for every DT device it saw deferred to bind or go away, rechecking on each kernel uevent and after
-five seconds without one, since a device the kernel is probing again is off the deferred list without a
-sign. A device that never binds leaves the trial uncommitted, to the guard. `aurora-stage2-guard.timer`
-reboots a trial that has not committed after twelve minutes, covering a boot that feeds the hardware
-watchdog but never passes the checks.
+the candidate. `aurora-stage2-guard.timer` reboots a trial that has not committed after twelve minutes,
+covering a boot that feeds the hardware watchdog but never passes the checks.
 
 After a fallback the commit service logs one line, keeps the working image and leaves `.next` and
 `.next.json` for inspection; the recorded attempt means that exact candidate is never armed again
-automatically. Any change to the Stage 2 inputs (kernel device trees, aura, U-Boot or `/etc/m1n1.conf`)
+automatically. That also happens if a trial boot is powered off or rebooted before root is unlocked
+(for example at the LUKS passphrase prompt), because Stage 1 has already marked `aura-try` `spent`
+before loading the candidate. To try that exact staged candidate again on the next reboot once the
+system is ready, run `sudo update-m1n1 --retry` (it re-verifies the staged candidate, the matching
+kernel, the Stage 1 target proof and the DT ABI guard before rearming `aura-try`). Any change to
+the Stage 2 inputs (kernel device trees, aura, U-Boot or `/etc/m1n1.conf`)
 is a new candidate with its own trial, also on the same kernel release, and the previous candidate is
 kept as `.failed-<sha256>`. A commit marks its record `committed`, so reverting to that exact image is
 trialled again. Once a trial boot has committed, the rest of that boot is an ordinary boot and pacman
@@ -81,10 +80,7 @@ a malformed value is refused. While any installed kernel (another kernel package
 `/boot/vmlinuz-<name>` GRUB still offers whose package is gone) has a lower generation than the newest
 kernel's trees, `update-m1n1` refuses: Stage 2 stays as it is, and the message lists those kernels with a
 `sudo pacman -R $(pacman -Qqo ...)` command. Nothing is removed automatically; removing them runs the hook
-again and the new trees go in. A locally built or unpackaged kernel that has no `dtbs` directory
-is skipped as a DTB source when another installed kernel provides `dtbs`, while its DT ABI
-generation (defaulting to 1) is still checked against the selected trees; if no installed kernel
-has `dtbs`, Stage 2 is kept.
+again and the new trees go in. A kernel that has no `dtbs` directory is refused the same way.
 
 ### Checking updater changes
 

@@ -290,6 +290,8 @@ def grub_entry_cmp(a, b):
 
 
 class Update:
+    retry_command = 'sudo update-aura --retry'
+
     def __init__(self, root=Path('/'), env=None, allow_downgrade=False):
         self.root = Path(root)
         self.env = os.environ if env is None else env
@@ -1007,8 +1009,11 @@ class Update:
         # Only a committed candidate may be tried again, e.g. after a package
         # revert. One that fell back or was interrupted is never rearmed.
         if recorded is not None and recorded.get('result') != 'committed':
+            note = (f'; if that trial stopped before unlocking the disk, run '
+                    f'{self.retry_command!r} to try it once more'
+                    if current == ('spent', relative) else '')
             print(f'Stage 2 trial already attempted for candidate {digest} '
-                  f'(kernel {recorded.get("kernel")}); not rearming')
+                  f'(kernel {recorded.get("kernel")}); not rearming{note}')
             return
         attempt = self.attempts() / digest
         if current and current[0] == 'armed':
@@ -1039,7 +1044,67 @@ class Update:
         os.replace(temporary, marker)
         sync_dir(marker.parent)
         self.flush_esp()
-        print(f'Stage 2 trial armed for kernel {selected} at {relative}, sha256 {digest}; live image kept')
+        print(f'Stage 2 trial armed for kernel {selected} at {relative}, sha256 {digest}; '
+              f'live image kept; the next boot tries it once (unlock the disk in that boot '
+              f'so it can commit)')
+
+    def retry_trial(self):
+        """Explicitly rearm a spent Stage 2 trial that fell back for one more boot."""
+        if not self.supports_trial():
+            raise Refused('Stage 1 does not support aura-try')
+        target, candidate, receipt, marker, relative = self.trial_paths()
+        current = self.marker(marker)
+        if self.trial_running(current) or self.chosen('aurora,trial'):
+            raise Refused('a trial is running; preserve its candidate until the next boot')
+        if not current:
+            raise Refused('no spent Stage 2 trial to retry')
+        if current[1] != relative:
+            raise Refused('another aura-try owns the ESP marker')
+        if current[0] == 'armed':
+            raise Refused('a Stage 2 trial is already armed')
+        if current != ('spent', relative):
+            raise Refused('no spent Stage 2 trial to retry')
+        if not candidate.exists() or not receipt.exists():
+            raise Refused(f'trial {relative} is missing its candidate or receipt')
+        details = json.loads(receipt.read_text())
+        if (not isinstance(details, dict) or details.get('path') != relative
+                or not isinstance(details.get('kernel'), str)
+                or not isinstance(details.get('sha256'), str)
+                or not isinstance(details.get('dtb_offset'), int)
+                or isinstance(details.get('dtb_offset'), bool)
+                or not isinstance(details.get('generation'), int)
+                or isinstance(details.get('generation'), bool)):
+            raise Refused('trial receipt does not match this updater')
+        self.validate_version(details['kernel'])
+        payload = candidate.read_bytes()
+        digest = hashlib.sha256(payload).hexdigest()
+        if digest != details['sha256']:
+            raise Refused('trial candidate changed since it was armed')
+        _, recorded = self.attempt(digest)
+        if recorded != details or recorded.get('result') is not None:
+            raise Refused('trial receipt does not match an uncommitted attempt')
+        selected, _, _, _ = self.plan()
+        if details['kernel'] != selected:
+            raise Refused(f'spent trial is for kernel {details["kernel"]}, not {selected}')
+        hold = self.stage1_hold(target) or self.downgrade_hold(payload)
+        if hold:
+            raise Refused(hold)
+        self.verify_stage2(payload, details['dtb_offset'])
+        older = [version for version in self.kernel_images()
+                 if self.generation(version) < details['generation']]
+        if older:
+            raise Refused('retained kernels now require an older DT ABI generation: '
+                          + ', '.join(sorted(older)))
+        temporary = marker.with_name(marker.name + '.tmp')
+        if temporary.is_symlink():
+            raise Refused('aura-try.tmp is a symlink')
+        replace_file(temporary, f'armed\n{relative}\n'.encode())
+        os.replace(temporary, marker)
+        sync_dir(marker.parent)
+        self.flush_esp()
+        print(f'Stage 2 trial rearmed for kernel {selected} at {relative}, sha256 {digest}; '
+              f'live image kept; the next boot tries it once (unlock the disk in that boot '
+              f'so it can commit)')
 
     def deferred_dt_devices(self):
         """DT-described devices on the kernel's deferred-probe pending list, with their reasons."""
@@ -1195,7 +1260,9 @@ class Update:
                   'that trial is not managed here, nothing to commit')
             return
         if current[0] == 'spent' and not trial:
-            print(f'aurora-stage2-commit: trial {relative} fell back; live Stage 2 kept, candidate left for inspection')
+            print(f'aurora-stage2-commit: trial {relative} fell back; live Stage 2 kept, '
+                  f'candidate left for inspection (if the trial stopped before unlocking '
+                  f'the disk, run {self.retry_command!r} to try it once more)')
             return
         if current != ('spent', relative) or trial != relative:
             return
@@ -1582,6 +1649,7 @@ def main(argv=None, root=Path('/'), env=None):
     parser.add_argument('--finish-add', action='store_true')
     parser.add_argument('--commit', action='store_true')
     parser.add_argument('--guard', action='store_true')
+    parser.add_argument('--retry', action='store_true')
     parser.add_argument('--wait-probe', action='store_true')
     parser.add_argument('--cleanup-remove', action='store_true')
     # Exit 0 when the removal was left to the running package transaction.
@@ -1599,6 +1667,8 @@ def main(argv=None, root=Path('/'), env=None):
             update.wait_probe()
         elif args.commit:
             update.commit()
+        elif args.retry:
+            update.retry_trial()
         elif args.cleanup_remove:
             update.cleanup_remove()
         elif args.defer_remove:

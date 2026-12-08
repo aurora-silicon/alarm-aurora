@@ -16,12 +16,18 @@ export CONFIG=${CONFIG:-/etc/m1n1.conf}
 export AURORA_DEVICE_TREE_COMPATIBLE=${AURORA_DEVICE_TREE_COMPATIBLE:-/proc/device-tree/compatible}
 export AURORA_MONITOR_FREE_MARKER=${AURORA_MONITOR_FREE_MARKER:-/usr/share/aura/monitor-free}
 : "${AURORA_BOOTCHAIN:=/usr/libexec/aurora/bootchain_arch.py}"
+allow_downgrade=false
+if [[ ${1:-} == --allow-downgrade ]]; then
+    allow_downgrade=true
+    shift
+fi
 mode=${1:-}
-if [[ $mode == --commit || $mode == --guard ]]; then
+if [[ $mode == --commit || $mode == --guard || $mode == --retry ]]; then
+    [[ $# -le 1 ]] || { echo "unknown update-m1n1 option" >&2; exit 2; }
     export AURORA_KERNEL_ACTION=refresh AURORA_KERNEL_VERSION=
     export TARGET=${TARGET:-}
 else
-    [[ -z $mode || $mode != --* ]] || { echo "unknown update-m1n1 option" >&2; exit 2; }
+    [[ $# -le 1 && ( -z $mode || $mode != --* ) ]] || { echo "unknown update-m1n1 option" >&2; exit 2; }
     # The pacman hook runs once after the whole transaction, so the
     # installed kernels are already final: pick the newest.
     export AURORA_KERNEL_ACTION=refresh AURORA_KERNEL_VERSION=
@@ -40,7 +46,7 @@ cleanup() {
 trap cleanup EXIT
 
 # Preflight before mounting the ESP. The apply pass checks again under the lock.
-if [[ $mode != --commit && $mode != --guard ]]; then
+if [[ $mode != --commit && $mode != --guard && $mode != --retry ]]; then
     python3 "$AURORA_BOOTCHAIN" --check || exit 1
 fi
 if [[ -z $TARGET ]]; then
@@ -62,5 +68,6 @@ if [[ -n $ESP_ROOT ]]; then
 fi
 export ESP_ROOT ESP_DEVICE ESP_FSTYPE
 args=()
-[[ $mode != --commit && $mode != --guard ]] || args+=("$mode")
+if $allow_downgrade; then args+=(--allow-downgrade); fi
+[[ $mode != --commit && $mode != --guard && $mode != --retry ]] || args+=("$mode")
 python3 "$AURORA_BOOTCHAIN" "${args[@]}"

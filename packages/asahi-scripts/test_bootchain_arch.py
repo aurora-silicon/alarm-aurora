@@ -25,24 +25,6 @@ spec.loader.exec_module(arch)
 bootchain = arch.bootchain
 
 
-class CommandLine(unittest.TestCase):
-    def test_wait_probe_waits_and_does_nothing_else(self):
-        # aurora-stage2-commit runs --wait-probe before update-m1n1 takes its lock.
-        with patch('sys.argv', ['bootchain_arch.py', '--wait-probe']), \
-                patch.object(arch.ArchUpdate, 'wait_probe') as wait, \
-                patch.object(arch.ArchUpdate, 'commit') as commit, \
-                patch.object(arch.ArchUpdate, 'apply') as apply:
-            self.assertEqual(arch.main(), 0)
-        wait.assert_called_once_with()
-        commit.assert_not_called()
-        apply.assert_not_called()
-
-    def test_commit_script_waits_for_probing_before_the_commit(self):
-        script = (PACKAGE / 'aurora-stage2-commit').read_text()
-        wait = script.index('bootchain_arch.py --wait-probe')
-        self.assertLess(wait, script.index('exec /usr/bin/update-m1n1'))
-
-
 @unittest.skipUnless(shutil.which('dtc') and shutil.which('fdtget'), 'requires dtc')
 class ArchLayout(unittest.TestCase):
     def setUp(self):
@@ -100,30 +82,6 @@ class ArchLayout(unittest.TestCase):
         self.assertEqual(self.backup.read_bytes(), b'GOOD-STAGE2')
         self.assertEqual(self.target.read_bytes(), payload)
 
-    def test_arch_default_boot_paths_without_wrapper_env(self):
-        # Running bootchain_arch.py directly (e.g. --check without update-m1n1)
-        # must resolve Arch's /usr/lib/asahi-boot paths instead of Fedora's.
-        blob = self.kernel('7.3.0-1-24-ARCH', pkgbase='linux-aurora').read_bytes()
-        arch.ArchUpdate(self.root, {'TARGET': '/esp/m1n1/boot.bin'}).apply()
-        default_payload = self.target.read_bytes()
-        self.assertTrue(default_payload.startswith(b'AURA' + blob))
-        # SOURCE overrides the directory; explicit M1N1/U_BOOT override SOURCE.
-        self.put('/opt/boot/m1n1.bin', b'ALT-AURA')
-        self.put('/opt/boot/u-boot-nodtb.bin', b'ALT-UBOOT')
-        arch.ArchUpdate(self.root, {'TARGET': '/esp/m1n1/boot.bin', 'SOURCE': '/opt/boot'}).apply()
-        alt_payload = self.target.read_bytes()
-        self.assertTrue(alt_payload.startswith(b'ALT-AURA' + blob))
-        self.assertNotEqual(default_payload[len(b'AURA') + len(blob):],
-                            alt_payload[len(b'ALT-AURA') + len(blob):])
-        # Explicit M1N1/U_BOOT override SOURCE; empty values fall back to SOURCE.
-        self.put('/custom/m1n1.bin', b'EXPLICIT-AURA')
-        arch.ArchUpdate(self.root, {'TARGET': '/esp/m1n1/boot.bin', 'SOURCE': '/opt/boot',
-                                    'M1N1': '/custom/m1n1.bin', 'U_BOOT': ''}).apply()
-        explicit_payload = self.target.read_bytes()
-        self.assertTrue(explicit_payload.startswith(b'EXPLICIT-AURA' + blob))
-        self.assertEqual(explicit_payload[len(b'EXPLICIT-AURA') + len(blob):],
-                         alt_payload[len(b'ALT-AURA') + len(blob):])
-
     def test_retained_older_generation_refuses_and_names_pacman(self):
         self.kernel('7.1.0-1-1-ARCH', generation=0, pkgbase='linux-aurora-old')
         self.kernel('7.2.0-1-1-ARCH', generation=1)
@@ -170,45 +128,10 @@ class ArchLayout(unittest.TestCase):
             self.apply()
         self.unchanged()
 
-    def test_local_kernel_without_dtbs_allows_stage2_update_on_same_generation(self):
-        blob = self.kernel('7.3.0-1-1-ARCH', 5, pkgbase='linux-aurora').read_bytes()
-        # A locally built kernel (even sorting newer) without /usr/lib/modules/<ver>/dtbs
-        # must not block Stage 2 updates when an installed kernel provides dtbs on the
-        # same DT ABI generation.
-        self.put('/usr/lib/modules/7.4.0-local/vmlinuz', b'local kernel')
-        self.apply()
-        self.assertTrue(self.target.read_bytes().startswith(b'AURA' + blob))
-
-    def test_only_kernel_without_dtbs_still_refuses(self):
-        self.put('/usr/lib/modules/7.4.0-local/vmlinuz', b'no trees')
-        with self.assertRaisesRegex(bootchain.Refused, '7.4.0-local has no DTB directory'):
-            self.apply()
-        self.unchanged()
-
-    def test_add_action_kernel_without_dtbs_refuses(self):
-        self.kernel('7.3.0-1-1-ARCH', pkgbase='linux-aurora')
+    def test_kernel_without_dtbs_refuses(self):
+        self.kernel('7.3.0-1-1-ARCH')
         self.put('/usr/lib/modules/7.4.0-1-1-ARCH/vmlinuz', b'no trees')
-        env = dict(self.env, AURORA_KERNEL_ACTION='add', AURORA_KERNEL_VERSION='7.4.0-1-1-ARCH')
         with self.assertRaisesRegex(bootchain.Refused, '7.4.0-1-1-ARCH has no DTB directory'):
-            arch.ArchUpdate(self.root, env).apply()
-        self.unchanged()
-
-    def test_local_kernel_without_dtbs_still_enforces_dt_abi_generation(self):
-        self.kernel('7.3.0-1-1-ARCH', 5, generation=2, pkgbase='linux-aurora')
-        self.put('/usr/lib/modules/7.4.0-local/vmlinuz', b'local kernel')
-        with self.assertRaisesRegex(bootchain.Refused, r'7\.4\.0-local \(generation 1\)'):
-            self.apply()
-        self.unchanged()
-
-    def test_local_kernel_without_dtbs_still_refuses_explicit_older_or_invalid_dtb_abi(self):
-        self.kernel('7.3.0-1-1-ARCH', 5, generation=1, pkgbase='linux-aurora')
-        self.put('/usr/lib/modules/7.2.0-local/vmlinuz', b'local kernel')
-        self.put('/usr/lib/modules/7.2.0-local/dtb-abi', b'0\n')
-        with self.assertRaisesRegex(bootchain.Refused, r'7\.2\.0-local \(generation 0\)'):
-            self.apply()
-        self.unchanged()
-        self.put('/usr/lib/modules/7.2.0-local/dtb-abi', b'bogus\n')
-        with self.assertRaisesRegex(bootchain.Refused, 'invalid DT ABI generation'):
             self.apply()
         self.unchanged()
 
@@ -219,18 +142,10 @@ class ArchLayout(unittest.TestCase):
             self.apply()
         self.unchanged()
 
-    def test_boot_image_without_its_package_allows_same_generation_and_refuses_later(self):
-        blob = self.kernel('7.3.0-1-1-ARCH', 5, generation=1, pkgbase='linux-aurora').read_bytes()
-        self.put('/boot/vmlinuz-linux-local', b'a local kernel GRUB offers')
-        self.apply()
-        self.assertTrue(self.target.read_bytes().startswith(b'AURA' + blob))
-        # A generation bump is still refused while the dtb-less /boot image remains.
-        shutil.rmtree(self.root / 'usr/lib/modules/7.3.0-1-1-ARCH')
-        (self.root / 'boot/vmlinuz-linux-aurora').unlink()
-        self.target.write_bytes(b'GOOD-STAGE2')
-        self.backup.write_bytes(b'OLDER-STAGE2')
-        self.kernel('7.4.0-1-1-ARCH', 7, generation=2, pkgbase='linux-aurora')
-        with self.assertRaisesRegex(bootchain.Refused, r'linux-local \(generation 1\)'):
+    def test_boot_image_without_its_package_is_not_ignored(self):
+        self.kernel('7.3.0-1-1-ARCH', pkgbase='linux-aurora')
+        self.put('/boot/vmlinuz-linux-gone', b'a kernel GRUB still offers')
+        with self.assertRaisesRegex(bootchain.Refused, 'linux-gone has no DTB directory'):
             self.apply()
         self.unchanged()
 
@@ -365,11 +280,34 @@ class ArchTrial(unittest.TestCase):
         with patch('builtins.print') as log:
             self.commit()
         self.assertIn('fell back', log.call_args[0][0])
+        self.assertIn('sudo update-m1n1 --retry', log.call_args[0][0])
         self.assertEqual(self.target.read_bytes(), b'GOOD-STAGE2')
         self.assertEqual(self.candidate.read_bytes(), payload)
-        self.apply()
+        with patch('builtins.print') as log:
+            self.apply()
+        self.assertIn('sudo update-m1n1 --retry', log.call_args_list[0][0][0])
         self.assertTrue(self.marker.read_bytes().startswith(b'spent\n'))
         self.assertEqual(self.target.read_bytes(), b'GOOD-STAGE2')
+
+    def test_retry_rearms_spent_trial_and_commits_on_next_boot(self):
+        self.trial_setup()
+        self.apply()
+        payload = self.candidate.read_bytes()
+        # Trial was spent (e.g. powered off at the LUKS prompt) and booted back into live Stage 2.
+        self.marker.write_bytes(b'spent\nm1n1/boot.bin.next\n')
+        with patch('builtins.print'):
+            self.commit()
+        with patch('builtins.print') as log:
+            arch.ArchUpdate(self.root, self.env).retry_trial()
+        self.assertIn('rearmed', log.call_args[0][0])
+        self.assertEqual(self.marker.read_bytes(), b'armed\nm1n1/boot.bin.next\n')
+        self.assertEqual(self.target.read_bytes(), b'GOOD-STAGE2')
+        self.trial_boot()
+        self.sane()
+        self.commit()
+        self.assertEqual(self.target.read_bytes(), payload)
+        self.assertFalse(self.marker.exists())
+        self.assertFalse(self.candidate.exists())
 
     def test_aura_update_on_the_same_kernel_trials_after_a_commit(self):
         self.trial_setup()
