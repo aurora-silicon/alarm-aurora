@@ -5,13 +5,12 @@ pkgdesc='Opt-in Thunderbolt/USB4 NVIDIA eGPU bring-up and desktop session integr
 arch=('any')
 license=('MIT')
 url='https://github.com/aurora-silicon/aurora-platform'
-depends=('bash' 'coreutils' 'gawk' 'kmod' 'systemd')
 optdepends=('nvidia-open-aurora-dkms: patched NVIDIA open kernel modules for Apple Silicon 16K + user4k')
 checkdepends=('python')
 install=aurora-nvidia-egpu.install
-_commit=f32cd14155a4b389bd5cfbcce3e435e2c74e847e
+_commit=634b7344094a67f7934bb8b34da6f8c51678eb67
 source=("$pkgname-$_commit.tar.gz::https://codeload.github.com/aurora-silicon/aurora-platform/tar.gz/$_commit")
-sha256sums=('c8e0fc0fdc872af24a5f6e5c3de70ed32be34149c1246c86e877cc2d275eb402')
+sha256sums=('24941048fd445685a7cf29425d2578717c6a0608f28db02da1c073db2f1fb542')
 
 check() {
   cd "aurora-platform-$_commit"
@@ -19,6 +18,7 @@ check() {
 }
 
 package() {
+  depends=('bash' 'coreutils' 'gawk' 'kmod' 'systemd' 'nvidia-utils')
   make -C "aurora-platform-$_commit" install-egpu DESTDIR="$pkgdir" PREFIX=/usr
   install -Dm644 "aurora-platform-$_commit/LICENSE" "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
   install -Dm644 /dev/stdin "$pkgdir/usr/lib/systemd/system-preset/90-aurora-nvidia-egpu.preset" <<'EOF'

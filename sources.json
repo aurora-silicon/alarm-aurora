@@ -431,10 +431,10 @@
   },
   "aurora-nvidia-egpu": {
     "repository": "https://github.com/aurora-silicon/aurora-platform",
-    "commit": "f32cd14155a4b389bd5cfbcce3e435e2c74e847e",
+    "commit": "634b7344094a67f7934bb8b34da6f8c51678eb67",
     "version": "0.1.14",
-    "source_url": "https://codeload.github.com/aurora-silicon/aurora-platform/tar.gz/f32cd14155a4b389bd5cfbcce3e435e2c74e847e",
-    "archive_root": "aurora-platform-f32cd14155a4b389bd5cfbcce3e435e2c74e847e",
-    "sha256": "c8e0fc0fdc872af24a5f6e5c3de70ed32be34149c1246c86e877cc2d275eb402"
+    "source_url": "https://codeload.github.com/aurora-silicon/aurora-platform/tar.gz/634b7344094a67f7934bb8b34da6f8c51678eb67",
+    "archive_root": "aurora-platform-634b7344094a67f7934bb8b34da6f8c51678eb67",
+    "sha256": "24941048fd445685a7cf29425d2578717c6a0608f28db02da1c073db2f1fb542"
   }
 }
