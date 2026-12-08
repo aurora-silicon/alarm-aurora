@@ -479,9 +479,18 @@ class Recipes(unittest.TestCase):
         self.assertIn('vercmp "$2" 20261023-4', install)
         self.assertRegex(PKGBUILD.read_text(), r'(?m)^pkgname=update-aura$')
         self.assertRegex(PKGBUILD.read_text(), r'(?m)^pkgver=20261023$')
-        self.assertRegex(PKGBUILD.read_text(), r'(?m)^pkgrel=21$')
+        self.assertRegex(PKGBUILD.read_text(), r'(?m)^pkgrel=22$')
         self.assertRegex(PKGBUILD.read_text(), r"(?m)^conflicts=\('asahi-scripts'\)$")
         self.assertRegex(PKGBUILD.read_text(), r"(?m)^replaces=\('asahi-scripts'\)$")
+        pkg = PKGBUILD.read_text()
+        for dead in ('/usr/bin/asahi-diagnose', '/usr/bin/asahi-fwupdate',
+                     '/usr/bin/first-boot', '/usr/lib/systemd/system/first-boot.service'):
+            self.assertIn(dead, pkg)
+        self.assertIn('65-autosuspend-override-aurora-sdhci.hwdb', pkg)
+        self.assertRegex((ROOT / 'packages/aura/PKGBUILD').read_text(),
+                         r"(?m)^  depends=\('update-aura>=20261023-21' ")
+        self.assertRegex((ROOT / 'packages/aurora-firmware/PKGBUILD').read_text(),
+                         r"(?m)^  depends=\('bash' 'update-aura' ")
 
     def test_the_hook_runs_after_kernel_removal_too(self):
         hook = (PKGBUILD.parent / '95-update-aura-install.hook').read_text()

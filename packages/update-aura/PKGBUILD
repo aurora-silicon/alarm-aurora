@@ -22,7 +22,7 @@
 # Stage 1; the stage2-sign-hook marker tells aurora-secboot stage1 build so.
 pkgname=update-aura
 pkgver=20261023
-pkgrel=21
+pkgrel=22
 pkgdesc='Aurora Silicon Stage 2 updater and maintenance scripts'
 arch=('any')
 url='https://github.com/aurora-silicon/alarm-aurora'
@@ -115,6 +115,17 @@ package() {
   make PREFIX=/usr DESTDIR=${pkgdir} install-arch
   # The tag's macsmc-battery units would write the charge limit beside UPower.
   make PREFIX=/usr DESTDIR=${pkgdir} uninstall-macsmc-battery
+  # Remove dead upstream extras (aurora-diag/aurora-firstboot replace them;
+  # asahi-fwupdate invokes asahi-fwextract which Aurora does not ship) and
+  # match Fedora's Aurora hwdb filename.
+  rm -f "$pkgdir/usr/bin/asahi-diagnose" \
+        "$pkgdir/usr/bin/asahi-fwupdate" \
+        "$pkgdir/usr/bin/first-boot" \
+        "$pkgdir/usr/lib/systemd/system/first-boot.service"
+  if [[ -f "$pkgdir/usr/lib/udev/hwdb.d/65-autosuspend-override-asahi-sdhci.hwdb" ]]; then
+    mv "$pkgdir/usr/lib/udev/hwdb.d/65-autosuspend-override-asahi-sdhci.hwdb" \
+       "$pkgdir/usr/lib/udev/hwdb.d/65-autosuspend-override-aurora-sdhci.hwdb"
+  fi
   rm -f "$pkgdir/usr/share/libalpm/hooks/95-m1n1-install.hook"
   install -Dm644 "${srcdir}/95-update-aura-install.hook" "$pkgdir/usr/share/libalpm/hooks/95-update-aura-install.hook"
   install -Dm755 "${srcdir}/update-aura" "$pkgdir/usr/bin/update-aura"

@@ -1,7 +1,7 @@
 # Aurora bootloader; ordinary updates refresh ESP Stage 2, never enroll Stage 1.
 pkgname=aura
 pkgver=1.0.0b20
-pkgrel=2
+pkgrel=3
 pkgdesc='Aurora Silicon bootloader for Apple Silicon'
 arch=('aarch64')
 groups=('aurora-platform-apple-silicon')
@@ -67,9 +67,9 @@ build() {
 }
 package() {
   # Required on the installed system, not to build the bootloader. A Mach-O Mac
-  # needs the update-m1n1 that leaves boot.bin alone, or this aura could overwrite it.
+  # needs the update-aura that leaves boot.bin alone, or this aura could overwrite it.
   # A new aura reaches Stage 2 through the updater's aura-try trial.
-  depends=('asahi-scripts>=20260127.1' 'aurora-stage2-ctxr-slot' 'aurora-stage2-trial' 'uboot-aurora' "${_ctxr_kernel[@]}")
+  depends=('update-aura>=20261023-21' 'aurora-stage2-ctxr-slot' 'aurora-stage2-trial' 'uboot-aurora' "${_ctxr_kernel[@]}")
   # Building a PR candidate does not assert release/hardware qualification.
   install -Dm644 aura/build/aura.bin "$pkgdir/usr/lib/aurora-boot/aura.bin"
   # LEGACY-ASAHI(2027-02-28): keep legacy payload paths while updaters migrate.
