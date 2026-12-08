@@ -1,5 +1,5 @@
 post_install() {
-  # On a running J714s the sleep policy applies from the next suspend, the lid
-  # setting from the next boot. The unit's condition skips every other Mac.
+  # Logind reads the lid policy on its next start. The unit installs it only
+  # when the kernel selected deep sleep.
   systemctl start aurora-m5-sleep-policy.service >/dev/null 2>&1 || :
 }
