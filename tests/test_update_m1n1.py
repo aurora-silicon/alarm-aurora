@@ -469,20 +469,21 @@ class Recipes(unittest.TestCase):
                       (units / 'aurora-stage2-commit.service').read_text())
         self.assertIn('ExecStart=/usr/libexec/aurora/aurora-stage2-commit --guard\n',
                       (units / 'aurora-stage2-guard.service').read_text())
-        self.assertIn('exec /usr/bin/update-m1n1 "$@"', (units / 'aurora-stage2-commit').read_text())
+        self.assertIn('exec /usr/bin/update-aura "$@"', (units / 'aurora-stage2-commit').read_text())
         self.assertIn('/usr/libexec/aurora/bootchain_arch.py', SCRIPT.read_text())
         install = (units / 'asahi-scripts.install').read_text()
         self.assertIn('preset \\\n    aurora-stage2-commit.service aurora-stage2-guard.timer', install)
         # 20261023-4 brought the units; later releases must not preset them again.
         self.assertIn('vercmp "$2" 20261023-4', install)
         self.assertRegex(PKGBUILD.read_text(), r'(?m)^pkgver=20261023$')
-        self.assertRegex(PKGBUILD.read_text(), r'(?m)^pkgrel=19$')
+        self.assertRegex(PKGBUILD.read_text(), r'(?m)^pkgrel=20$')
 
     def test_the_hook_runs_after_kernel_removal_too(self):
         hook = (PKGBUILD.parent / '95-m1n1-install.hook').read_text()
         for line in ('Operation = Install', 'Operation = Upgrade', 'Operation = Remove',
                      'Target = usr/lib/modules/*/dtbs/*', 'Target = usr/lib/modules/*/dtb-abi',
-                     'Target = usr/lib/asahi-boot/*', 'When = PostTransaction', 'Exec = /usr/bin/update-m1n1'):
+                     'Target = usr/lib/aurora-boot/*', 'Target = usr/lib/asahi-boot/*',
+                     'When = PostTransaction', 'Exec = /usr/bin/update-aura'):
             self.assertIn(line + '\n', hook)
 
     def test_aura_needs_the_capability_only_this_package_provides(self):
@@ -650,6 +651,101 @@ class Recipes(unittest.TestCase):
             git('commit', '-q', '-m', 'bump')
             tag, short = eval_tag()
             self.assertEqual(tag, f'1.0.0b19-g{short}')
+
+
+class UpdateAuraPathSelectionTests(unittest.TestCase):
+    def eval_config(self, setup, env=None):
+        text = SCRIPT.read_text()
+        body = text[:text.index('# Unset means the newest installed kernel')]
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            setup(root)
+            rewritten = (body
+                         .replace('/etc/default/', f'{root}/etc/default/')
+                         .replace('/etc/aura.conf', f'{root}/etc/aura.conf')
+                         .replace('/etc/m1n1.conf', f'{root}/etc/m1n1.conf')
+                         .replace('/usr/lib/aurora-boot/', f'{root}/usr/lib/aurora-boot/')
+                         .replace('/usr/lib/asahi-boot/', f'{root}/usr/lib/asahi-boot/'))
+            probe = rewritten + '\nprintf "%s\\n%s\\n%s\\n" "$M1N1" "$U_BOOT" "$CONFIG"\n'
+            clean_env = {'PATH': os.environ.get('PATH', '/usr/bin:/bin')}
+            if env:
+                clean_env.update(env)
+            res = subprocess.run(['bash', '-c', probe], capture_output=True, text=True, env=clean_env)
+            return res, root
+
+    def test_prefers_aurora_boot_and_aura_conf_over_legacy(self):
+        def setup(root):
+            for p, data in (
+                ('usr/lib/aurora-boot/aura.bin', b'AURA-NEW'),
+                ('usr/lib/aurora-boot/u-boot-nodtb.bin', b'UBOOT-NEW'),
+                ('usr/lib/asahi-boot/m1n1.bin', b'AURA-OLD'),
+                ('usr/lib/asahi-boot/u-boot-nodtb.bin', b'UBOOT-OLD'),
+                ('etc/aura.conf', b'new=1\n'),
+                ('etc/m1n1.conf', b'old=1\n'),
+            ):
+                dst = root / p
+                dst.parent.mkdir(parents=True, exist_ok=True)
+                dst.write_bytes(data)
+
+        res, root = self.eval_config(setup)
+        self.assertEqual(res.returncode, 0, res.stderr)
+        self.assertEqual(res.stdout.splitlines(), [
+            f'{root}/usr/lib/aurora-boot/aura.bin',
+            f'{root}/usr/lib/aurora-boot/u-boot-nodtb.bin',
+            f'{root}/etc/aura.conf',
+        ])
+
+    def test_falls_back_to_legacy_paths_when_new_absent_or_empty(self):
+        def setup(root):
+            (root / 'usr/lib/aurora-boot').mkdir(parents=True)
+            (root / 'usr/lib/aurora-boot/aura.bin').write_bytes(b'')
+            (root / 'usr/lib/aurora-boot/u-boot-nodtb.bin').mkdir()
+            (root / 'usr/lib/asahi-boot').mkdir(parents=True)
+            (root / 'usr/lib/asahi-boot/m1n1.bin').write_bytes(b'AURA-OLD')
+            (root / 'usr/lib/asahi-boot/u-boot-nodtb.bin').write_bytes(b'UBOOT-OLD')
+            (root / 'etc').mkdir(parents=True)
+            (root / 'etc/m1n1.conf').write_bytes(b'old=1\n')
+
+        res, root = self.eval_config(setup)
+        self.assertEqual(res.returncode, 0, res.stderr)
+        self.assertEqual(res.stdout.splitlines(), [
+            f'{root}/usr/lib/asahi-boot/m1n1.bin',
+            f'{root}/usr/lib/asahi-boot/u-boot-nodtb.bin',
+            f'{root}/etc/m1n1.conf',
+        ])
+
+    def test_default_update_aura_overrides_legacy_update_m1n1(self):
+        def setup(root):
+            (root / 'etc/default').mkdir(parents=True)
+            (root / 'etc/default/update-m1n1').write_text('M1N1=/old.bin\nM1N1_UPDATE_DISABLED=1\n')
+            (root / 'etc/default/update-aura').write_text('AURA=/new.bin\nAURA_UPDATE_DISABLED=\n')
+
+        res, root = self.eval_config(setup)
+        self.assertEqual(res.returncode, 0, res.stderr)
+        self.assertEqual(res.stdout.splitlines()[0], '/new.bin')
+
+    def test_update_disabled_exits_zero_before_bootchain(self):
+        def setup(root):
+            (root / 'etc/default').mkdir(parents=True)
+            (root / 'etc/default/update-aura').write_text('AURA_UPDATE_DISABLED=1\n')
+
+        res, _ = self.eval_config(setup)
+        self.assertEqual(res.returncode, 0)
+        self.assertEqual(res.stdout, '')
+
+    def test_source_override_prefers_aura_bin_then_m1n1_bin(self):
+        with tempfile.TemporaryDirectory() as src_tmp:
+            src = Path(src_tmp)
+            (src / 'm1n1.bin').write_bytes(b'OLD')
+            res, _ = self.eval_config(lambda _: None, env={'SOURCE': str(src)})
+            self.assertEqual(res.returncode, 0, res.stderr)
+            self.assertEqual(res.stdout.splitlines()[:2], [f'{src}/m1n1.bin', f'{src}/u-boot-nodtb.bin'])
+
+            (src / 'aura.bin').write_bytes(b'NEW')
+            res, _ = self.eval_config(lambda _: None, env={'SOURCE': str(src)})
+            self.assertEqual(res.returncode, 0, res.stderr)
+            self.assertEqual(res.stdout.splitlines()[:2], [f'{src}/aura.bin', f'{src}/u-boot-nodtb.bin'])
+
 
 if __name__ == '__main__':
     unittest.main()
