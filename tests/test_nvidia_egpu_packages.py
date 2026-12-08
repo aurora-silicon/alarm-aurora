@@ -40,6 +40,8 @@ class NvidiaEgpuPackageTests(unittest.TestCase):
     def test_egpu_runtime_declares_nvidia_userspace(self):
         pkgbuild = (ROOT / 'packages/aurora-nvidia-egpu/PKGBUILD').read_text()
         self.assertIn("'nvidia-utils'", pkgbuild)
+        dkms_pb = (ROOT / 'packages/nvidia-open-aurora-dkms/PKGBUILD').read_text()
+        self.assertIn('"nvidia-utils=${pkgver}"', dkms_pb)
 
     def test_dkms_conf_and_apple_silicon_patch_contents(self):
         dkms = (ROOT / 'packages/nvidia-open-aurora-dkms/dkms.conf').read_text()

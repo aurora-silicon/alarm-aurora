@@ -35,7 +35,7 @@ build() {
 }
 
 package() {
-  depends=('dkms' 'aurora-nvidia-egpu')
+  depends=('dkms' 'aurora-nvidia-egpu' "nvidia-utils=${pkgver}")
   cd "open-gpu-kernel-modules-$_commit"
   local dkms_dir="$pkgdir/usr/src/nvidia-open-aurora-$pkgver"
   install -dm755 "$dkms_dir"
