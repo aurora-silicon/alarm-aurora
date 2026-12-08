@@ -8,9 +8,10 @@ Operation = Upgrade
 Operation = Remove
 Target = usr/lib/modules/*/dtbs/*
 Target = usr/lib/modules/*/dtb-abi
+Target = usr/lib/aurora-boot/*
 Target = usr/lib/asahi-boot/*
 
 [Action]
-Description = Updating m1n1 image...
+Description = Updating Stage 2 (aura) image...
 When = PostTransaction
-Exec = /usr/bin/update-m1n1
+Exec = /usr/bin/update-aura
