@@ -92,10 +92,12 @@ class InitramfsModuleTests(unittest.TestCase):
 
     def test_early_kms_carries_t6050_dp_and_sn201202x_chain(self):
         # M4/M5 Type-C PD controllers (sn201202x) and T6050's DP PHY
-        # (atc-t6050-dp) supply the external DCPs during early KMS coldplug.
+        # (atc-t6050-dp, carried by add_all_modules '/drivers/phy/apple/')
+        # supply the external DCPs during early KMS coldplug.
         hook = [line.strip() for line in (BOOT/'aurora-early-kms.install').read_text().splitlines()]
-        for module in ('i2c-pasemi-platform?', 'sn201202x?', 'atc-t6050-dp?'):
+        for module in ('i2c-pasemi-platform?', 'sn201202x?'):
             self.assertIn(f'add_module {module}', hook)
+        self.assertIn("add_all_modules '/drivers/phy/apple/'", hook)
         config = (ROOT/'packages/linux-aurora/config').read_text().splitlines()
         for option in ('CONFIG_TYPEC_SN201202X=m', 'CONFIG_PHY_APPLE_T6050_DP=m'):
             self.assertIn(option, config)
