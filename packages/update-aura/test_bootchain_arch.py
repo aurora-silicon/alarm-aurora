@@ -280,12 +280,12 @@ class ArchTrial(unittest.TestCase):
         with patch('builtins.print') as log:
             self.commit()
         self.assertIn('fell back', log.call_args[0][0])
-        self.assertIn('sudo update-m1n1 --retry', log.call_args[0][0])
+        self.assertIn('sudo update-aura --retry', log.call_args[0][0])
         self.assertEqual(self.target.read_bytes(), b'GOOD-STAGE2')
         self.assertEqual(self.candidate.read_bytes(), payload)
         with patch('builtins.print') as log:
             self.apply()
-        self.assertIn('sudo update-m1n1 --retry', log.call_args_list[0][0][0])
+        self.assertIn('sudo update-aura --retry', log.call_args_list[0][0][0])
         self.assertTrue(self.marker.read_bytes().startswith(b'spent\n'))
         self.assertEqual(self.target.read_bytes(), b'GOOD-STAGE2')
 

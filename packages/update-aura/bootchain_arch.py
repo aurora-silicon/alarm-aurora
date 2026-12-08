@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: MIT
 """Arch Linux ARM layout for Aurora's shared Stage 2 updater.
 
-bootchain.py is fedora-aurora's packages/update-m1n1/bootchain.py, unchanged.
+bootchain.py is fedora-aurora's packages/update-aura/bootchain.py, unchanged.
 It owns the DT ABI generation guard, the aura-try trial, the boot-time commit,
 the guard, and the checks that Stage 2 goes only to the file this boot's Stage 1
 loads and is never an older aura than the running one (fedora-aurora#452).
@@ -33,19 +33,12 @@ _DNF = re.compile(r"`sudo dnf remove ((?:'[^']*'(?: |(?=`)))+)`")
 
 
 class ArchUpdate(bootchain.Update):
-    retry_command = 'sudo update-m1n1 --retry'
-
     def __init__(self, root=Path('/'), env=None, allow_downgrade=False):
         super().__init__(root, env, allow_downgrade)
         # A pacman hook cannot take arguments: AURORA_STAGE2_ALLOW_DOWNGRADE=1
-        # allows one downgrade run, as `update-m1n1 --allow-downgrade` does.
+        # allows one downgrade run, as `update-aura --allow-downgrade` does.
         if self.env.get('AURORA_STAGE2_ALLOW_DOWNGRADE') == '1':
             self.allow_downgrade = True
-
-    def downgrade_hold(self, payload):
-        reason = super().downgrade_hold(payload)
-        return reason and reason.replace("'sudo update-aura --allow-downgrade'",
-                                         "'sudo update-m1n1 --allow-downgrade'")
 
     def kernel_images(self):
         modules = {p.parent.name: p for p in self.path('/usr/lib/modules').glob('*/vmlinuz')}
@@ -156,7 +149,7 @@ def main():
         else:
             update.apply()
     except (Refused, OSError, ValueError, subprocess.SubprocessError) as error:
-        print(f'update-m1n1: {error}; keeping the last complete Stage 2 and trial evidence', file=sys.stderr)
+        print(f'update-aura: {error}; keeping the last complete Stage 2 and trial evidence', file=sys.stderr)
         return 1
     return 0
 

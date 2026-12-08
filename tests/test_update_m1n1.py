@@ -24,13 +24,13 @@ import zlib
 
 sys.dont_write_bytecode = True
 ROOT = Path(__file__).resolve().parents[1]
-SCRIPT = ROOT / 'packages/asahi-scripts/update-m1n1'
-HELPER = ROOT / 'packages/asahi-scripts/bootchain_arch.py'
-SHARED = ROOT / 'packages/asahi-scripts/bootchain.py'
+SCRIPT = ROOT / 'packages/update-aura/update-aura'
+HELPER = ROOT / 'packages/update-aura/bootchain_arch.py'
+SHARED = ROOT / 'packages/update-aura/bootchain.py'
 _helper_spec = importlib.util.spec_from_file_location('ctxr_bootchain_arch', HELPER)
 bootchain = importlib.util.module_from_spec(_helper_spec)
 _helper_spec.loader.exec_module(bootchain)
-PKGBUILD = ROOT / 'packages/asahi-scripts/PKGBUILD'
+PKGBUILD = ROOT / 'packages/update-aura/PKGBUILD'
 
 # Every chip AuraStage1Format.usesMachO admits or names, and every one below it.
 MACHO_CHIPS = ('t8132', 't6040', 't6041', 't8140', 't8142', 't8152', 't6050', 't6051', 't6052', 't8130', 't8fff', 't6fff')
@@ -442,14 +442,16 @@ class Recipes(unittest.TestCase):
         recipe = PKGBUILD.read_text()
         sources = recipe.split('sha256sums=', 1)[0]
         for path in sorted(PKGBUILD.parent.iterdir()):
-            if (not path.is_file() or path.name in ('PKGBUILD', 'asahi-scripts.install')
+            if (not path.is_file() or path.name in ('PKGBUILD', 'update-aura.install')
                     or path.name.startswith('.') or path.suffix == '.pyc'):
                 continue
             with self.subTest(path.name):
                 self.assertRegex(sources, rf'(?m)^\s+{re.escape(path.name)}\)?$')
                 self.assertIn(hashlib.sha256(path.read_bytes()).hexdigest(), recipe)
-        self.assertIn('install -m755 "${srcdir}/update-m1n1" update-m1n1', recipe)
-        self.assertIn('install -m644 "${srcdir}/95-m1n1-install.hook" libalpm/hooks/95-m1n1-install.hook',
+        self.assertIn('install -m755 "${srcdir}/update-aura" update-m1n1', recipe)
+        self.assertIn('install -m644 "${srcdir}/95-update-aura-install.hook" libalpm/hooks/95-m1n1-install.hook',
+                      recipe)
+        self.assertIn('install -Dm644 "${srcdir}/95-update-aura-install.hook" "$pkgdir/usr/share/libalpm/hooks/95-update-aura-install.hook"',
                       recipe)
         self.assertIn('install -Dm644 -t "$pkgdir/usr/libexec/aurora" bootchain.py bootchain_arch.py', recipe)
         self.assertIn('install -Dm755 aurora-stage2-commit "$pkgdir/usr/libexec/aurora/aurora-stage2-commit"', recipe)
@@ -471,15 +473,18 @@ class Recipes(unittest.TestCase):
                       (units / 'aurora-stage2-guard.service').read_text())
         self.assertIn('exec /usr/bin/update-aura "$@"', (units / 'aurora-stage2-commit').read_text())
         self.assertIn('/usr/libexec/aurora/bootchain_arch.py', SCRIPT.read_text())
-        install = (units / 'asahi-scripts.install').read_text()
+        install = (units / 'update-aura.install').read_text()
         self.assertIn('preset \\\n    aurora-stage2-commit.service aurora-stage2-guard.timer', install)
         # 20261023-4 brought the units; later releases must not preset them again.
         self.assertIn('vercmp "$2" 20261023-4', install)
+        self.assertRegex(PKGBUILD.read_text(), r'(?m)^pkgname=update-aura$')
         self.assertRegex(PKGBUILD.read_text(), r'(?m)^pkgver=20261023$')
-        self.assertRegex(PKGBUILD.read_text(), r'(?m)^pkgrel=20$')
+        self.assertRegex(PKGBUILD.read_text(), r'(?m)^pkgrel=21$')
+        self.assertRegex(PKGBUILD.read_text(), r"(?m)^conflicts=\('asahi-scripts'\)$")
+        self.assertRegex(PKGBUILD.read_text(), r"(?m)^replaces=\('asahi-scripts'\)$")
 
     def test_the_hook_runs_after_kernel_removal_too(self):
-        hook = (PKGBUILD.parent / '95-m1n1-install.hook').read_text()
+        hook = (PKGBUILD.parent / '95-update-aura-install.hook').read_text()
         for line in ('Operation = Install', 'Operation = Upgrade', 'Operation = Remove',
                      'Target = usr/lib/modules/*/dtbs/*', 'Target = usr/lib/modules/*/dtb-abi',
                      'Target = usr/lib/aurora-boot/*', 'Target = usr/lib/asahi-boot/*',
@@ -487,8 +492,9 @@ class Recipes(unittest.TestCase):
             self.assertIn(line + '\n', hook)
 
     def test_aura_needs_the_capability_only_this_package_provides(self):
-        self.assertRegex(PKGBUILD.read_text(),
-                         r"(?m)^provides=\('aurora-stage2-ctxr-slot=1' 'aurora-stage2-trial=1'\)$")
+        self.assertRegex(
+            PKGBUILD.read_text(),
+            r"""(?m)^provides=\('aurora-stage2-ctxr-slot=1' 'aurora-stage2-trial=1' "asahi-scripts=\$\{pkgver\}-\$\{pkgrel\}"\)$""")
         aura = (ROOT / 'packages/aura/PKGBUILD').read_text()
         self.assertRegex(aura, r"(?m)^  depends=\(.*'aurora-stage2-ctxr-slot'.*\)$")
 
