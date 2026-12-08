@@ -8,9 +8,9 @@ url='https://github.com/aurora-silicon/aurora-platform'
 optdepends=('nvidia-open-aurora-dkms: patched NVIDIA open kernel modules for Apple Silicon 16K + user4k')
 checkdepends=('python')
 install=aurora-nvidia-egpu.install
-_commit=634b7344094a67f7934bb8b34da6f8c51678eb67
+_commit=cb962a804ba0eec80219593620def20cd5f4a962
 source=("$pkgname-$_commit.tar.gz::https://codeload.github.com/aurora-silicon/aurora-platform/tar.gz/$_commit")
-sha256sums=('24941048fd445685a7cf29425d2578717c6a0608f28db02da1c073db2f1fb542')
+sha256sums=('0815c87fa9ef7c738ae55f02e68768aea720533c3e1158f11dc79fb16413f988')
 
 check() {
   cd "aurora-platform-$_commit"

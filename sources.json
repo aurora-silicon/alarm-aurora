@@ -107,8 +107,8 @@
     "repository": "https://github.com/aurora-silicon/aurora-platform",
     "commit": "b8d92906483a946864d8d792bdea1a133e807029",
     "version": "0.1.13",
-    "source_url": "https://codeload.github.com/aurora-silicon/aurora-platform/tar.gz/b8d92906483a946864d8d792bdea1a133e807029",
-    "archive_root": "aurora-platform-b8d92906483a946864d8d792bdea1a133e807029",
+    "source_url": "https://codeload.github.com/aurora-silicon/aurora-platform/tar.gz/cb962a804ba0eec80219593620def20cd5f4a962",
+    "archive_root": "aurora-platform-cb962a804ba0eec80219593620def20cd5f4a962",
     "sha256": "87dabfa33466206454c49f9f55ed3b023787a4d8890f6f706a6bbe899caf77c1"
   },
   "libva-v4l2-request-avd": {
@@ -431,10 +431,10 @@
   },
   "aurora-nvidia-egpu": {
     "repository": "https://github.com/aurora-silicon/aurora-platform",
-    "commit": "634b7344094a67f7934bb8b34da6f8c51678eb67",
+    "commit": "cb962a804ba0eec80219593620def20cd5f4a962",
     "version": "0.1.14",
-    "source_url": "https://codeload.github.com/aurora-silicon/aurora-platform/tar.gz/634b7344094a67f7934bb8b34da6f8c51678eb67",
-    "archive_root": "aurora-platform-634b7344094a67f7934bb8b34da6f8c51678eb67",
-    "sha256": "24941048fd445685a7cf29425d2578717c6a0608f28db02da1c073db2f1fb542"
+    "source_url": "https://codeload.github.com/aurora-silicon/aurora-platform/tar.gz/cb962a804ba0eec80219593620def20cd5f4a962",
+    "archive_root": "aurora-platform-cb962a804ba0eec80219593620def20cd5f4a962",
+    "sha256": "0815c87fa9ef7c738ae55f02e68768aea720533c3e1158f11dc79fb16413f988"
   }
 }
