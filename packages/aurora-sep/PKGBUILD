@@ -1,6 +1,6 @@
 pkgname=aurora-sep
 pkgver=1
-pkgrel=31
+pkgrel=32
 pkgdesc='SEP trusted-key and fingerprint integration for Aurora'
 arch=('any')
 groups=('aurora-platform-apple-silicon')
@@ -20,8 +20,8 @@ sha256sums=('65839f2f4bc36e1f0fac997a27c4fd7f20c040be4ccba7501e36467497ea7397'
             '6bec7ecf92a835b641540a66da0df860ab811f976c81eed9e878ba3e528fd403'
             '7a20a5bf69b6fc7e60e70c4c20f5eb63ffdc41820d7d8213ec9085f527b4e6d0'
             '8d8df0ba2a6861b2edb2110e606906d84ca4848617621ad3cb48493a1522971d'
-            '7cbe764de13423e81b37c123ad81d4668783fe26e04155811ca6438a3b9fdea6'
-            '6671df7788366740d6b80c41be999e37d832f8efea9dffd504614b93c56ebf5f'
+            'cd827efae3c6420a3994d67b3c30340ce7a7664ee0108fe3d2d6fe528bc0463b'
+            'ab4da568fcb34a0f6882d8842ce2f29bf7bf264fd30c86e60caa3bf56a1a9288'
             '87de46450fe3322b74b50db64861cf42eeb725a0460a04f2a034c62e21f8f72f'
             '3ddb49b290365ecb569da19357a64f4ddce59b83dca89284c51215bd071f4716'
             '1a10476157907f7a68cc2a432ab3801e602a8f1431e9c1a92e4741f7dbb8b4f7'

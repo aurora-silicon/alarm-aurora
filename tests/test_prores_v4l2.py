@@ -11,7 +11,8 @@ FFMPEG_PATCHES = [
     '0003-avcodec-v4l2_m2m-add-ProRes-decoder-and-encoder.patch',
 ]
 GST_PATCHES = ['0001-v4l2-add-ProRes-decoder-and-encoder.patch',
-               '0002-v4l2videodec-switch-to-a-supported-capture-format-be.patch']
+               '0002-v4l2videodec-switch-to-a-supported-capture-format-be.patch',
+               '0003-v4l2videoenc-offset-DTS-and-set-min-pts-when-B-frames.patch']
 
 
 def recipe(name, expression):
@@ -43,8 +44,8 @@ class ProResV4l2Tests(unittest.TestCase):
     def test_ffmpeg_requires_v4l2_mem2mem_and_replaces_alarm(self):
         text = (ROOT / 'packages/ffmpeg/PKGBUILD').read_text()
         self.assertIn('    --enable-v4l2-m2m \\\n', text)
-        # ALARM's 2:9.0.2-5; the Aurora pkgrel sorts above it.
-        self.assertEqual(recipe('ffmpeg', 'echo "$epoch:$pkgver-$pkgrel"').strip(), '2:9.0.2-5.1')
+        # ALARM's 2:9.1-2; the Aurora pkgrel sorts above it.
+        self.assertEqual(recipe('ffmpeg', 'echo "$epoch:$pkgver-$pkgrel"').strip(), '2:9.1-2.1')
 
     def test_gst_plugins_good_installs_with_alarms_gstreamer_rebuilds(self):
         depends = recipe('gst-plugins-good', 'printf "%s\\n" "${depends[@]}"').split()
@@ -53,7 +54,7 @@ class ProResV4l2Tests(unittest.TestCase):
         self.assertIn('gstreamer>=1.28.9', depends)
         self.assertIn('gst-plugins-base-libs>=1.28.9', depends)
         self.assertFalse([d for d in depends if d.startswith('gst') and '=' in d and '>=' not in d])
-        self.assertEqual(recipe('gst-plugins-good', 'echo "$pkgver-$pkgrel"').strip(), '1.28.9-3.1')
+        self.assertEqual(recipe('gst-plugins-good', 'echo "$pkgver-$pkgrel"').strip(), '1.28.9-3.2')
         build = recipe('gst-plugins-good', 'declare -f build')
         # ALARM ships these plugins in gst-plugin-gtk, -qmlgl and -qml6.
         for option in ('gtk3', 'qt5', 'qt6'):

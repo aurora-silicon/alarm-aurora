@@ -882,10 +882,45 @@ class TrialTests(unittest.TestCase):
                                   ('1.0.0', True), ('1.6.1', False), ('unknown', False)]:
             self.put('/proc/device-tree/chosen/asahi,m1n1-stage1-version', version.encode() + b'\0')
             self.assertEqual(update.supports_trial(), expected, version)
-        # aura#313 renames the property; Stage 2 writes the old name too until 2027-02-28.
-        self.put('/proc/device-tree/chosen/aurora,aura-stage1-version', b'1.6.1\0')
-        self.assertTrue(update.supports_trial())
-        self.put('/proc/device-tree/chosen/aura,stage1-version', b'2.0.0\0')
+        # aura#313 renames the property and copies its value, which can be stock
+        # m1n1's: the new name gets the same qualification (LEGACY-ASAHI(2027-02-28)).
+        new = '/proc/device-tree/chosen/aurora,aura-stage1-version'
+        self.put(new, b'1.6.1\0')
+        self.assertFalse(update.supports_trial())
+        for version, expected in [('1.0.0b3', False), ('1.0.0b4', True), ('1.6.1', False)]:
+            self.put(new, version.encode() + b'\0')
+            self.assertEqual(update.supports_trial(), expected, version)
+        old = '/proc/device-tree/chosen/asahi,m1n1-stage1-version'
+        aura = '/proc/device-tree/chosen/aura,stage1-version'
+        # A stock value under the new name wins over the old name and stays unqualified.
+        self.put(old, b'1.0.0b4\0')
+        self.put(new, b'1.6.1\0')
+        self.assertEqual(update.stage1_version(), ('1.6.1', False))
+        self.assertFalse(update.supports_trial())
+        (self.root / old.lstrip('/')).unlink()
+        self.assertEqual(update.stage1_version(), ('1.6.1', False))
+        self.assertFalse(update.supports_trial())
+        # A blank, NUL-led, whitespace, malformed or non-ASCII new name falls back
+        # to a valid old one; bytes after the first NUL are ignored.
+        self.put(old, b'1.0.0b4\0')
+        for raw in (b'', b'\0', b' \0', b' \n\0', b'\0foo', b'unknown\0', b'\xff\xfe\0'):
+            self.put(new, raw)
+            self.assertEqual(update.stage1_version(), ('1.0.0b4', False), raw)
+            self.assertTrue(update.supports_trial(), raw)
+        self.put(new, b'1.0.0b4\0junk')
+        self.assertEqual(update.stage1_version(), ('1.0.0b4', False))
+        # An unreadable property counts as absent.
+        (self.root / new.lstrip('/')).unlink()
+        (self.root / new.lstrip('/')).mkdir()
+        self.assertEqual(update.stage1_version(), ('1.0.0b4', False))
+        (self.root / new.lstrip('/')).rmdir()
+        # Blank or NUL-led aura,stage1-version does not mask the legacy names.
+        for raw in (b' \0', b'\0foo'):
+            self.put(aura, raw)
+            self.assertEqual(update.stage1_version(), ('1.0.0b4', False), raw)
+        # aura,stage1-version stays authoritative.
+        self.put(aura, b'2.0.0\0')
+        self.assertEqual(update.stage1_version(), ('2.0.0', True))
         self.assertTrue(update.supports_trial())
 
     def test_display_alias_required_in_board_tree(self):
@@ -978,6 +1013,127 @@ soc@200000000 {{ {first_soc} }}; soc@2308000000 {{}}; soc {{ {plain_soc} }}; }};
         self.assertFalse(self.candidate.exists())
         bootchain.Update(self.root, self.env).guard()  # not this updater's trial: no reboot
 
+    def test_handwritten_marker_with_trailing_lines_does_not_fail_commit_or_guard(self):
+        # Stage 1's trial.rs accepts trailing lines/bytes after line 2 and spends
+        # armed->spent; commit() and guard() must not fail on every subsequent boot,
+        # while apply() still refuses to overwrite the unrecognized marker.
+        self.trial_setup()
+        marker_bytes = b'spent\nm1n1/boot.bin.next\n\n'
+        self.marker.write_bytes(marker_bytes)
+        self.put('/proc/device-tree/chosen/aurora,trial', b'm1n1/boot.bin.next\0')
+        for boot_kind in ('trial', 'ordinary'):
+            with self.subTest(boot_kind=boot_kind):
+                if boot_kind == 'ordinary':
+                    (self.root / 'proc/device-tree/chosen/aurora,trial').unlink()
+                with patch('builtins.print') as log:
+                    self.commit()
+                self.assertEqual(log.call_count, 1)
+                self.assertIn('unrecognized aura-try marker', log.call_args[0][0])
+                self.assertEqual(self.target.read_bytes(), b'GOOD-STAGE2')
+                self.assertEqual(self.marker.read_bytes(), marker_bytes)
+                with patch.object(bootchain.subprocess, 'run') as command:
+                    bootchain.Update(self.root, self.env).guard()
+                command.assert_not_called()
+        with self.assertRaisesRegex(bootchain.Refused, 'unrecognized aura-try marker'):
+            self.apply()
+        self.assertEqual(self.marker.read_bytes(), marker_bytes)
+
+    def test_handwritten_marker_for_next_without_receipt_does_not_fail_commit_or_guard(self):
+        # A hand-written marker naming the updater's own .next path has no receipt:
+        # commit() must leave it untouched without crashing and guard() must not reboot.
+        self.trial_setup()
+        self.candidate.write_bytes(b'MANUAL-STAGE2')
+        self.marker.write_bytes(b'spent\nm1n1/boot.bin.next\n')
+        self.put('/proc/device-tree/chosen/aurora,trial', b'm1n1/boot.bin.next\0')
+        with patch('builtins.print') as log:
+            self.commit()
+        self.assertEqual(log.call_count, 1)
+        self.assertIn('has no updater receipt', log.call_args[0][0])
+        self.assertEqual(self.target.read_bytes(), b'GOOD-STAGE2')
+        self.assertEqual(self.candidate.read_bytes(), b'MANUAL-STAGE2')
+        self.assertEqual(self.marker.read_bytes(), b'spent\nm1n1/boot.bin.next\n')
+        with patch.object(bootchain.subprocess, 'run') as command:
+            bootchain.Update(self.root, self.env).guard()
+        command.assert_not_called()
+
+    def test_managed_trial_missing_receipt_refuses_commit_and_keeps_guard_fallback(self):
+        # An updater-managed trial whose ESP receipt went missing still has its
+        # pending digest-keyed attempt record: commit() must refuse and guard()
+        # must keep the fallback reboot rather than leaving the uncommitted trial running.
+        self.trial_setup()
+        self.apply()
+        self.trial_boot()
+        self.target.with_name(self.target.name + '.next.json').unlink()
+        with self.assertRaisesRegex(bootchain.Refused, 'missing its updater receipt'):
+            self.commit()
+        self.assertEqual(self.target.read_bytes(), b'GOOD-STAGE2')
+        self.assertEqual(self.marker.read_bytes(), b'spent\nm1n1/boot.bin.next\n')
+        with patch.object(bootchain.subprocess, 'run') as command:
+            bootchain.Update(self.root, self.env).guard()
+        command.assert_called_once_with(['systemctl', '--no-block', 'reboot'], check=True)
+
+    def test_handwritten_trial_reusing_previously_committed_image_does_not_fail_or_reboot(self):
+        # A completed attempt record (result: "committed") is historical, not a
+        # pending updater trial: reusing that image in a later manual trial with
+        # no ESP receipt must skip commit cleanly and must not trigger guard().
+        self.trial_setup()
+        self.apply()
+        self.trial_boot()
+        self.sane()
+        self.commit()
+        committed_image = self.target.read_bytes()
+        recorded = json.loads(self.attempt(committed_image).read_text())
+        self.assertEqual(recorded.get('result'), 'committed')
+        self.target.with_name(self.target.name + '.next.json').unlink(missing_ok=True)
+        self.target.write_bytes(b'OTHER-LIVE-STAGE2')
+        self.candidate.write_bytes(committed_image)
+        self.marker.write_bytes(b'spent\nm1n1/boot.bin.next\n')
+        self.put('/proc/device-tree/chosen/aurora,trial', b'm1n1/boot.bin.next\0')
+        with patch('builtins.print') as log:
+            self.commit()
+        self.assertEqual(log.call_count, 1)
+        self.assertIn('has no updater receipt', log.call_args[0][0])
+        self.assertEqual(self.target.read_bytes(), b'OTHER-LIVE-STAGE2')
+        self.assertEqual(self.candidate.read_bytes(), committed_image)
+        self.assertEqual(self.marker.read_bytes(), b'spent\nm1n1/boot.bin.next\n')
+        with patch.object(bootchain.subprocess, 'run') as command:
+            bootchain.Update(self.root, self.env).guard()
+        command.assert_not_called()
+
+    def test_rearmed_committed_image_missing_receipt_keeps_guard_fallback(self):
+        # If the updater re-arms a previously committed image (clearing result),
+        # losing its ESP receipt still refuses commit and keeps guard() fallback.
+        self.trial_setup()
+        self.apply()
+        self.trial_boot()
+        self.sane()
+        self.commit()
+        (self.root / 'proc/device-tree/chosen/aurora,trial').unlink()
+        self.target.write_bytes(b'OTHER-LIVE-STAGE2')
+        self.apply()
+        self.trial_boot()
+        self.target.with_name(self.target.name + '.next.json').unlink()
+        with self.assertRaisesRegex(bootchain.Refused, 'missing its updater receipt'):
+            self.commit()
+        with patch.object(bootchain.subprocess, 'run') as command:
+            bootchain.Update(self.root, self.env).guard()
+        command.assert_called_once_with(['systemctl', '--no-block', 'reboot'], check=True)
+
+    def test_unrecognized_marker_does_not_fail_noop_apply(self):
+        # When Stage 2 already matches the planned payload, withdraw_stale_trial()
+        # must leave an unrecognized marker alone instead of failing apply().
+        self.trial_setup()
+        payload = bootchain.Update(self.root, self.env).plan()[3]
+        self.target.write_bytes(payload)
+        marker_bytes = b'spent\nm1n1/boot.bin.next\n# note\n'
+        self.marker.write_bytes(marker_bytes)
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            self.apply()
+        self.assertIn('not checking the armed trial', err.getvalue())
+        self.assertEqual(self.marker.read_bytes(), marker_bytes)
+        self.assertEqual(self.target.read_bytes(), payload)
+
     def test_new_kernel_preserves_previous_trial_evidence(self):
         self.trial_setup()
         self.apply()
@@ -1015,6 +1171,131 @@ soc@200000000 {{ {first_soc} }}; soc@2308000000 {{}}; soc {{ {plain_soc} }}; }};
         self.put('/sys/kernel/debug/devices_deferred', b'non-dt-device\n')
         self.commit()
         self.assertFalse(self.marker.exists())
+
+    def wait_probe(self, steps):
+        """Run wait_probe; each uevent step first applies its devices_deferred content, if any."""
+        consumed = []
+        def uevents(update):
+            yield None
+            for content, event in steps:
+                if content is not None:
+                    self.put('/sys/kernel/debug/devices_deferred', content)
+                if callable(event):
+                    event = event()
+                consumed.append(event)
+                yield event
+            self.fail('wait_probe kept waiting after the last uevent')
+        with patch.object(bootchain.Update, 'uevents', uevents):
+            bootchain.Update(self.root, self.env).wait_probe()
+        return consumed
+
+    def test_wait_probe_waits_for_a_transiently_deferred_dt_device(self):
+        self.trial_setup()
+        self.apply()
+        self.trial_boot()
+        self.sane()
+        self.put('/sys/kernel/debug/devices_deferred',
+                 b'dcp\tapple-mcc: waiting for /soc/dcp to retire boot scanout\nnon-dt-device\n')
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output):
+            consumed = self.wait_probe([
+                (None, ('add', 'unrelated')),
+                (None, ('bind', 'unrelated')),
+                (b'', ('bind', 'dcp')),
+            ])
+        self.assertEqual(consumed, [('add', 'unrelated'), ('bind', 'unrelated'), ('bind', 'dcp')])
+        self.assertIn('waiting for deferred DT devices to bind: dcp (apple-mcc: waiting for /soc/dcp',
+                      output.getvalue())
+        self.commit()
+        self.assertFalse(self.marker.exists())
+
+    def test_wait_probe_looks_again_after_a_dropped_uevent(self):
+        self.trial_setup()
+        self.apply()
+        self.trial_boot()
+        self.sane()
+        self.put('/sys/kernel/debug/devices_deferred', b'dcp\n')
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(self.wait_probe([(b'', ('overflow', None))]), [('overflow', None)])
+
+    def pci_function(self, name):
+        """A DT-described PCI function with no driver bound; returns its sysfs directory."""
+        self.put(f'/proc/device-tree/soc/pcie/{name}/compatible', b'pci106b,1903\0')
+        device = self.root / 'sys/bus/pci/devices' / name
+        device.mkdir(parents=True)
+        (device / 'of_node').symlink_to(self.root / 'proc/device-tree/soc/pcie' / name)
+        return device
+
+    def bind(self, device):
+        driver = self.root / 'sys/bus/pci/drivers/btcentauri'
+        driver.mkdir(parents=True, exist_ok=True)
+        (device / 'driver').symlink_to(driver)
+
+    def test_wait_probe_waits_for_a_device_the_kernel_is_probing_again(self):
+        # J716s: apple-mcc binds, the kernel moves 0000:01:00.2 off the pending list
+        # to probe it again, and it defers again without a uevent.
+        self.trial_setup()
+        self.apply()
+        self.trial_boot()
+        self.sane()
+        bt = self.pci_function('bt')
+        self.put('/sys/kernel/debug/devices_deferred',
+                 b'bt\t\ndcp\tapple-mcc: waiting for /soc/dcp to retire boot scanout\n')
+        def bound(event):
+            def step():
+                self.bind(bt)
+                return event
+            return step
+        with contextlib.redirect_stdout(io.StringIO()):
+            consumed = self.wait_probe([
+                (b'', ('bind', 'dcp')),
+                (b'bt\t\n', ('quiet', None)),
+                (b'', ('add', 'unrelated')),
+                (None, ('bind', 'unrelated')),
+            ] + [(None, bound(('bind', 'bt')))])
+        self.assertEqual(consumed[:4], [('bind', 'dcp'), ('quiet', None), ('add', 'unrelated'),
+                                        ('bind', 'unrelated')])
+        self.assertEqual(len(consumed), 5)
+        self.commit()
+        self.assertFalse(self.marker.exists())
+
+    def test_wait_probe_keeps_waiting_while_a_retry_outlasts_the_quiet_interval(self):
+        self.trial_setup()
+        self.apply()
+        self.trial_boot()
+        self.sane()
+        bt = self.pci_function('bt')
+        self.put('/sys/kernel/debug/devices_deferred', b'bt\t\n')
+        # Off the list for a retry that outlasts two quiet intervals, back on it
+        # without a uevent, then bound.
+        with contextlib.redirect_stdout(io.StringIO()):
+            consumed = self.wait_probe([(b'', ('add', 'unrelated')), (None, ('quiet', None)),
+                                        (None, ('quiet', None)), (b'bt\t\n', ('quiet', None)),
+                                        (b'', lambda: (self.bind(bt), ('bind', 'bt'))[1])])
+        self.assertEqual(len(consumed), 5)
+        self.assertEqual(consumed[-1][0], 'bind')
+
+    def test_wait_probe_keeps_waiting_through_quiet_while_a_device_is_deferred(self):
+        self.trial_setup()
+        self.apply()
+        self.trial_boot()
+        self.sane()
+        bt = self.pci_function('bt')
+        self.put('/sys/kernel/debug/devices_deferred', b'bt\t\n')
+        def removed():
+            (bt / 'of_node').unlink()
+            bt.rmdir()
+            return 'remove', 'bt'
+        with contextlib.redirect_stdout(io.StringIO()):
+            consumed = self.wait_probe([(None, ('quiet', None)), (None, ('quiet', None)),
+                                        (b'', removed)])
+        self.assertEqual(len(consumed), 3)
+
+    def test_wait_probe_returns_at_once_off_a_trial_boot(self):
+        self.trial_setup()
+        self.sane()
+        self.put('/sys/kernel/debug/devices_deferred', b'dcp\n')
+        self.assertEqual(self.wait_probe([]), [])
 
     def test_non_nvme_root_refuses_commit(self):
         self.trial_setup()
@@ -1693,6 +1974,15 @@ class KernelTransactionTests(unittest.TestCase):
                  + start + b' 0 0\n')
         self.update(AURORA_RPM_TRANSACTION_PID='4242').begin_transaction()
         self.assertTrue(self.record.exists())
+        # Its remove phases run under it: dnf5 -> %preun -> kernel-install -> this hook.
+        self.run_under(4242)
+
+    def run_under(self, parent):
+        """Make this test process a child of kernel-install (pid 5000), a child of parent."""
+        self.put('/proc/5000/stat', f'5000 (kernel-install) S {parent} 5000 5000 0 -1 0 0 0 0 0 0 0 0 0 '
+                 '20 0 1 0 987700 0 0\n'.encode())
+        self.put(f'/proc/{os.getpid()}/stat', f'{os.getpid()} (python3) R 5000 5000 5000 0 -1 0 0 0 0 0 '
+                 '0 0 0 0 20 0 1 0 987800 0 0\n'.encode())
 
     def end(self):
         """The transaction's closing file triggers."""
@@ -1864,6 +2154,44 @@ class KernelTransactionTests(unittest.TestCase):
                 self.assertFalse(self.update('remove', self.DEFAULT).defer_remove())
                 self.assertFalse(self.record.exists())
 
+    def test_a_live_record_defers_only_removals_run_under_its_process(self):
+        # A daemon such as packagekitd ran a transaction that stopped before
+        # its closing triggers, and is still running: its record stays live.
+        self.boot_setup()
+        self.begin()
+        self.run_under(1)  # kernel-install run from a shell, not by the daemon.
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            self.remove_default_for_good()
+        self.assertNotIn('removed inside a package transaction', out.getvalue())
+        # Acted at once: GRUB's next kernel gets its own trees, nothing waits for a refresh.
+        self.assert_trial_for(self.OLDER)
+        # The record is the daemon's transaction's, and stays for its own phases.
+        self.assertEqual(json.loads(self.record.read_text())['deferred'], [])
+        self.run_under(4242)
+        self.assertTrue(self.update('remove', self.OLDER).defer_remove())
+        self.assertEqual(json.loads(self.record.read_text())['deferred'], [self.OLDER])
+
+    def test_a_removal_run_under_the_recorded_process_defers(self):
+        self.boot_setup()
+        self.begin()
+        self.assertTrue(self.update('remove', self.DEFAULT).defer_remove())
+        self.assertEqual(json.loads(self.record.read_text())['deferred'], [self.DEFAULT])
+
+    def test_runs_under_follows_the_parent_chain(self):
+        self.boot_setup()
+        self.run_under(4242)
+        update = self.update()
+        self.assertTrue(update.runs_under(5000))
+        self.assertTrue(update.runs_under(4242))
+        self.assertFalse(update.runs_under(4343))
+        # A broken chain (a parent that has exited) is not a descendant.
+        (self.root / 'proc/5000/stat').unlink()
+        self.assertFalse(update.runs_under(4242))
+        # A cycle ends the walk.
+        self.put('/proc/5000/stat', f'5000 (x) S {os.getpid()} 0 0 0 -1 0 0 0 0 0 0 0 0 0 20 0 1 0 1 0 0\n'.encode())
+        self.assertFalse(update.runs_under(4242))
+
     def leave_record_of_a_downgrade(self):
         # Erasing this updater runs its pre-transaction trigger but not its
         # closing ones, so the record outlives the dnf process that wrote it.
@@ -1927,6 +2255,273 @@ class KernelTransactionTests(unittest.TestCase):
         update = self.update('add', self.NEW)
         menu = update.boot_menu(update.kernel_images())
         self.assertEqual(menu[0], (self.entry_id(self.NEW), self.NEW, ''))
+
+
+@unittest.skipUnless(shutil.which('dtc') and shutil.which('fdtget'), 'requires dtc')
+class RefusedAddTests(unittest.TestCase):
+    """A kernel add whose Stage 2 update is refused, through kernel-install's later plugins."""
+    setUp = BootchainTests.setUp
+    put = BootchainTests.put
+    dtb = BootchainTests.dtb
+    kernel = BootchainTests.kernel
+    MACHINE = KernelTransactionTests.MACHINE
+    OLDER = KernelTransactionTests.OLDER
+    DEFAULT = KernelTransactionTests.DEFAULT
+    NEW = KernelTransactionTests.NEW
+    LOCAL = KernelTransactionTests.LOCAL
+    boot_setup = KernelTransactionTests.boot_setup
+    install = KernelTransactionTests.install
+    entry_id = KernelTransactionTests.entry_id
+    entry = KernelTransactionTests.entry
+    set_default = KernelTransactionTests.set_default
+    update = KernelTransactionTests.update
+    assert_no_trial = KernelTransactionTests.assert_no_trial
+    assert_trial_for = KernelTransactionTests.assert_trial_for
+    NEWER = '7.3.0-42.fc44.aurora.aarch64'
+    STALE = '7.3.0-40.s2r7.fc44.aurora.aarch64+'
+
+    def stale_kernel(self):
+        """A hand-installed kernel with a boot entry but no device trees, as a local experiment leaves it."""
+        self.put(f'/boot/vmlinuz-{self.STALE}', b'local kernel')
+        self.entry(self.STALE)
+
+    def kernel_install_add(self, version):
+        """kernel-install add: this plugin as its entry point runs it, then the later plugins if it passed."""
+        settings = dict(self.env, AURORA_KERNEL_ACTION='add', AURORA_KERNEL_VERSION=version)
+        log = io.StringIO()
+        with contextlib.redirect_stderr(log), contextlib.redirect_stdout(io.StringIO()):
+            status = bootchain.main(['--check'], self.root, settings)
+            status = bootchain.main(['--finish-add'] if status else [], self.root, settings)
+        if status == 0:
+            # dracut's initramfs and GRUB's boot entry, which becomes the default.
+            self.put(f'/boot/initramfs-{version}.img', b'initramfs')
+            self.entry(version)
+            self.set_default(version)
+        return status, log.getvalue()
+
+    def installed(self, version):
+        """Whether the kernel has its initramfs and its boot entry."""
+        return ((self.root / f'boot/initramfs-{version}.img').is_file(),
+                (self.root / f'boot/loader/entries/{self.entry_id(version)}.conf').is_file())
+
+    def assert_stopped(self, status, log, version):
+        self.assertEqual(status, 1, log)
+        self.assertIn(f'kernel-install stops before kernel {version} gets an initramfs', log)
+        self.assertIn(f'`sudo kernel-install add {version} /usr/lib/modules/{version}/vmlinuz`', log)
+        self.assertEqual(self.installed(version), (False, False))
+
+    def test_a_stale_entry_without_trees_keeps_stage2_and_the_new_kernel_installs(self):
+        self.boot_setup()
+        self.stale_kernel()
+        self.install(self.NEW, 6)
+        status, log = self.kernel_install_add(self.NEW)
+        self.assertEqual(status, 0, log)
+        self.assertIn(f'kernel {self.STALE} has no DTB directory', log)
+        self.assertIn(f'WARNING: Stage 2 was not updated for kernel {self.NEW}', log)
+        self.assertIn(f'm1n1/boot.bin carries the apple,j413 device tree of kernel {self.DEFAULT}', log)
+        self.assertEqual(self.installed(self.NEW), (True, True))
+        # Stage 2, its backup and /boot/dtb are exactly as they were.
+        self.assert_no_trial()
+        self.assertEqual(self.backup.read_bytes(), b'OLDER-STAGE2')
+        self.assertEqual(os.readlink(self.link), f'dtb-{self.DEFAULT}')
+        self.assertFalse((self.root / f'boot/dtb-{self.NEW}').exists())
+        # Once the local kernel is gone, an update stages the new default kernel's trees.
+        (self.root / f'boot/loader/entries/{self.entry_id(self.STALE)}.conf').unlink()
+        (self.root / f'boot/vmlinuz-{self.STALE}').unlink()
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.update().apply()
+        self.assert_trial_for(self.NEW)
+
+    def test_a_kernel_of_another_generation_than_the_kept_trees_stops_kernel_install(self):
+        # Generation 1 fallbacks refuse generation 2 trees, and the kept
+        # generation 1 trees are not shown to boot the new kernel.
+        self.boot_setup()
+        self.trees[self.NEW] = self.kernel(self.NEW, 6, generation=2).read_bytes()
+        status, log = self.kernel_install_add(self.NEW)
+        self.assertIn('require an older generation', log)
+        self.assertIn(f'no installed kernel of DT ABI generation 2 ships the apple,j413 device tree '
+                      f'in m1n1/boot.bin', log)
+        self.assert_stopped(status, log, self.NEW)
+        self.assert_no_trial()
+        self.assertEqual(os.readlink(self.link), f'dtb-{self.DEFAULT}')
+
+    def test_kept_trees_that_no_installed_kernel_ships_stop_kernel_install(self):
+        self.boot_setup()
+        self.stale_kernel()
+        self.install(self.NEW, 6)
+        self.live = b'AURA' + self.dtb('j413', 9) + gzip.compress(b'U-BOOT', mtime=0)
+        self.target.write_bytes(self.live)
+        status, log = self.kernel_install_add(self.NEW)
+        self.assertIn('no installed kernel of DT ABI generation 1 ships the apple,j413 device tree '
+                      'in m1n1/boot.bin', log)
+        self.assert_stopped(status, log, self.NEW)
+        self.assert_no_trial()
+
+    def test_kept_trees_of_several_payload_profiles_must_all_be_shipped(self):
+        # aura can rank an earlier tree for the board above a later one by the
+        # firmware's payload profile, so the last tree is not necessarily the
+        # loaded one: an unshipped tree anywhere in the image stops kernel-install.
+        self.boot_setup()
+        self.stale_kernel()
+        self.install(self.NEW, 6)
+        shipped = self.trees[self.DEFAULT]
+        for live in (self.dtb('j413', 9) + shipped, shipped + self.dtb('j413', 9)):
+            with self.subTest(unshipped_first=live.startswith(self.dtb('j413', 9))):
+                self.target.write_bytes(b'AURA' + live + gzip.compress(b'U-BOOT', mtime=0))
+                status, log = self.kernel_install_add(self.NEW)
+                self.assertIn('no installed kernel of DT ABI generation 1 ships every apple,j413 device '
+                              'tree in m1n1/boot.bin', log)
+                self.assert_stopped(status, log, self.NEW)
+        # Two shipped profiles prove it.
+        self.target.write_bytes(b'AURA' + shipped + self.trees[self.NEW] + gzip.compress(b'U-BOOT', mtime=0))
+        status, log = self.kernel_install_add(self.NEW)
+        self.assertEqual(status, 0, log)
+        self.assertIn(f'm1n1/boot.bin carries the apple,j413 device trees of kernel {self.DEFAULT}, {self.NEW}', log)
+
+    def test_an_armed_trial_must_carry_shipped_trees_too(self):
+        self.boot_setup()
+        self.install(self.NEW, 6)
+        status, log = self.kernel_install_add(self.NEW)
+        self.assertEqual(status, 0, log)
+        self.assert_trial_for(self.NEW)
+        armed = self.candidate.read_bytes()
+        self.stale_kernel()
+        self.install(self.NEWER, 7)
+        status, log = self.kernel_install_add(self.NEWER)
+        self.assertEqual(status, 0, log)
+        self.assertIn(f'm1n1/boot.bin.next carries the apple,j413 device tree of kernel {self.NEW}', log)
+        self.assertEqual(self.candidate.read_bytes(), armed)
+        # The next boot tries the armed candidate first, so its trees count as well.
+        self.candidate.write_bytes(b'AURA' + self.dtb('j413', 9) + gzip.compress(b'U-BOOT', mtime=0))
+        later = '7.3.0-43.fc44.aurora.aarch64'
+        self.install(later, 8)
+        status, log = self.kernel_install_add(later)
+        self.assertIn('ships the apple,j413 device tree in m1n1/boot.bin.next', log)
+        self.assert_stopped(status, log, later)
+
+    def test_finishing_needs_an_added_kernel(self):
+        self.boot_setup()
+        with self.assertRaisesRegex(bootchain.Refused, 'requires an add action'):
+            self.update().finish_add()
+
+
+@unittest.skipUnless(shutil.which('dtc') and shutil.which('fdtget'), 'requires dtc')
+class Stage2TreeTests(unittest.TestCase):
+    dtb = BootchainTests.dtb
+
+    def test_the_trees_run_from_after_aura_to_u_boots_gzip_stream(self):
+        first, second = self.dtb('j413', 1), self.dtb('j413', 2)
+        other = self.dtb('j700', 1)
+        aura = b'AURA' + bootchain.FDT_MAGIC + b'\xff' * 60  # A magic inside aura is not a tree.
+        image = aura + first + other + second + gzip.compress(b'U-BOOT', mtime=0) + b'display=1\n'
+        self.assertEqual(bootchain.stage2_dtbs(image), [first, other, second])
+        # Every tree for the board counts: aura picks one by the payload profile.
+        self.assertEqual(bootchain.Update(Path('/'), {}).board_dtbs(image, 'apple,j413'), [first, second])
+        self.assertEqual(bootchain.Update(Path('/'), {}).board_dtbs(image + first, 'apple,j413'), [first, second])
+        self.assertEqual(bootchain.Update(Path('/'), {}).board_dtbs(image, 'apple,j316c'), [])
+        self.assertEqual(bootchain.stage2_dtbs(b'GOOD-STAGE2'), [])
+        self.assertEqual(bootchain.stage2_dtbs(aura + first), [])
+
+
+@unittest.skipUnless(shutil.which('dtc') and shutil.which('fdtget'), 'requires dtc')
+class TrialRetryTests(unittest.TestCase):
+    setUp = BootchainTests.setUp
+    put = BootchainTests.put
+    dtb = BootchainTests.dtb
+    kernel = BootchainTests.kernel
+    apply = BootchainTests.apply
+    trial_setup = TrialTests.trial_setup
+    trial_boot = TrialTests.trial_boot
+    commit = TrialTests.commit
+    ordinary_boot = TrialTests.ordinary_boot
+    sane = TrialTests.sane
+
+    def retry(self):
+        bootchain.Update(self.root, self.env).retry_trial()
+
+    def test_arm_and_fallback_notices_guide_encrypted_boot_and_retry(self):
+        self.trial_setup()
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            self.apply()
+        self.assertIn('unlock the disk in that boot', out.getvalue())
+
+        # Stage 1 spent the marker and fell back (e.g., stopped at LUKS prompt).
+        self.marker.write_bytes(b'spent\nm1n1/boot.bin.next\n')
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            self.commit()
+        self.assertIn('fell back', out.getvalue())
+        self.assertIn('sudo update-aura --retry', out.getvalue())
+
+        # Automatic re-apply still never rearms, and points to --retry.
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            self.apply()
+        self.assertIn('already attempted', out.getvalue())
+        self.assertIn('sudo update-aura --retry', out.getvalue())
+        self.assertEqual(self.marker.read_bytes(), b'spent\nm1n1/boot.bin.next\n')
+
+    def test_retry_rearms_spent_trial_and_commits_on_next_boot(self):
+        self.trial_setup()
+        self.apply()
+        candidate_bytes = self.candidate.read_bytes()
+        self.marker.write_bytes(b'spent\nm1n1/boot.bin.next\n')
+
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            rc = bootchain.main(['--retry'], root=self.root, env=self.env)
+        self.assertEqual(rc, 0)
+        self.assertIn('Stage 2 trial rearmed for kernel 7.3', out.getvalue())
+        self.assertIn('unlock the disk in that boot', out.getvalue())
+        self.assertEqual(self.marker.read_bytes(), b'armed\nm1n1/boot.bin.next\n')
+        self.assertEqual(self.target.read_bytes(), b'GOOD-STAGE2')
+
+        # Next boot runs the rearmed trial and commits it cleanly.
+        self.sane()
+        self.trial_boot()
+        self.commit()
+        self.assertEqual(self.target.read_bytes(), candidate_bytes)
+        self.assertFalse(self.marker.exists())
+
+    def test_retry_refuses_when_no_spent_trial_or_armed_or_running_or_foreign(self):
+        self.trial_setup()
+        with self.assertRaisesRegex(bootchain.Refused, 'no spent Stage 2 trial'):
+            self.retry()
+
+        self.apply()
+        with self.assertRaisesRegex(bootchain.Refused, 'already armed'):
+            self.retry()
+
+        # Running trial cannot be retried.
+        self.trial_boot()
+        with self.assertRaisesRegex(bootchain.Refused, 'a trial is running'):
+            self.retry()
+        self.ordinary_boot()
+
+        # Foreign marker is left untouched.
+        self.marker.write_bytes(b'spent\nm1n1/other.bin\n')
+        with self.assertRaisesRegex(bootchain.Refused, 'another aura-try'):
+            self.retry()
+        self.assertEqual(self.marker.read_bytes(), b'spent\nm1n1/other.bin\n')
+
+    def test_retry_refuses_tampered_candidate_or_stale_kernel(self):
+        self.trial_setup()
+        self.apply()
+        self.marker.write_bytes(b'spent\nm1n1/boot.bin.next\n')
+
+        # Tampered candidate refused.
+        original = self.candidate.read_bytes()
+        self.candidate.write_bytes(original + b'X')
+        with self.assertRaisesRegex(bootchain.Refused, 'changed since it was armed'):
+            self.retry()
+        self.candidate.write_bytes(original)
+
+        # Newer kernel now selected by GRUB -> stale spent trial refused.
+        self.kernel('7.4', 3)
+        with self.assertRaisesRegex(bootchain.Refused, 'spent trial is for kernel 7.3, not 7.4'):
+            self.retry()
+        self.assertEqual(self.marker.read_bytes(), b'spent\nm1n1/boot.bin.next\n')
 
 
 if __name__ == '__main__':

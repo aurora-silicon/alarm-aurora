@@ -115,11 +115,22 @@ def check_lib64(payload):
         raise ValueError('usr/lib64: real path shadows the Arch guest layout; use usr/lib and usr/lib32')
 
 
+# Mesa renames its Vulkan driver asahi -> aurora; a layer carries one of them.
+VULKAN_NAMES = ('aurora', 'asahi')
+
+
 def check_icd(payload, arch, libdir, elf_class, machine):
-    name = f'usr/share/vulkan/icd.d/asahi_icd.{arch}.json'
+    for driver in VULKAN_NAMES:
+        name = f'usr/share/vulkan/icd.d/{driver}_icd.{arch}.json'
+        try:
+            payload.path(name)
+        except ValueError:
+            continue
+        break
+    # With neither present, the old name is the one reported missing.
     data = payload.json(name)
     icd = data.get('ICD') if isinstance(data, dict) else None
-    expected = f'/usr/{libdir}/libvulkan_asahi.so'
+    expected = f'/usr/{libdir}/libvulkan_{driver}.so'
     if not isinstance(icd, dict) or icd.get('library_path') != expected:
         raise ValueError(f'{name}: ICD.library_path must be {expected!r}')
     payload.elf(expected, elf_class, machine)

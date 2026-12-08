@@ -22,10 +22,10 @@
 # Stage 1; the stage2-sign-hook marker tells aurora-secboot stage1 build so.
 pkgname=asahi-scripts
 pkgver=20261023
-pkgrel=12
-pkgdesc='Asahi Linux maintenance scripts'
+pkgrel=19
+pkgdesc='Aurora Silicon maintenance scripts'
 arch=('any')
-url='http://asahilinux.org'
+url='https://github.com/aurora-silicon/alarm-aurora'
 license=('MIT')
 depends=('bash' 'coreutils' 'dtc' 'gzip' 'python' 'util-linux')
 checkdepends=('dtc' 'python')
@@ -44,38 +44,52 @@ source=("${pkgname}-${pkgver}.tar.gz::https://github.com/asahi-alarm/${pkgname}/
         aurora-stage2-commit.service
         aurora-stage2-guard.service
         aurora-stage2-guard.timer
-        90-aurora-stage2.preset)
+        90-aurora-stage2.preset
+        functions.sh
+        initcpio-hook-aurora)
 install=asahi-scripts.install
-sha256sums=('64c7e8d50f7ad37d58a64d1f1bc7c8848d7507093f40172e6dbce75c72b26ce4'
-            'f5fab46d6c0abd20875f1f4f375eca9235d2e465944968755e366a049b097dc5'
-            'dca1868d158651ed329ad463962d51bf07ab6ac5935ced8a468f522381dec0e4'
-            '420acab019ce070ce8e992fdeae79a1b09d9b6bdb5b4c076a1e5718854637ca8'
-            '46f99a3489fe0cc68bf4c2a238296009277d51fa63bff9156b2734e440485fb5'
-            '4e81876752766ff64e48d24bc8c589e486efcba0a4b20fdec6b69c5e3e3fa3a6'
-            '95a9caa55d11bd5f9419f6bab6314c2d01fd48cfc55fdc73dbf399111668c535'
-            'b7039f9c926217008f8b5c936e665107592934a58595e408f017a3708a7a7c4d'
-            '351b305d08d164b6d6532a294c4d30dd3db30ac27f61d1578b2d4548e93f69db'
-            '928be314b2b5a6d44ef95ff974074ed6aea3be0e2f3a7256298b0b3e1b15a46f'
-            '8bff7e48405ab6ea7472946dbbcf4d037182d386e8aef86851480a75510a5aa8'
-            '5a75c10decc6f75a8c3b917461052611f9c629644dc6345191c3ab0a63bcd4b2')
-b2sums=('d39055c0fea22fd52821197bdb78610ab943e5e1418d344795dab82b381b94eddd89641bdf60357411b2c14caf96eb19a4a23bd258d3a00127e70679a7ca8770'
-        '4547e46fbdfae65d94f3b05c8ba338e437211100cfcd781a1152e77e521897e5825e2e3928be9ba10749f2f878bf3159492745b84480e8751069a0b4b3cf3ee7'
-        '3c4b539322edb95e0398af78d726501a6c5907f5568b47ef8c9f4fde837af3441d61b0d00a131966f353b3e2c59dbfdb650f9e7ce143ea3f182e3169a968a832'
-        'c0e22c96c72cf89533a160d18ddec4b6344f7c2010444118cdd2ff578c1fdd76e8817c7fe64ac92584272f8b9678d29c08632816421fe112c679c259e2a68386'
-        '8857896d0beded3280a0fe7c16a74f4a91927b9a43b5eae4660767817ed1b56ead3a0684b14b6d1fa2652d722fa92ee255252c20ba2daecf002035a1a1062849'
-        'e1effebebd46e41f1d26b0e293d09335f116785d226087d5a8a96c128341b32fa8fe3238c9e5e6a9f74166f90df68d98aeb987a450a7986e9f84c0af2fb323f7'
-        'ab3eae0c9099aa9757549f3672b166f9bbf2859a532a8c83d5efe68796498103a7fc2e59bfc833afbc1dc8a5e1c8f24118269a75c54f65b4712c084d7979d5c4'
-        '48e1dc3755cf78788892c4641aeaddb1d061ecf010119f55889434f5187ee1d706a65f6ca6168cca796ddc3ef260403c6de2275142242e65dc9c76c1100fd79f'
-        '5e215383236fdb525a67ddb8be325b0568dd3272b49f45d5bb554d9ca9f0556daae38e0ad3f12d096b325e1cc288cb5848b077f6d92fb3182bf0ee2e5866a860'
-        '37b2783c11677fdf0a7f5e83fcfba1a474e62bf0094f1c7fd53aadc753e9edb3dc5742a0de5b51fd4caee0a66577d6446b41162b4090449ddad2dde06c0c1a8d'
-        '006a2930c3975d225729c7fcd07e8ec4dd04caec9544ad5020a41fd60a5edcb9b13f22d1596ae219f3123e7cb359a7248cd04d6621d5058f46c8e44d99153dac'
-        '04cdd2b88f127cdea110ec325078af95762c3ab05fd84cba40e33c10a3c070630bdc545c7fbef3c8e83d522748e3d2014853a614c1ced40e40df1e31a1c9b098')
+sha256sums=(
+  '64c7e8d50f7ad37d58a64d1f1bc7c8848d7507093f40172e6dbce75c72b26ce4'
+  'b89e78e25f67f3beae89b81dfdb849e6b88bf614b3d68466fd026f60021a0dac'
+  'dca1868d158651ed329ad463962d51bf07ab6ac5935ced8a468f522381dec0e4'
+  '76924afcbf51e838bc5d80da6d91e72aa220f3a6f597e33f14292b93a8afa0bd'
+  '550d284343000095c5f541d20d011bbd4844e773bdd0607bef0355f31607f223'
+  '5025c2a8b6fd3350e99ad7afbeed3d86645fb8a40b9283706a8b6353cfcb4437'
+  'f4f8f539a3f853762353cb39768c774a479be1f8630837b58038220a36c4e685'
+  '146b973d9ba388736b422029536fb5f1e0cd58bc72356960fcb2896265da4320'
+  '351b305d08d164b6d6532a294c4d30dd3db30ac27f61d1578b2d4548e93f69db'
+  '928be314b2b5a6d44ef95ff974074ed6aea3be0e2f3a7256298b0b3e1b15a46f'
+  '8bff7e48405ab6ea7472946dbbcf4d037182d386e8aef86851480a75510a5aa8'
+  '5a75c10decc6f75a8c3b917461052611f9c629644dc6345191c3ab0a63bcd4b2'
+  '8bd2a28377b57da2a44197656d2dd8e04864333bacb5f3652d242f322f427baf'
+  '5ed610542d492f43f78a3c1439d8e4898b041d1ff5fd79d2202d3c8f04ab2daa'
+)
+b2sums=(
+  'd39055c0fea22fd52821197bdb78610ab943e5e1418d344795dab82b381b94eddd89641bdf60357411b2c14caf96eb19a4a23bd258d3a00127e70679a7ca8770'
+  'cee10902e76432cdbaa663a6c4797db2f741f36ed0f7955bec64bd59c2f78de4d8d3d814f18817205dcd02d81f01a03acb8b1f37e5aa768b0aab4d3a14d5aae6'
+  '3c4b539322edb95e0398af78d726501a6c5907f5568b47ef8c9f4fde837af3441d61b0d00a131966f353b3e2c59dbfdb650f9e7ce143ea3f182e3169a968a832'
+  'edd4cc3f8dc99149c4c426ff1e814876624691937065deda80b2dd6c411b526c98d7bac51e5ddba008d2d9e40003d4ce29cda3a8f84de30ad1dba6f7afaa9cf7'
+  'a89f4feb274c2c89434d24b42b8b4c4ceb90640415f79b2396f880c2f56a63ca2dd379d74120cb77a174d97224a23f8f400e1a668402efa51a33420171fc0382'
+  '418f2d7f75aa61b920f54d0b6a811b899edd6e0291211217d27d2cdaa35dd58365999fb323c1569967596f6215e1402abf6ded1724e3b96b27d08ab30ed5a8e2'
+  '9cc8007e8476ed9abea317e7bca96971b47b28c57b367073f8b601c10bf34010080182522434840a16f4cef004db612971afa4561e984816239d9090078166d1'
+  '43f52bdbdc8b193da139bc371589ba2827e82ac22f452a448d438ac840b25e98b783b3f00d57bbc1a06c8cc3fd984e4ea2ffdc27c21217a52df8477e913a758d'
+  '5e215383236fdb525a67ddb8be325b0568dd3272b49f45d5bb554d9ca9f0556daae38e0ad3f12d096b325e1cc288cb5848b077f6d92fb3182bf0ee2e5866a860'
+  '37b2783c11677fdf0a7f5e83fcfba1a474e62bf0094f1c7fd53aadc753e9edb3dc5742a0de5b51fd4caee0a66577d6446b41162b4090449ddad2dde06c0c1a8d'
+  '006a2930c3975d225729c7fcd07e8ec4dd04caec9544ad5020a41fd60a5edcb9b13f22d1596ae219f3123e7cb359a7248cd04d6621d5058f46c8e44d99153dac'
+  '04cdd2b88f127cdea110ec325078af95762c3ab05fd84cba40e33c10a3c070630bdc545c7fbef3c8e83d522748e3d2014853a614c1ced40e40df1e31a1c9b098'
+  '93ae0ee5ad459c963c7a94229db6a3ddb78dc819095a5174781cf2122f5e5288d375ed5198601b995442fde8a98dc1ddbd2a30bfa3657b5c1ff1d6676658b3dc'
+  '800c7f6d772f185af9345f0126357efa18311b0ad8984a53cfa9b7d5520f21879b857c73b5e04789ec0e06d285b57daa76577b6a99fd54e74d1cd6cc23bb840c'
+)
 
 prepare() {
   cd "${srcdir}/${pkgname}-${pkgver}"
 
   install -m755 "${srcdir}/update-m1n1" update-m1n1
   install -m644 "${srcdir}/95-m1n1-install.hook" libalpm/hooks/95-m1n1-install.hook
+  install -m644 "${srcdir}/functions.sh" functions.sh
+  install -m644 "${srcdir}/initcpio-hook-aurora" initcpio/hooks/asahi
+  # The initramfs UUID parser needs coreutils tr, which BusyBox may omit.
+  sed -i '/# Hook dependencies/a\    add_binary /usr/bin/tr' initcpio/install/asahi
 }
 
 build() {
@@ -97,6 +111,8 @@ package() {
   make PREFIX=/usr DESTDIR=${pkgdir} install-arch
   # The tag's macsmc-battery units would write the charge limit beside UPower.
   make PREFIX=/usr DESTDIR=${pkgdir} uninstall-macsmc-battery
+  install -Dm644 "$pkgdir/usr/lib/initcpio/hooks/asahi" "$pkgdir/usr/lib/initcpio/hooks/aurora"
+  install -Dm644 "$pkgdir/usr/lib/initcpio/install/asahi" "$pkgdir/usr/lib/initcpio/install/aurora"
   install -Dm644 "$srcdir/${pkgname}-${pkgver}/LICENSE" \
     "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
 

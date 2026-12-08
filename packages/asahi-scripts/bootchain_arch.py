@@ -33,6 +33,8 @@ _DNF = re.compile(r"`sudo dnf remove ((?:'[^']*'(?: |(?=`)))+)`")
 
 
 class ArchUpdate(bootchain.Update):
+    retry_command = 'sudo update-m1n1 --retry'
+
     def __init__(self, root=Path('/'), env=None, allow_downgrade=False):
         super().__init__(root, env, allow_downgrade)
         # A pacman hook cannot take arguments: AURORA_STAGE2_ALLOW_DOWNGRADE=1
@@ -138,6 +140,7 @@ def main():
     parser.add_argument('--check', action='store_true')
     parser.add_argument('--commit', action='store_true')
     parser.add_argument('--guard', action='store_true')
+    parser.add_argument('--retry', action='store_true')
     parser.add_argument('--allow-downgrade', action='store_true')
     args = parser.parse_args()
     try:
@@ -146,6 +149,8 @@ def main():
             update.guard()
         elif args.commit:
             update.commit()
+        elif args.retry:
+            update.retry_trial()
         elif args.check:
             update.plan()
         else:

@@ -48,7 +48,12 @@ covering a boot that feeds the hardware watchdog but never passes the checks.
 
 After a fallback the commit service logs one line, keeps the working image and leaves `.next` and
 `.next.json` for inspection; the recorded attempt means that exact candidate is never armed again
-automatically. Any change to the Stage 2 inputs (kernel device trees, aura, U-Boot or `/etc/m1n1.conf`)
+automatically. That also happens if a trial boot is powered off or rebooted before root is unlocked
+(for example at the LUKS passphrase prompt), because Stage 1 has already marked `aura-try` `spent`
+before loading the candidate. To try that exact staged candidate again on the next reboot once the
+system is ready, run `sudo update-m1n1 --retry` (it re-verifies the staged candidate, the matching
+kernel, the Stage 1 target proof and the DT ABI guard before rearming `aura-try`). Any change to
+the Stage 2 inputs (kernel device trees, aura, U-Boot or `/etc/m1n1.conf`)
 is a new candidate with its own trial, also on the same kernel release, and the previous candidate is
 kept as `.failed-<sha256>`. A commit marks its record `committed`, so reverting to that exact image is
 trialled again. Once a trial boot has committed, the rest of that boot is an ordinary boot and pacman

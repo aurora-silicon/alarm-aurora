@@ -280,11 +280,34 @@ class ArchTrial(unittest.TestCase):
         with patch('builtins.print') as log:
             self.commit()
         self.assertIn('fell back', log.call_args[0][0])
+        self.assertIn('sudo update-m1n1 --retry', log.call_args[0][0])
         self.assertEqual(self.target.read_bytes(), b'GOOD-STAGE2')
         self.assertEqual(self.candidate.read_bytes(), payload)
-        self.apply()
+        with patch('builtins.print') as log:
+            self.apply()
+        self.assertIn('sudo update-m1n1 --retry', log.call_args_list[0][0][0])
         self.assertTrue(self.marker.read_bytes().startswith(b'spent\n'))
         self.assertEqual(self.target.read_bytes(), b'GOOD-STAGE2')
+
+    def test_retry_rearms_spent_trial_and_commits_on_next_boot(self):
+        self.trial_setup()
+        self.apply()
+        payload = self.candidate.read_bytes()
+        # Trial was spent (e.g. powered off at the LUKS prompt) and booted back into live Stage 2.
+        self.marker.write_bytes(b'spent\nm1n1/boot.bin.next\n')
+        with patch('builtins.print'):
+            self.commit()
+        with patch('builtins.print') as log:
+            arch.ArchUpdate(self.root, self.env).retry_trial()
+        self.assertIn('rearmed', log.call_args[0][0])
+        self.assertEqual(self.marker.read_bytes(), b'armed\nm1n1/boot.bin.next\n')
+        self.assertEqual(self.target.read_bytes(), b'GOOD-STAGE2')
+        self.trial_boot()
+        self.sane()
+        self.commit()
+        self.assertEqual(self.target.read_bytes(), payload)
+        self.assertFalse(self.marker.exists())
+        self.assertFalse(self.candidate.exists())
 
     def test_aura_update_on_the_same_kernel_trials_after_a_commit(self):
         self.trial_setup()
