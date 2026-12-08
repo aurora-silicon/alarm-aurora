@@ -26,6 +26,7 @@ _preset_stage2_units() {
 }
 
 post_install() {
+  systemctl stop macsmc-battery-charge-control-end-threshold.path >/dev/null 2>&1 || :
   _remove_obsolete_vendor_firmware
   _preset_stage2_units
 }

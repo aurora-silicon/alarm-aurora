@@ -36,7 +36,12 @@ run_earlyhook() {
     VENDORFW="/run/.system-efi/vendorfw/"
 
     (
-        . /usr/share/asahi-scripts/functions.sh
+        if [ -f /usr/share/aurora-vendor-firmware/functions.sh ]; then
+            . /usr/share/aurora-vendor-firmware/functions.sh
+        else
+            # LEGACY-ASAHI(2027-02-28): fallback for initramfs built before /usr/share/aurora-vendor-firmware.
+            . /usr/share/asahi-scripts/functions.sh
+        fi
         mount_sys_esp /run/.system-efi
     )
 

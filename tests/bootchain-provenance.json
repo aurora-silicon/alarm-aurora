@@ -2,7 +2,7 @@
   "repository": "https://github.com/aurora-silicon/fedora-aurora",
   "commit": "d9a09fbf271811db617b8888162abfe2275b0825",
   "source_directory": "packages/update-aura",
-  "copy_directory": "packages/asahi-scripts",
+  "copy_directory": "packages/update-aura",
   "upstream_files_sha256": {
     "bootchain.py": "76924afcbf51e838bc5d80da6d91e72aa220f3a6f597e33f14292b93a8afa0bd",
     "test_bootchain.py": "5025c2a8b6fd3350e99ad7afbeed3d86645fb8a40b9283706a8b6353cfcb4437"
