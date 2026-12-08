@@ -67,7 +67,7 @@ class PinTests(unittest.TestCase):
         # refused starts recovered); plain 'pipewire' was met by stock builds.
         deps = re.search(r"(?m)^\s*depends=\((.*?)\)", main).group(1)
         self.assertIn("'pipewire-speaker-graph>=2'", deps)
-        self.assertIn('pipewire-speaker-graph=2', (ROOT / 'packages/pipewire/PKGBUILD').read_text())
+        self.assertIn('pipewire-speaker-graph=3', (ROOT / 'packages/pipewire/PKGBUILD').read_text())
         self.assertNotIn('machines.json', main)
         # aurora-audio, which every install has, pulls v2 and the upgrade tool
         # and replaces the Asahi stack on the upgrade; no recipe of it remains.
