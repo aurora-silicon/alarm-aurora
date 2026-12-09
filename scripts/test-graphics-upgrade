@@ -32,7 +32,10 @@ pacman -T 'opencl-driver' 'opencl-mesa' 'opencl-rusticl-mesa' 'libgbm.so' 'mesa'
 test -f /usr/lib/libgbm.so
 test -f /usr/include/gbm.h
 pkg-config --exists gbm egl
-strings /usr/lib/libvulkan_asahi.so | grep -F "(git-${commit:0:10}), Borealis"
+# Mesa renames libvulkan_asahi.so to libvulkan_aurora.so; check whichever vulkan-aurora ships.
+vulkan=/usr/lib/libvulkan_aurora.so
+[ -e "$vulkan" ] || vulkan=/usr/lib/libvulkan_asahi.so
+strings "$vulkan" | grep -F "(git-${commit:0:10}), Borealis"
 ldd /usr/lib/libRusticlOpenCL.so.1.0.0 > "$proof/rusticl-ldd.txt"
 nomatch -F 'not found' "$proof/rusticl-ldd.txt"
 # Enumerating without a GPU still loads the real ICD and Rusticl platform.

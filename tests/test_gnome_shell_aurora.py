@@ -13,6 +13,7 @@ PATCHES = [
     '0002-screenShield-Keep-greeter-login-dialog-visible-on-deactivate.patch',
     '0003-userVerifier-Dont-let-a-superseded-begin-keep-calling-itself.patch',
     '0004-userVerifier-Dont-run-onMechanismsChanged-twice-at-once.patch',
+    '0005-screencastService-Add-V4L2-H.264-hardware-encoder-pi.patch',
 ]
 
 
