@@ -25,6 +25,24 @@ spec.loader.exec_module(arch)
 bootchain = arch.bootchain
 
 
+class ArchCommit(unittest.TestCase):
+    def test_wait_probe_waits_and_does_nothing_else(self):
+        # aurora-stage2-commit runs --wait-probe before update-aura takes its lock.
+        with patch('sys.argv', ['bootchain_arch.py', '--wait-probe']), \
+                patch.object(arch.ArchUpdate, 'wait_probe') as wait, \
+                patch.object(arch.ArchUpdate, 'commit') as commit, \
+                patch.object(arch.ArchUpdate, 'apply') as apply:
+            self.assertEqual(arch.main(), 0)
+        wait.assert_called_once_with()
+        commit.assert_not_called()
+        apply.assert_not_called()
+
+    def test_commit_script_waits_for_probing_before_the_commit(self):
+        script = (PACKAGE / 'aurora-stage2-commit').read_text()
+        wait = script.index('bootchain_arch.py --wait-probe')
+        self.assertLess(wait, script.index('exec /usr/bin/update-aura'))
+
+
 @unittest.skipUnless(shutil.which('dtc') and shutil.which('fdtget'), 'requires dtc')
 class ArchLayout(unittest.TestCase):
     def setUp(self):

@@ -134,12 +134,15 @@ def main():
     parser.add_argument('--commit', action='store_true')
     parser.add_argument('--guard', action='store_true')
     parser.add_argument('--retry', action='store_true')
+    parser.add_argument('--wait-probe', action='store_true')
     parser.add_argument('--allow-downgrade', action='store_true')
     args = parser.parse_args()
     try:
         update = ArchUpdate(allow_downgrade=args.allow_downgrade)
         if args.guard:
             update.guard()
+        elif args.wait_probe:
+            update.wait_probe()
         elif args.commit:
             update.commit()
         elif args.retry:
