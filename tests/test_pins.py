@@ -61,6 +61,10 @@ class PinTests(unittest.TestCase):
         self.assertNotIn('install -Dm644 legacy-gate.conf', main)
         self.assertNotRegex(main, r'(speakersafetyd|speakerguardd)\.service\.d')
         self.assertIn('packaging/session/gate.json', main)
+        # The microphone unit (speakerguardd#362) is installed and enabled,
+        # and is the one unit without the speaker gate.
+        self.assertIn("'speakerguardd-mic.service'", text)
+        self.assertRegex(main, r'(?m)^  for u in [^;]*\bspeakerguardd-v2-mic\.service\b[^;]*; do\n    ln -s "\.\./\$u" "\$pkgdir/usr/lib/systemd/system/multi-user\.target\.wants/\$u"')
         # verify needs the macOS parity attestation (speakerguardd#114).
         self.assertIn('packaging/session/parity.json', main)
         # The speaker graph needs Aurora's PipeWire (volume applied once,
