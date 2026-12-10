@@ -15,8 +15,13 @@ owners. Current T6050 sleep kernels accept lid and keyboard wake without
 an armed alarm (Linux commit `26bf5f527f1e`). Older development kernels that
 require an alarm may need an explicit timed wake for testing.
 
-An override at `/etc/systemd/logind.conf.d/90-aurora-m5-lid.conf` takes
-precedence. Masking `aurora-m5-sleep-policy.service` keeps the normal lid
+The policy is a default. It is installed as `01-aurora-m5-lid.conf`, which
+sorts before every other logind drop-in, so a lid setting in any other drop-in
+(from the administrator or another package) takes precedence.
+A lid setting in `/etc/systemd/logind.conf` itself does not: logind applies
+every drop-in after the main file, so an override has to be a drop-in, for
+example `/etc/systemd/logind.conf.d/50-lid.conf`.
+Masking `aurora-m5-sleep-policy.service` keeps the normal lid
 policy at the next boot.
 
 ## Earlier J714s test observations (2026-11-20)
