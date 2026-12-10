@@ -66,7 +66,7 @@ sha256sums=('534214d07ad388822b3d7ca2b63efce988c1424131329775479ebbd7552715b0'
             '1ab329de425aa5141cb9c850262c8599e68da395e6bbc9750f59712e9bf65a66'
             'a0a3b04e699d24a2852bd29aea876b51a92a1b4600c6ce05859979ffc66198ce'
             '84a03d5fea19cae243c89f50c1736c639622d25d4d1de8d7d53ebd8f603c0f62'
-            '0ba7bdc45d231b5d6eec250bea6e4586738acfae32573f2b3348261fe4924b2d'
+            'ef1d1c03a04654b2aa4324107c342aac0805a1d42d5a47ea86556569fc391714'
             '26293576b6b9091cc8a725a85326b945f32fc87127878c8704d2f3927d58bd69'
             '85455ba75cdbb6ffbe90871154100f1d2bc271ec18071b5b98acf5bc7b1ec6b6'
             '4355a46b19d348dc2f57c046f8ef63d4538ebb936000f3c9ee954a27460dd865')
@@ -162,6 +162,14 @@ prepare() {
       echo "linux-aurora requires CONFIG_${option} (y or m): this pin's source has the driver" >&2; return 1;
     }
   done
+  # Hibernation needs the aura fixed-layout check (CONFIG_APPLE_AURA_HIBERNATE),
+  # which refuses hibernation and resume on a boot without that layout. A pin
+  # whose source lacks it must not ship CONFIG_HIBERNATION.
+  if grep -qx 'CONFIG_HIBERNATION=y' build/base/.config &&
+     ! grep -qx 'CONFIG_APPLE_AURA_HIBERNATE=y' build/base/.config; then
+    echo 'linux-aurora: CONFIG_HIBERNATION needs CONFIG_APPLE_AURA_HIBERNATE=y (the aura layout check); this pin lacks it' >&2
+    return 1
+  fi
   _make O="$PWD/build/base" prepare
   _make -s O="$PWD/build/base" kernelrelease > build/base/version
 
