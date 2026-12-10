@@ -1,18 +1,18 @@
 pkgname=aurora-m5-platform-config
 pkgver=1
-pkgrel=2
+pkgrel=3
 pkgdesc='Lid policy for kernel-selected deep sleep'
 arch=('any')
 license=('MIT')
 url='https://github.com/aurora-silicon/alarm-aurora'
 depends=('systemd' 'coreutils' 'grep')
 install=aurora-m5-platform-config.install
-source=('aurora-m5-sleep-policy.service' '90-aurora-m5-lid.conf' 'README.md' 'LICENSE')
-sha256sums=('d90b6cd9433046ce88cfa2caafc8edf709d9e764a47eeed0886d5f437946b3d0' 'a06c9ee2c7053650e9dccf5ece5c3eeb5d164ae09190385baf56906b34c8ebd6' '048d96970f584d440001374946bbcf4695b6b18fbeff1e4f1b8ad73c10a56591' '811207d92b81da5b5e97cdfa52542769d8783325da5b422262ccecfa2d23c5a9')
+source=('aurora-m5-sleep-policy.service' '01-aurora-m5-lid.conf' 'README.md' 'LICENSE')
+sha256sums=('378fd279ac5fdf187d6e09ea9000203deeb06f99b9e63ebbb8314c18b75d9a1d' 'c8e717b76b189d2ed4ca7f52de72c676f29b9f7306d77e96632d47a45953d860' 'e49029a4167815869211d41ac4ea376cc14982014c5cfd5870aab0c7c81b52d4' '811207d92b81da5b5e97cdfa52542769d8783325da5b422262ccecfa2d23c5a9')
 check() {
   grep -Fxq 'RemainAfterExit=yes' aurora-m5-sleep-policy.service
   grep -Fq 'grep -Fq "[deep]" /sys/power/mem_sleep' aurora-m5-sleep-policy.service
-  grep -Fxq 'HandleLidSwitchDocked=suspend' 90-aurora-m5-lid.conf
+  grep -Fxq 'HandleLidSwitchDocked=suspend' 01-aurora-m5-lid.conf
 }
 package() {
   install -Dm644 aurora-m5-sleep-policy.service "$pkgdir/usr/lib/systemd/system/aurora-m5-sleep-policy.service"
@@ -20,7 +20,7 @@ package() {
   # have the package. On s2idle kernels the unit completes without a policy.
   install -d "$pkgdir/usr/lib/systemd/system/sysinit.target.wants"
   ln -s ../aurora-m5-sleep-policy.service "$pkgdir/usr/lib/systemd/system/sysinit.target.wants/aurora-m5-sleep-policy.service"
-  install -Dm644 90-aurora-m5-lid.conf "$pkgdir/usr/share/$pkgname/90-aurora-m5-lid.conf"
+  install -Dm644 01-aurora-m5-lid.conf "$pkgdir/usr/share/$pkgname/01-aurora-m5-lid.conf"
   install -Dm644 README.md "$pkgdir/usr/share/doc/$pkgname/README.md"
   install -Dm644 LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
 }

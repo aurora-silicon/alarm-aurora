@@ -1,4 +1,5 @@
 import configparser
+import re
 from pathlib import Path
 import shlex
 import subprocess
@@ -36,7 +37,7 @@ class M5PlatformConfigTests(unittest.TestCase):
                       '"$pkgdir/usr/lib/systemd/system/sysinit.target.wants/aurora-m5-sleep-policy.service"', pkgbuild)
 
     def test_the_lid_suspends_and_the_sleep_mode_is_left_to_the_kernel(self):
-        lid = ini(PKG / '90-aurora-m5-lid.conf')['Login']
+        lid = ini(PKG / '01-aurora-m5-lid.conf')['Login']
         self.assertEqual(dict(lid), {'HandleLidSwitch': 'suspend', 'HandleLidSwitchExternalPower': 'suspend',
                                      'HandleLidSwitchDocked': 'suspend'})
         for gone in ('50-aurora-m5-rtc-safety', '90-aurora-m5-deep.conf', 'aurora-m5-sleep.conf'):
@@ -52,7 +53,7 @@ class M5PlatformConfigTests(unittest.TestCase):
                 tmp = Path(tmp)
                 share = tmp / 'share'
                 share.mkdir()
-                (share / '90-aurora-m5-lid.conf').write_text((PKG / '90-aurora-m5-lid.conf').read_text())
+                (share / '01-aurora-m5-lid.conf').write_text((PKG / '01-aurora-m5-lid.conf').read_text())
                 if mem_sleep is not None:
                     (tmp / 'mem_sleep').write_text(mem_sleep)
                 script = (argv[2].replace('/sys/power/mem_sleep', str(tmp / 'mem_sleep'))
@@ -60,8 +61,22 @@ class M5PlatformConfigTests(unittest.TestCase):
                           .replace('/run/systemd', str(tmp / 'run')))
                 result = subprocess.run(['sh', '-ec', script], capture_output=True, text=True, timeout=30)
                 self.assertEqual(result.returncode, 0, result.stderr)
-                dropin = tmp / 'run/logind.conf.d/90-aurora-m5-lid.conf'
+                dropin = tmp / 'run/logind.conf.d/01-aurora-m5-lid.conf'
                 self.assertEqual(dropin.exists(), installed)
+
+    def test_any_other_lid_setting_wins(self):
+        # logind merges drop-ins in file-name order across /etc, /run and /usr/lib and the
+        # last setting wins, so the policy must sort before every other drop-in: a lid
+        # choice from the administrator or another package then overrides it.
+        name = '01-aurora-m5-lid.conf'
+        self.assertIn('/run/systemd/logind.conf.d/' + name, exec_start())
+        shipped = {m for f in ROOT.glob('packages/*/PKGBUILD')
+                   for m in re.findall(r'logind\.conf\.d/([A-Za-z0-9._-]+\.conf)', f.read_text())}
+        shipped.discard(name)
+        self.assertTrue(shipped)
+        for other in sorted(shipped) + ['10-ignore-power-button.conf', '30-lid-external-power.conf']:
+            with self.subTest(other=other):
+                self.assertLess(name, other)
 
     def test_aurora_boot_pulls_it_in(self):
         self.assertIn("'aurora-m5-platform-config'", (ROOT / 'packages/aurora-boot/PKGBUILD').read_text())
