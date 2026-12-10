@@ -70,7 +70,8 @@ class PinTests(unittest.TestCase):
         # The speaker graph needs Aurora's PipeWire (volume applied once,
         # refused starts recovered); plain 'pipewire' was met by stock builds.
         deps = re.search(r"(?m)^\s*depends=\((.*?)\)", main).group(1)
-        self.assertIn("'pipewire-speaker-graph>=2'", deps)
+        # Graph 3 (filter-graph soft-mute = false) carries speakerguardd#375's mute fade.
+        self.assertIn("'pipewire-speaker-graph>=3'", deps)
         self.assertIn('pipewire-speaker-graph=3', (ROOT / 'packages/pipewire/PKGBUILD').read_text())
         self.assertNotIn('machines.json', main)
         # aurora-audio, which every install has, pulls v2 and the upgrade tool

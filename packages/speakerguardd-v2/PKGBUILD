@@ -109,12 +109,14 @@ package_speakerguardd-v2() {
   # provisioning, the gate, the self-check and the session helper.
   # aurora-audio 4.1.aurora2-11 keeps a jack Mac's built-in card on HiFi with
   # nothing plugged in; the provisioning marker (speakerguardd#106) needs it.
-  # pipewire-speaker-graph>=2: Aurora's PipeWire build, which applies the
+  # pipewire-speaker-graph>=3: Aurora's PipeWire build, which applies the
   # volume once on the voicing control (stock PipeWire attenuates a second
-  # time after a repeated volume or mute update) and recovers a start the
-  # kernel refused. A plain 'pipewire' was met by an older stock build, so
+  # time after a repeated volume or mute update), recovers a start the
+  # kernel refused and (graph 3) leaves the graph's input alone on a mute,
+  # so the voicing control fades it (speakerguardd#375 sets soft-mute =
+  # false). A plain 'pipewire' was met by an older stock build, so
   # installing this package left those fixes out.
-  depends=('glibc' 'gcc-libs' 'python' 'alsa-utils' 'pipewire' 'pipewire-speaker-graph>=2' 'systemd' 'aurora-audio>=4.1.aurora2-11')
+  depends=('glibc' 'gcc-libs' 'python' 'alsa-utils' 'pipewire' 'pipewire-speaker-graph>=3' 'systemd' 'aurora-audio>=4.1.aurora2-11')
   cd "$_src"
   local lx=/usr/lib/speakerguardd-v2 f u
   install -Dm755 target/release/speakerguardd "$pkgdir$lx/speakerguardd"
