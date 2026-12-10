@@ -18,6 +18,9 @@ require an alarm may need an explicit timed wake for testing.
 The policy is a default. It is installed as `01-aurora-m5-lid.conf`, which
 sorts before every other logind drop-in, so a lid setting in any other drop-in
 (from the administrator or another package) takes precedence.
+A lid setting in `/etc/systemd/logind.conf` itself does not: logind applies
+every drop-in after the main file, so an override has to be a drop-in, for
+example `/etc/systemd/logind.conf.d/50-lid.conf`.
 Masking `aurora-m5-sleep-policy.service` keeps the normal lid
 policy at the next boot.
 

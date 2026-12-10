@@ -91,6 +91,9 @@ class M5PlatformConfigTests(unittest.TestCase):
         # earlier release's policy itself.
         upgrade = install[install.index('post_upgrade()'):]
         self.assertIn('rm -f /run/systemd/logind.conf.d/90-aurora-m5-lid.conf', upgrade)
+        # The restart must run this release's unit, not the one systemd still has loaded.
+        self.assertLess(upgrade.index('systemctl daemon-reload'),
+                        upgrade.index('systemctl restart aurora-m5-sleep-policy.service'))
 
     def test_aurora_boot_pulls_it_in(self):
         self.assertIn("'aurora-m5-platform-config'", (ROOT / 'packages/aurora-boot/PKGBUILD').read_text())
