@@ -56,6 +56,10 @@ class M5PlatformConfigTests(unittest.TestCase):
                 (share / '01-aurora-m5-lid.conf').write_text((PKG / '01-aurora-m5-lid.conf').read_text())
                 if mem_sleep is not None:
                     (tmp / 'mem_sleep').write_text(mem_sleep)
+                # A policy left by 1-2 under its old, later-sorting name must go.
+                legacy = tmp / 'run/logind.conf.d/90-aurora-m5-lid.conf'
+                legacy.parent.mkdir(parents=True)
+                legacy.write_text('[Login]\nHandleLidSwitch=suspend\n')
                 script = (argv[2].replace('/sys/power/mem_sleep', str(tmp / 'mem_sleep'))
                           .replace('/usr/share/aurora-m5-platform-config', str(share))
                           .replace('/run/systemd', str(tmp / 'run')))
@@ -63,6 +67,7 @@ class M5PlatformConfigTests(unittest.TestCase):
                 self.assertEqual(result.returncode, 0, result.stderr)
                 dropin = tmp / 'run/logind.conf.d/01-aurora-m5-lid.conf'
                 self.assertEqual(dropin.exists(), installed)
+                self.assertFalse(legacy.exists())
 
     def test_any_other_lid_setting_wins(self):
         # logind merges drop-ins in file-name order across /etc, /run and /usr/lib and the
@@ -77,6 +82,15 @@ class M5PlatformConfigTests(unittest.TestCase):
         for other in sorted(shipped) + ['10-ignore-power-button.conf', '30-lid-external-power.conf']:
             with self.subTest(other=other):
                 self.assertLess(name, other)
+
+    def test_an_upgrade_reruns_the_unit(self):
+        install = (PKG / 'aurora-m5-platform-config.install').read_text()
+        self.assertIn('post_upgrade()', install)
+        self.assertIn('systemctl restart aurora-m5-sleep-policy.service', install)
+        # The scriptlet runs before systemd reloads units, so it removes the
+        # earlier release's policy itself.
+        upgrade = install[install.index('post_upgrade()'):]
+        self.assertIn('rm -f /run/systemd/logind.conf.d/90-aurora-m5-lid.conf', upgrade)
 
     def test_aurora_boot_pulls_it_in(self):
         self.assertIn("'aurora-m5-platform-config'", (ROOT / 'packages/aurora-boot/PKGBUILD').read_text())
