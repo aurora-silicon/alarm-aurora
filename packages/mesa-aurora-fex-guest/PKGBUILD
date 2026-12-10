@@ -41,7 +41,7 @@ build() {
   unset CFLAGS CXXFLAGS CPPFLAGS LDFLAGS PKG_CONFIG_PATH
   local common=(--prefix=/usr --buildtype=release -Db_ndebug=true --wrap-mode=nodownload
     -Dplatforms=x11,wayland -Dgallium-drivers=asahi,radeonsi,r600,r300,iris,crocus,nouveau,zink,softpipe -Dvulkan-drivers=asahi,amd,intel,intel_hasvk
-    -Damd-use-llvm=false -Ddraw-use-llvm=false
+    -Damd-options= -Ddraw-use-llvm=false
     -Dvulkan-layers= -Dglx=dri -Degl=enabled -Dgbm=enabled -Dgles1=disabled -Dgles2=enabled
     -Dglvnd=enabled -Dgallium-rusticl=false -Dbuild-tests=false -Dvalgrind=disabled
     -Dvideo-codecs= -Dmicrosoft-clc=disabled -Dlibunwind=disabled -Dlmsensors=disabled)
