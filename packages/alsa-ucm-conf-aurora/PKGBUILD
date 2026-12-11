@@ -1,12 +1,12 @@
 pkgname=alsa-ucm-conf-aurora
 pkgver=10.aurora2
-pkgrel=10
+pkgrel=12
 pkgdesc='Aurora Apple Silicon ALSA profiles including J700'
 arch=('any')
 groups=('aurora-platform-apple-silicon')
 url='https://github.com/aurora-silicon/alsa-ucm-conf-asahi'
 license=('BSD-3-Clause')
-_commit=efcf20d5e72af5d7f65b422483c5aef251f0b975
+_commit=a2bf6c5a3df020bc63648666aeca75bf3b4a1f05
 makedepends=('git')
 depends=('alsa-ucm-conf')
 provides=("alsa-ucm-conf-asahi=$pkgver" "alsa-ucm-conf-asahi-aurora=$pkgver")
@@ -14,6 +14,18 @@ conflicts=('alsa-ucm-conf-asahi' 'alsa-ucm-conf-asahi-aurora')
 replaces=('alsa-ucm-conf-asahi-aurora')
 source=("ucm::git+$url.git#commit=$_commit")
 sha256sums=('SKIP')
+check() {
+  grep -qF "cset \"name='Speaker Playback Mux' 'Secondary'\"" \
+    ucm/ucm2/conf.d/macaudio/cs42l84/HiFi-jack.conf
+  grep -qF 'Comment "External Headphones"' \
+    ucm/ucm2/conf.d/macaudio/cs42l83/Headphones.conf
+  grep -qF 'Comment "External Headphones"' \
+    ucm/ucm2/conf.d/macaudio/cs42l84/Headphones.conf
+  grep -qF 'Comment "External Headphones"' \
+    ucm/ucm2/conf.d/macaudio/cs42l84/HiFi-jack.conf
+  test -s ucm/ucm2/conf.d/aop_audio/aop_audio.conf
+  test -s ucm/ucm2/conf.d/aop_audio/mic/HiFi.conf
+}
 package() {
   install -d "$pkgdir/usr/share/alsa"
   cp -a ucm/ucm2 "$pkgdir/usr/share/alsa/"

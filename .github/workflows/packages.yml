@@ -13,6 +13,12 @@ permissions:
 defaults:
   run:
     shell: bash
+# One run per pull request: a new push cancels the superseded PR run.
+# Every other event (push, dispatch, schedule) gets its own group and is never cancelled.
+concurrency:
+  group: packages-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   metadata:
     runs-on: ubuntu-24.04
@@ -98,6 +104,8 @@ jobs:
             bash /src/scripts/test-aurora-vendor-initcpio
       - name: No recipe builds an older version than the published feed
         run: python3 scripts/check-published-versions.py
+      - name: Mesa recipe patches apply to the pinned commit with --fuzz=0
+        run: python3 scripts/check-mesa-patches.py
   fex-overlay:
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 15

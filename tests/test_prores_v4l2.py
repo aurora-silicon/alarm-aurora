@@ -11,7 +11,8 @@ FFMPEG_PATCHES = [
     '0003-avcodec-v4l2_m2m-add-ProRes-decoder-and-encoder.patch',
 ]
 GST_PATCHES = ['0001-v4l2-add-ProRes-decoder-and-encoder.patch',
-               '0002-v4l2videodec-switch-to-a-supported-capture-format-be.patch']
+               '0002-v4l2videodec-switch-to-a-supported-capture-format-be.patch',
+               '0003-v4l2videoenc-offset-DTS-and-set-min-pts-when-B-frames.patch']
 
 
 def recipe(name, expression):
@@ -53,7 +54,7 @@ class ProResV4l2Tests(unittest.TestCase):
         self.assertIn('gstreamer>=1.28.9', depends)
         self.assertIn('gst-plugins-base-libs>=1.28.9', depends)
         self.assertFalse([d for d in depends if d.startswith('gst') and '=' in d and '>=' not in d])
-        self.assertEqual(recipe('gst-plugins-good', 'echo "$pkgver-$pkgrel"').strip(), '1.28.9-3.1')
+        self.assertEqual(recipe('gst-plugins-good', 'echo "$pkgver-$pkgrel"').strip(), '1.28.9-3.2')
         build = recipe('gst-plugins-good', 'declare -f build')
         # ALARM ships these plugins in gst-plugin-gtk, -qmlgl and -qml6.
         for option in ('gtk3', 'qt5', 'qt6'):

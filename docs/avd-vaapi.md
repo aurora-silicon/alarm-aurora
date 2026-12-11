@@ -1,16 +1,16 @@
 # AVD VA-API driver
 
 `libva-v4l2-request-avd` packages commit
-`4f60c51f7841dd74bb61c94a4ad31e630bbdab01` from the public
-`omacom/libva-v4l2_request` `avd-fixes` branch. It installs:
+`bdb86cb5abba9a93e19f2be18f0d92d3bf1773b0` from the `avd-fixes` branch of
+Aurora's fork, `aurora-silicon/libva-v4l2_request`. Driver fixes land in that
+fork first, so the package is pinned to its commits. It installs:
 
 ```text
 /usr/lib/dri/v4l2_request_drv_video.so
-/usr/lib/dri/asahi_drv_video.so -> v4l2_request_drv_video.so
 /usr/lib/dri/aurora_drv_video.so -> v4l2_request_drv_video.so
 ```
 
-The aliases cover the older and current render-node driver names, so libva's
+The alias matches Aurora's render-node driver name (`aurora`), so libva's
 normal discovery selects the driver. No global `LIBVA_DRIVER_NAME`, browser
 preference, firmware, permission change, or sandbox exception is installed.
 

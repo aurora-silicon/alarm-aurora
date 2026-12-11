@@ -157,7 +157,14 @@ case $1 in
   remotes) [ ! -f "$TEST_REMOTES" ] || cat "$TEST_REMOTES" ;;
   remote-add) printf '%s\n' "${@: -2:1}" >> "$TEST_REMOTES" ;;
   list) printf '%s\n' org.freedesktop.Platform.GL.aurora/aarch64/26.08 org.freedesktop.Platform.GL.aurora/x86_64/26.08 ;;
-  override) printf '%s\n' "${3#--env=}" >> "$TEST_OVERRIDES" ;;
+  info) printf '%s\n' "$TEST_NATIVE_DEPLOY" ;;
+  override)
+    line=${3#--env=}
+    if [ -f "$TEST_OVERRIDES" ]; then
+      grep -v "^${line%%=*}=" "$TEST_OVERRIDES" > "$TEST_OVERRIDES.tmp" || true
+      mv "$TEST_OVERRIDES.tmp" "$TEST_OVERRIDES"
+    fi
+    printf '%s\n' "$line" >> "$TEST_OVERRIDES" ;;
   build-export)
     work=${@: -2:1}
     [ -x "$work/files/fex/FEX" ] && [ -f "$work/files/fex/GuestThunks/libVDSO-guest.so" ] && [ ! -e "$work/files/GuestThunks" ] && echo "exported with FEX ${@: -1}" >> "$TEST_LOG"
@@ -177,6 +184,11 @@ class HelperTests(unittest.TestCase):
         refs.mkdir(parents=True)
         (refs / '26.08').touch()
         self.trees, self.fex, self.overrides = root / 'trees', root / 'fex', root / 'global'
+        deploy = root / 'native'
+        icd_dir = self.native_icds = deploy / 'files/vulkan/icd.d'
+        icd_dir.mkdir(parents=True)
+        (icd_dir / 'asahi_icd.aarch64.json').write_text(
+            '{"file_format_version":"1.0.0","ICD":{"library_path":"libvulkan_asahi.so"}}')
         tree = self.trees / '26.08'
         (tree / 'files').mkdir(parents=True)
         (tree / 'files/.aurora-mesa-commit').write_text(COMMIT)
@@ -195,7 +207,7 @@ class HelperTests(unittest.TestCase):
                     'AURORA_FLATPAK_GL_REPO': str(repo),
                     'AURORA_FLATPAK_GL_OVERRIDES': str(self.overrides),
                     'TEST_LOG': str(self.log), 'TEST_OVERRIDES': str(self.overrides),
-                    'TEST_REMOTES': str(root / 'remotes')}
+                    'TEST_NATIVE_DEPLOY': str(deploy), 'TEST_REMOTES': str(root / 'remotes')}
 
     def run_helper(self, action):
         return subprocess.run(['bash', str(self.helper), action], env=self.env).returncode
@@ -237,6 +249,23 @@ class HelperTests(unittest.TestCase):
             self.assertIn(f'uninstall --system --noninteractive -y runtime/org.freedesktop.Platform.GL.aurora/{ref}/26.08', calls)
         self.assertIn('remote-delete --system --force aurora-gl-x86_64', calls)
         self.assertFalse((self.root / 'state/repo').exists())
+
+    def test_native_rename_mask_and_x86_legacy_icd_coexist(self):
+        (self.fex / 'GuestThunks').mkdir(parents=True)
+        (self.fex / 'FEX').touch(mode=0o755)
+        (self.fex / 'GuestThunks/libVDSO-guest.so').touch()
+        legacy = self.native_icds / 'asahi_icd.aarch64.json'
+        (self.native_icds / 'aurora_icd.aarch64.json').write_text(
+            legacy.read_text().replace('libvulkan_asahi.so', 'libvulkan_aurora.so'))
+        legacy.write_text('{"comment":"legacy manifest mask"}')
+        self.assertEqual(self.run_helper('enable'), 0)
+        values = dict(line.split('=', 1) for line in self.overrides.read_text().splitlines())
+        self.assertEqual([Path(path).name for path in values['VK_DRIVER_FILES'].split(':')],
+                         ['aurora_icd.aarch64.json', 'asahi_icd.aarch64.json',
+                          'lvp_icd.aarch64.json', 'asahi_icd.x86_64.json',
+                          'lvp_icd.x86_64.json'])
+        self.assertEqual(self.run_helper('disable'), 0)
+        self.assertFalse(self.overrides.exists())
 
     def test_trees_without_fex_install_no_x86_extension(self):
         self.assertNotEqual(self.run_helper('enable'), 0)

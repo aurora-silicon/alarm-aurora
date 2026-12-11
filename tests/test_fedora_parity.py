@@ -211,6 +211,10 @@ class ParityTests(unittest.TestCase):
             refs.mkdir(parents=True)
             for branch in ('25.08', '26.08'):
                 (refs / branch).touch()
+                icd_dir = root / 'deploy' / branch / 'files/vulkan/icd.d'
+                icd_dir.mkdir(parents=True)
+                (icd_dir / 'asahi_icd.aarch64.json').write_text(
+                    '{"file_format_version":"1.0.0","ICD":{"library_path":"libvulkan_asahi.so"}}\n')
             overrides.write_text('[Environment]\nVK_DRIVER_FILES=/admin/custom.json\nOTHER=keep\n')
             helper = GL / 'aurora-flatpak-gl'
             flatpak = root / 'flatpak'
@@ -219,12 +223,13 @@ printf '%s\n' "$*" >> "$TEST_LOG"
 case $1 in
   remotes) echo aurora-gl ;;
   list) printf '%s\n' org.freedesktop.Platform.GL.aurora/aarch64/25.08 org.freedesktop.Platform.GL.aurora/aarch64/26.08 ;;
+  info) printf '%s/deploy/%s\n' "$TEST_ROOT" "${4##*/}" ;;
   override) printf '%s\n' "${3#--env=}" >> "$TEST_OVERRIDES" ;;
 esac
 ''')
             flatpak.chmod(0o755)
             env = {**os.environ, 'PATH': str(root) + ':' + os.environ['PATH'],
-                   'TEST_LOG': str(log), 'TEST_OVERRIDES': str(overrides),
+                   'TEST_LOG': str(log), 'TEST_OVERRIDES': str(overrides), 'TEST_ROOT': str(root),
                    'AURORA_FLATPAK_GL_REPO': str(repo), 'AURORA_FLATPAK_GL_OVERRIDES': str(overrides)}
             for action in ('enable', 'enable', 'disable'):
                 subprocess.run(['bash', str(helper), action], env=env, check=True)
