@@ -315,6 +315,20 @@ class FinishedPayloadTests(unittest.TestCase):
             self.assertIn('expected SONAME libdisplay-info.so.3', errors)
             self.assertIn('unsupported libdisplay-info dependency', errors)
 
+    def test_display_info_dependency_requires_packaged_name(self):
+        for needed, valid in [('libdisplay-info.so', False), ('libdisplay-info.so.3', True),
+                              ('libdisplay-info.so.3.1', False), ('libdisplay-info.software', True)]:
+            with self.subTest(needed=needed):
+                data = (f'(SONAME) Library soname: [libdisplay-info.so.3]\n'
+                        f'(NEEDED) Shared library: [{needed}]\n').encode()
+                result = mock.Mock(returncode=0, stdout=data)
+                with mock.patch.object(validator.subprocess, 'run', return_value=result):
+                    errors = self.errors()
+                if valid:
+                    self.assertEqual(errors, '')
+                else:
+                    self.assertIn('unsupported libdisplay-info dependency', errors)
+
     def test_unreadable_dynamic_imports_fail_closed(self):
         for status in (0, 1):
             with self.subTest(status=status), mock.patch.object(
