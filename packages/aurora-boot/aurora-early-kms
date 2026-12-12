@@ -19,6 +19,11 @@ for dev in /sys/bus/platform/devices/*; do
   read -r alias < "$dev/modalias" || continue
   case $alias in
     *Capple,display-subsystem*|*Capple,dcp*) ;;
+    # Some trees supply only SoC-specific compatibles. The next C
+    # starts another compatible, so dcp-expert stays out of the queue.
+    *Capple,t[0-9][0-9][0-9][0-9]-display-subsystem|*Capple,t[0-9][0-9][0-9][0-9]-display-subsystemC*) ;;
+    *Capple,t[0-9][0-9][0-9][0-9]-dcp|*Capple,t[0-9][0-9][0-9][0-9]-dcpC*) ;;
+    *Capple,t[0-9][0-9][0-9][0-9]-dcpext|*Capple,t[0-9][0-9][0-9][0-9]-dcpextC*) ;;
     # appledrm waits for every DCP; an external one binds only after its
     # Type-C PHY, whose retimer or PD controller sits on an I2C bus.
     *Capple,*atcphy*|*Capple,*-dp-phy*|*Capple,*-combo-phy*|*Capple,*-dptx-phy*|*Capple,*-display-crossbar*|*Capple,*-i2cC*|*Capple,i2c) ;;
