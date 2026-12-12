@@ -76,6 +76,10 @@ class FexBundleTests(unittest.TestCase):
 
 
 class ManifestTests(unittest.TestCase):
+    def test_x86_requires_the_first_fex_bundle_release(self):
+        self.assertIn("depends=('fex-emu>=2610.r202611281809.d0165c3130a-3')",
+                      (X86 / 'PKGBUILD').read_text())
+
     def test_x86_extension_ships_no_fex_or_vdso_thunk(self):
         x86_recipe = (X86 / 'PKGBUILD').read_text()
         self.assertNotIn('_fex_commit', x86_recipe)
@@ -281,11 +285,36 @@ class HelperTests(unittest.TestCase):
         self.assertEqual(self.run_helper('disable'), 0)
         self.assertFalse(self.overrides.exists())
 
+    def test_missing_bundle_preserves_admin_and_native_overrides(self):
+        admin = 'VK_DRIVER_FILES=/custom/icd.json\nFEX_THUNKGUESTLIBS=/custom/thunks\n'
+        self.overrides.write_text(admin)
+        self.assertNotEqual(self.run_helper('enable'), 0)
+        current = self.overrides.read_text()
+        self.assertIn(admin, current)
+        self.assertIn('LIBGL_DRIVERS_PATH=/usr/lib/aarch64-linux-gnu/GL/lib/dri\n', current)
+        self.assertNotIn('x86_64', current)
+
+    def test_failed_refresh_drops_only_the_managed_x86_paths(self):
+        (self.fex / 'GuestThunks').mkdir(parents=True)
+        (self.fex / 'FEX').touch(mode=0o755)
+        thunk = self.fex / 'GuestThunks/libVDSO-guest.so'
+        thunk.touch()
+        self.assertEqual(self.run_helper('enable'), 0)
+        self.assertIn('FEX_THUNKGUESTLIBS=', self.overrides.read_text())
+        thunk.unlink()
+        self.assertNotEqual(self.run_helper('enable'), 0)
+        current = self.overrides.read_text()
+        self.assertNotIn('FEX_THUNKGUESTLIBS=', current)
+        self.assertNotIn('x86_64', current)
+        self.assertIn('VK_DRIVER_FILES=/usr/lib/aarch64-linux-gnu/', current)
+
     def test_trees_without_fex_install_no_x86_extension(self):
         self.assertNotEqual(self.run_helper('enable'), 0)
         calls = self.log.read_text()
         self.assertNotIn('--arch=x86_64', calls)
         self.assertIn('aarch64/26.08', calls)
+        self.assertNotIn('x86_64', self.overrides.read_text())
+        self.assertNotIn('FEX_THUNKGUESTLIBS=', self.overrides.read_text())
         # FEX without its guest vDSO thunk is also incomplete and rejected.
         self.fex.mkdir()
         (self.fex / 'FEX').touch(mode=0o755)

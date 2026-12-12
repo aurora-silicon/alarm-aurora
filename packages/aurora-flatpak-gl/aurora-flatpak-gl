@@ -156,9 +156,7 @@ install_ref() {
 # a local repository and install them. Run again when fex-emu or the trees
 # change (the package's pacman hook does).
 enable_x86() {
-  local remotes=$1 branches
-  branches=$(x86_branches)
-  [ -n "$branches" ] || return 0
+  local remotes=$1 branches=$2
   if [ ! -x "$fex/FEX" ] || [ ! -f "$fex/GuestThunks/libVDSO-guest.so" ]; then
     echo "aurora-flatpak-gl: no complete FEX bundle at $fex; the x86_64 GL extension needs fex-emu" >&2
     return 1
@@ -198,7 +196,14 @@ enable() {
   local line key env_vk env_egl=$egl_native env_dri=$dri_native
   local lines=() branches
   branches=$(x86_branches)
-  enable_x86 "$remotes" || rc=1
+  if [ -n "$branches" ] && ! enable_x86 "$remotes" "$branches"; then
+    # Keep the native paths and drop any packaged thunk left by a prior enable.
+    branches=
+    rc=1
+    if [ -f "$overrides" ] && grep -qxF "$env_thunks" "$overrides"; then
+      remove_overrides "$env_thunks" || return 1
+    fi
+  fi
   if env_vk=$(installed_vk_line); then
     if [ -n "$branches" ]; then
       env_vk="$env_vk:$x86_icds"

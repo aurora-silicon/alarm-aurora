@@ -17,7 +17,7 @@ source=(aurora-flatpak-gl 60-aurora-flatpak-gl.conf aurora-flatpak-gl.sh
         build-extension.sh org.freedesktop.Platform.GL.aurora.yml.in validate-repo.sh validate-repository.py LICENSE
         70-aurora-flatpak-gl-x86_64.hook aurora-flatpak-x86-exports aurora-flatpak-x86-exports.path
         aurora-flatpak-x86-exports.service 61-aurora-flatpak-x86-exports zz-aurora-flatpak-x86-exports.sh)
-sha256sums=('7648e75ad188b4f59caf7b18ea4a9ef3adfbabbb90532ec709f8d0ac6313a61c'
+sha256sums=('ed00847e40cec1042c6aef1fc5428b298e0121dc9fcb1975d30c54947112f94c'
             '32cf9c71aef5f13664369f299a2872835302410fd1a03ddca2a13a87879357b3'
             'e193fb70d360d81729615a18e9eb08dd715839f78767d82fde218727b1ca49f2'
             '2e1b06c1fddecf8262a3cecf09482e47c40a2a21f2bbc71cc2635b27ed01ffbf'
