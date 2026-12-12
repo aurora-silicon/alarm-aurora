@@ -116,6 +116,12 @@ class ArchUpdate(bootchain.Update):
                     raise Refused(f'GRUB default {entry!r} loads {image[2]} outside the '
                                   'managed kernel inventory; cannot verify its DTBs')
 
+    def sanity(self):
+        # The default can change between arming a trial and committing it.
+        # Recheck it before replacing either the backup or the live image.
+        self.grub_default()
+        super().sanity()
+
     def dtb_dir(self, version):
         self.validate_version(version)
         path = self.path(f'/usr/lib/modules/{version}/dtbs')

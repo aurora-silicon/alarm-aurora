@@ -382,6 +382,50 @@ class ArchTrial(unittest.TestCase):
         self.assertTrue(self.marker.exists())
         self.assertEqual(self.target.read_bytes(), b'GOOD-STAGE2')
 
+    def manual_default(self):
+        self.put('/boot/m3-main-9305301a4961-Image', b'manual kernel')
+        self.put('/boot/grub/grub.cfg', b"menuentry 'M3-MAIN-9305' {\n"
+                                       b"  linux /m3-main-9305301a4961-Image\n}\n")
+        return self.put('/etc/default/grub', b"GRUB_DEFAULT='M3-MAIN-9305'\n")
+
+    def trial_files(self):
+        return {path: path.read_bytes() for name in ('esp', 'var/lib/aurora-stage2', 'boot', 'etc')
+                for path in (self.root / name).rglob('*') if path.is_file()}
+
+    def test_manual_default_after_arming_blocks_commit(self):
+        self.trial_setup()
+        self.apply()
+        self.trial_boot()
+        self.sane()
+        self.manual_default()
+        before = self.trial_files()
+        with self.assertRaisesRegex(arch.Refused, 'M3-MAIN-9305'):
+            self.commit()
+        self.assertEqual(self.trial_files(), before)
+
+    def test_manual_default_after_fallback_blocks_retry_until_reselected(self):
+        self.trial_setup()
+        self.apply()
+        payload = self.candidate.read_bytes()
+        self.marker.write_bytes(b'spent\nm1n1/boot.bin.next\n')
+        default = self.manual_default()
+        before = self.trial_files()
+        self.commit()  # The fallback is still a no-op.
+        with self.assertRaisesRegex(arch.Refused, 'M3-MAIN-9305'):
+            arch.ArchUpdate(self.root, self.env).retry_trial()
+        self.assertEqual(self.trial_files(), before)
+
+        default.write_text(f'GRUB_DEFAULT={self.RELEASE}\n')
+        arch.ArchUpdate(self.root, self.env).retry_trial()
+        self.assertEqual(self.candidate.read_bytes(), payload)
+        self.trial_boot()
+        self.sane()
+        self.commit()
+        self.assertEqual(self.target.read_bytes(), payload)
+        self.assertEqual(self.prev.read_bytes(), b'GOOD-STAGE2')
+        self.assertFalse(self.marker.exists())
+        self.assertFalse(self.candidate.exists())
+
     def test_trial_boot_commits(self):
         self.trial_setup()
         self.apply()
