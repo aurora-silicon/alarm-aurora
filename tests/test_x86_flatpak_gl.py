@@ -93,6 +93,20 @@ class ManifestTests(unittest.TestCase):
         self.assertIn('  - /share/build-tools\n', text)
         self.assertIn('prefix: /usr/lib/x86_64-linux-gnu/GL/aurora\n', text)
 
+    def test_wayland_protocols_available_to_both_mesa_builds(self):
+        manifest = 'org.freedesktop.Platform.GL.aurora.yml.in'
+        native = (GL / manifest).read_text()
+        x86 = (X86 / manifest).read_text()
+        # The SDK may be too old, and Meson cannot download wraps in the sandbox.
+        module = '  - name: wayland-protocols\n'
+        self.assertIn(module, native)
+        protocols = native.split(module, 1)[1].split('\n  - name:', 1)[0].strip()
+        tools, drivers = x86.split('  - name: mesa-clc\n')
+        self.assertIn(module, tools)
+        self.assertIn(protocols, tools)
+        self.assertIn('  - name: mesa\n', drivers)
+        self.assertIn('  - /share/wayland-protocols\n', x86)
+
     def test_mesa_consumers_include_the_x86_extension(self):
         for field in ('epoch', 'pkgver', 'pkgrel', '_commit', '_sha256'):
             self.assertEqual(assignment(X86 / 'PKGBUILD', field), assignment(GL / 'PKGBUILD', field))
