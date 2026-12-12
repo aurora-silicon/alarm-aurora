@@ -232,6 +232,42 @@ class BootchainTests(unittest.TestCase):
         self.assertTrue(self.selected_blob().startswith(b'AURA' + default))
         self.assertEqual(os.readlink(self.link), 'dtb-7.3.0-aurora-fleet42')
 
+    def test_nested_inline_guard_cannot_override_normal_default(self):
+        self.kernel('7.3')
+        self.kernel('7.1')
+        update = bootchain.Update(self.root, self.env)
+        images = update.kernel_images()
+        for directory in ('grub', 'grub2'):
+            with self.subTest(directory=directory):
+                cfg = self.put(f'/boot/{directory}/custom.cfg',
+                               b'set default=0\nset use_retained=no\n'
+                               b'if [ "${use_retained}" = "yes" ]; then\n'
+                               b'  if [ -z "${boot_once}" ]; then set default="1"; fi\n'
+                               b'fi\n')
+                self.assertEqual(update.select_kernel(images, update.boot_menu(images)), '7.3')
+                cfg.unlink()
+        self.unchanged()
+
+    def test_inline_default_requires_top_level_scope(self):
+        guard = b'if [ -z "${boot_once}" ]; then set default=1; fi\n'
+        update = bootchain.Update(self.root, self.env)
+        for start, end in [
+            (b'if false; then', b'fi'),
+            (b'if true; then else', b'fi'),
+            (b'if [ "${boot_once}" != "true" ]; then', b'fi'),
+            (b'if false; then if false; then', b'fi; fi'),
+            (b'menuentry "Test" {', b'}'),
+            (b'function test_default {', b'}'),
+            (b'for disk in hd0; do', b'done'),
+        ]:
+            with self.subTest(start=start):
+                content = (b'set default=0\n' + start + b'\n'
+                           b'  echo "{" "else; fi; }" # fi\n' + guard + end + b'\n')
+                self.put('/boot/grub/custom.cfg', content)
+                self.assertEqual(update.grub_default()[0], '0')
+                self.put('/boot/grub/custom.cfg', content + guard)
+                self.assertEqual(update.grub_default()[0], '1')
+
     def test_inline_normal_boot_default_selects_its_tree(self):
         default = self.kernel('7.1', 5).read_bytes()
         self.kernel('7.3', 1)
@@ -254,6 +290,9 @@ class BootchainTests(unittest.TestCase):
             (guard.replace(b'aurora-7.1', b'${next_entry}'), '0'),
             (guard.replace(b'; fi', b'; echo extra; fi'), '0'),
             (b'# ' + guard, '0'),
+            (b'if false; then\n  set default=1\nfi', '0'),
+            (b'if [ "${boot_once}" != "true" ]; then\n  set default=1\n'
+             b'else\n  set default=2\nfi', '1'),
         ]:
             with self.subTest(content=content):
                 self.put('/boot/grub2/custom.cfg', content + b'\n')
