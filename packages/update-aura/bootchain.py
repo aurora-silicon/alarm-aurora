@@ -19,7 +19,6 @@ import json
 import os
 from pathlib import Path
 import re
-import shlex
 import shutil
 import socket
 import stat
@@ -490,11 +489,37 @@ class Update:
         return values
 
     @staticmethod
+    def grub_line(line):
+        """Keep quotes and escapes on words so only bare syntax changes scope."""
+        # A word can join literal, escaped and quoted fragments. A comment
+        # starts at a word boundary. Never expand variables or execute commands.
+        token = re.compile(r"""(?:[^\s;'"\\]|\\.|'[^']*'|"(?:[^"\\]|\\.)*")+|;""")
+        words = []
+        pos = 0
+        while pos < len(line):
+            if line[pos].isspace():
+                pos += 1
+                continue
+            if line[pos] == '#':
+                break
+            match = token.match(line, pos)
+            if not match:
+                # Unterminated quotes or a line continuation make scope unknown.
+                return None
+            words.append(match[0])
+            pos = match.end()
+        return line[:pos], words
+
+    @staticmethod
     def custom_default(text):
         """Read literal normal-boot defaults without running GRUB commands."""
         value = None
         blocks = []
-        for line in text.splitlines():
+        for raw in text.splitlines():
+            parsed = Update.grub_line(raw)
+            if parsed is None:
+                break
+            line, words = parsed
             if not blocks:
                 guard = re.fullmatch(
                     r'\s*if\s+\[\s+-z\s+"\$\{boot_once\}"\s+\]\s*;\s*then\s+'
@@ -509,18 +534,10 @@ class Update:
                     continue
             if not blocks or blocks == ['normal']:
                 literal = re.fullmatch(r'\s*set\s+default=(["\']?)([^"\'\s]+)\1\s*', line)
-                if literal and '$' not in literal[2]:
+                if literal and len(words) == 2 and '$' not in literal[2]:
                     value = literal[2]
                     continue
 
-            # Track command boundaries, ignoring quoted text and comments. Stop
-            # when the enclosing scope is uncertain rather than guessing it.
-            lexer = shlex.shlex(line, posix=True, punctuation_chars=';')
-            lexer.whitespace_split = True
-            try:
-                words = list(lexer)
-            except ValueError:
-                break
             start = True
             header = False
             for word in words:
