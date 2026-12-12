@@ -1,0 +1,18 @@
+--- a/PKGBUILD
++++ b/PKGBUILD
+@@ -7,7 +7,7 @@
+ pkgbase=nvidia-utils
+ pkgname=('nvidia-utils' 'opencl-nvidia' 'nvidia-open-dkms')
+ pkgver=620.85.02
+-pkgrel=1
++pkgrel=2
+ arch=('aarch64' 'x86_64')
+ url="https://www.nvidia.com/"
+ license=('LicenseRef-NVIDIA-Driver-License-Agreement')
+@@ -148,2 +148,6 @@
+     install -Dm755 "libnvidia-eglcore.so.${pkgver}" "${pkgdir}/usr/lib/libnvidia-eglcore.so.${pkgver}"
++    if [[ $CARCH = aarch64 ]]; then
++        # Required by the ARM64 EGL, GLX and Vulkan SC libraries.
++        install -Dm755 "libnvidia-rmapi-tegra.so.${pkgver}" -t "${pkgdir}/usr/lib"
++    fi
+     install -Dm755 "libnvidia-glsi.so.${pkgver}" "${pkgdir}/usr/lib/libnvidia-glsi.so.${pkgver}"
