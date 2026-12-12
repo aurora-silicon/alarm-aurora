@@ -168,9 +168,11 @@ def check_imports(payload, libdir):
                                         for line in lines):
             errors.append(f'{provider_name}: expected SONAME libdisplay-info.so.3')
         for line in lines:
-            if ('(NEEDED)' in line and '[libdisplay-info.so.' in line
-                    and '[libdisplay-info.so.3]' not in line):
-                errors.append(f'{name}: unsupported libdisplay-info dependency: {line.strip()}')
+            if '(NEEDED)' in line:
+                needed = line.partition('[')[2].partition(']')[0]
+                if ((needed == 'libdisplay-info.so' or needed.startswith('libdisplay-info.so.'))
+                        and needed != 'libdisplay-info.so.3'):
+                    errors.append(f'{name}: unsupported libdisplay-info dependency: {line.strip()}')
             fields = line.split()
             if len(fields) < 8:
                 continue
