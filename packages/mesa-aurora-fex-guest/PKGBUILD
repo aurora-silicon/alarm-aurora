@@ -1,14 +1,14 @@
 # x86 payload for the aarch64 FEX host. CI builds this recipe on x86_64 Arch.
 pkgname=mesa-aurora-fex-guest
 epoch=1
-pkgver=27.0.0_devel.202612121657.3866e1f489d
+pkgver=27.0.0_devel.202612121708.88637cb7982
 pkgrel=1
 pkgdesc='Aurora Mesa x86_64 and i686 graphics layer for the FEX guest'
 arch=('any')
 url='https://github.com/aurora-silicon/mesa'
 license=('MIT')
-_commit=3866e1f489d83a26bc7bf131f0bfafdfb9940d01
-_sha256=40a4a8ce9a9be355af190fb95d73ed04072bc06455dafc4a43e558f00c975f9f
+_commit=88637cb79822ee25969abd79283c06b5857312bd
+_sha256=04db6bcbb5b7be08da644b4466d531c774b7f8e8828e73e9fe1801e33e74fa50
 makedepends=('meson' 'ninja' 'gcc-libs' 'gcc' 'lib32-gcc-libs' 'lib32-glibc' 'clang' 'llvm' 'libclc'
              'spirv-llvm-translator' 'spirv-tools' 'glslang' 'rust' 'rust-bindgen' 'cbindgen'
              'python-mako' 'python-yaml' 'python-packaging' 'python-ply' 'python-pycparser'
@@ -25,7 +25,7 @@ source=("mesa-$_commit.tar.gz::https://codeload.github.com/aurora-silicon/mesa/t
         60-aurora-fex-mesa-upgrade.hook
         0001-radv-amdgpu-pad-page-cpu-page-size.patch
         graphics_provider.json)
-sha256sums=('40a4a8ce9a9be355af190fb95d73ed04072bc06455dafc4a43e558f00c975f9f' 'bb5094ed9c5377aae62925f57c7f3c3f75bd3d64b2cd70647277398bc4aa19f3'
+sha256sums=('04db6bcbb5b7be08da644b4466d531c774b7f8e8828e73e9fe1801e33e74fa50' 'bb5094ed9c5377aae62925f57c7f3c3f75bd3d64b2cd70647277398bc4aa19f3'
             'acd1e005a05bd8e229300a846863b6fcb3c29f389d66d9c8b903cb5d70913503'
             'ab3635d3d82eff51be6672baeec62c5f870f8f58e5d82fe473ad79ccc3312f03'
             'ee9a8cdc6c19a194246c4e8695245ec84a72d85e5c907278a9c82a73cc44c8e7')
