@@ -64,6 +64,58 @@ class ArchUpdate(bootchain.Update):
             images.pop(self.version, None)
         return images
 
+    def grub_default(self):
+        default = super().grub_default()
+        if not default or default[0].isdigit():
+            return default
+
+        # A hand-written entry may boot an Image outside kernel_images().
+        # Neither its title nor a version-like suffix proves a DT pairing.
+        # Only veto a literal path. Never source GRUB or infer a release.
+        entry, _ = default
+        for directory in ('/boot/grub', '/boot/grub2'):
+            for name in ('grub.cfg', 'custom.cfg'):
+                path = self.path(directory) / name
+                if path.is_file():
+                    self.check_manual_entry(path, entry)
+        return default
+
+    @staticmethod
+    def grub_commands(text):
+        for line in text.splitlines():
+            parsed = bootchain.Update.grub_line(line)
+            if not parsed:
+                continue
+            words = []
+            for word in parsed[1] + [';']:
+                if word in (';', '{', '}'):
+                    if words:
+                        yield words
+                        words = []
+                    if word == '}':
+                        yield [word]
+                else:
+                    words.append(word)
+
+    def check_manual_entry(self, path, entry):
+        selected = False
+        for words in self.grub_commands(path.read_text(errors='replace')):
+            if words[0] == 'menuentry':
+                names = words[1:2]
+                for i, word in enumerate(words[2:], 2):
+                    if word in ('--id', '$menuentry_id_option'):
+                        names.extend(words[i + 1:i + 2])
+                    elif word.startswith('--id='):
+                        names.append(word[5:])
+                selected = any(name in (entry, f"'{entry}'", f'"{entry}"') for name in names)
+            elif words[0] == '}':
+                selected = False
+            elif selected and words[0] == 'linux' and len(words) > 1:
+                image = re.fullmatch(r"""(["']?)(/[-A-Za-z0-9_./+~]+)\1""", words[1])
+                if image and not re.fullmatch(r'/(?:boot/)?vmlinuz-[^/]+|/usr/lib/modules/[^/]+/vmlinuz', image[2]):
+                    raise Refused(f'GRUB default {entry!r} loads {image[2]} outside the '
+                                  'managed kernel inventory; cannot verify its DTBs')
+
     def dtb_dir(self, version):
         self.validate_version(version)
         path = self.path(f'/usr/lib/modules/{version}/dtbs')
