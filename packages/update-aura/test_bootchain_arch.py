@@ -140,6 +140,87 @@ class ArchLayout(unittest.TestCase):
         self.apply()
         self.assertTrue(self.target.read_bytes().startswith(b'AURA' + tree))
 
+    def test_manual_default_cannot_borrow_managed_trees(self):
+        self.kernel('7.3.0-1-59-ARCH', pkgbase='linux-aurora')
+        image = self.put('/boot/m3-main-9305301a4961-Image', b'manual kernel')
+        grub = self.put('/etc/default/grub', b"GRUB_DEFAULT='M3-MAIN-9305'\n")
+        menu = self.put('/boot/grub/grub.cfg',
+                        b"menuentry 'M3-MAIN-9305' {\n"
+                        b"  linux /m3-main-9305301a4961-Image root=LABEL=root\n"
+                        b"  initrd /m3-main-9305301a4961-initramfs.img\n}\n")
+        self.put('/boot/grub/custom.cfg', b"menuentry 'Other' {\n  linux /vmlinuz-linux-aurora\n}\n")
+        marker = self.put('/esp/aura-try', b'existing trial')
+        before = {p: p.read_bytes() for p in (image, grub, menu, marker)}
+        with self.assertRaisesRegex(arch.Refused, 'M3-MAIN-9305.*m3-main-9305301a4961-Image'):
+            self.apply()
+        self.unchanged()
+        self.assertEqual({p: p.read_bytes() for p in before}, before)
+
+    def test_custom_manual_id_cannot_borrow_matching_version_suffix(self):
+        self.kernel('7.3', pkgbase='linux-aurora')
+        self.put('/boot/other-Image', b'manual kernel')
+        self.put('/etc/default/grub', b'GRUB_DEFAULT=0\n')
+        self.put('/boot/grub2/custom.cfg',
+                 b'if [ -z "${boot_once}" ]; then set default="other-7.3"; fi\n'
+                 b'menuentry "Other kernel" --id other-7.3 { # local\n'
+                 b'  linux "/boot/other-Image"\n}\n')
+        with self.assertRaisesRegex(arch.Refused, 'other-7.3.*other-Image'):
+            self.apply()
+        self.unchanged()
+
+    def test_manual_image_punctuation_and_spaces_precede_version_suffix(self):
+        self.kernel('7.1', pkgbase='linux-aurora-old')
+        self.kernel('7.3', pkgbase='linux-aurora')
+        self.put('/etc/default/grub', b'GRUB_DEFAULT=manual-7.1\n')
+        for image in ('/@/boot/Image', '/boot/Linux@next-Image', '"/boot/Manual Image"',
+                      "'/boot/Manual Image'", '"/boot/Manual; Image #1"'):
+            with self.subTest(image=image):
+                self.put('/boot/grub/grub.cfg',
+                         f'menuentry "Other" --id manual-7.1 {{ linux {image} root=LABEL=root; }}\n'.encode())
+                with self.assertRaisesRegex(arch.Refused, 'manual-7.1.*outside the managed kernel inventory'):
+                    arch.ArchUpdate(self.root, self.env).plan()
+                self.unchanged()
+
+    def test_manual_image_check_leaves_managed_paths_and_expressions_alone(self):
+        self.kernel('7.1', pkgbase='linux-aurora-old')
+        self.kernel('7.3', pkgbase='linux-aurora')
+        self.put('/etc/default/grub', b'GRUB_DEFAULT=manual-7.1\n')
+        for image in ('"/boot/vmlinuz-linux-aurora-old"', '/usr/lib/modules/7.1/vmlinuz',
+                      '/boot/$image', '"/boot/${name} Image"', '($root)/boot/Image', '/boot/Image*'):
+            with self.subTest(image=image):
+                self.put('/boot/grub/grub.cfg',
+                         f'menuentry manual-7.1 {{ linux {image}; }}\n'.encode())
+                self.assertEqual(arch.ArchUpdate(self.root, self.env).plan()[0], '7.1')
+                self.unchanged()
+
+    def test_saved_id_in_inline_menu_refuses_without_touching_trial(self):
+        self.kernel('7.3', pkgbase='linux-aurora')
+        self.put('/boot/grub/grubenv', b'saved_entry=manual\n')
+        self.put('/boot/manual-Image', b'manual kernel')
+        marker = self.put('/esp/aura-try', b'existing trial')
+        for option in (b"--id='manual'", b"$menuentry_id_option 'manual'"):
+            with self.subTest(option=option):
+                self.put('/boot/grub/grub.cfg', b"menuentry 'Other' " + option +
+                         b" { echo '}' ';'; linux /manual-Image; }\n")
+                with self.assertRaisesRegex(arch.Refused, 'manual.*manual-Image'):
+                    self.apply()
+                self.assertEqual(marker.read_bytes(), b'existing trial')
+                self.unchanged()
+
+    def test_unselected_manual_entries_do_not_change_managed_or_stale_defaults(self):
+        self.kernel('7.1', pkgbase='linux-aurora-old')
+        self.kernel('7.3', pkgbase='linux-aurora')
+        self.put('/boot/grub/grub.cfg',
+                 b'# menuentry "old-7.1" {\n'
+                 b'menuentry "old-7.1" {\n  linux /vmlinuz-linux-aurora-old\n}\n'
+                 b'menuentry "old-7.10" {\n  linux /other-Image\n}\n')
+        self.put('/boot/other-Image', b'manual kernel')
+        for entry, expected in [('old-7.1', '7.1'), ('removed', '7.3'), ('0', '7.3')]:
+            with self.subTest(entry=entry):
+                self.put('/etc/default/grub', f'GRUB_DEFAULT={entry}\n'.encode())
+                self.assertEqual(arch.ArchUpdate(self.root, self.env).plan()[0], expected)
+        self.unchanged()
+
     def test_newest_kernel_trees_are_written_with_a_backup_and_no_boot_dtb(self):
         self.kernel('7.3.0-1-23-ARCH', pkgbase='linux-aurora-fallback')
         blob = self.kernel('7.3.0-1-24-ARCH', 5, pkgbase='linux-aurora').read_bytes()
@@ -325,6 +406,50 @@ class ArchTrial(unittest.TestCase):
         self.commit()  # Still on the ordinary boot that armed it.
         self.assertTrue(self.marker.exists())
         self.assertEqual(self.target.read_bytes(), b'GOOD-STAGE2')
+
+    def manual_default(self):
+        self.put('/boot/m3-main-9305301a4961-Image', b'manual kernel')
+        self.put('/boot/grub/grub.cfg', b"menuentry 'M3-MAIN-9305' {\n"
+                                       b"  linux /m3-main-9305301a4961-Image\n}\n")
+        return self.put('/etc/default/grub', b"GRUB_DEFAULT='M3-MAIN-9305'\n")
+
+    def trial_files(self):
+        return {path: path.read_bytes() for name in ('esp', 'var/lib/aurora-stage2', 'boot', 'etc')
+                for path in (self.root / name).rglob('*') if path.is_file()}
+
+    def test_manual_default_after_arming_blocks_commit(self):
+        self.trial_setup()
+        self.apply()
+        self.trial_boot()
+        self.sane()
+        self.manual_default()
+        before = self.trial_files()
+        with self.assertRaisesRegex(arch.Refused, 'M3-MAIN-9305'):
+            self.commit()
+        self.assertEqual(self.trial_files(), before)
+
+    def test_manual_default_after_fallback_blocks_retry_until_reselected(self):
+        self.trial_setup()
+        self.apply()
+        payload = self.candidate.read_bytes()
+        self.marker.write_bytes(b'spent\nm1n1/boot.bin.next\n')
+        default = self.manual_default()
+        before = self.trial_files()
+        self.commit()  # The fallback is still a no-op.
+        with self.assertRaisesRegex(arch.Refused, 'M3-MAIN-9305'):
+            arch.ArchUpdate(self.root, self.env).retry_trial()
+        self.assertEqual(self.trial_files(), before)
+
+        default.write_text(f'GRUB_DEFAULT={self.RELEASE}\n')
+        arch.ArchUpdate(self.root, self.env).retry_trial()
+        self.assertEqual(self.candidate.read_bytes(), payload)
+        self.trial_boot()
+        self.sane()
+        self.commit()
+        self.assertEqual(self.target.read_bytes(), payload)
+        self.assertEqual(self.prev.read_bytes(), b'GOOD-STAGE2')
+        self.assertFalse(self.marker.exists())
+        self.assertFalse(self.candidate.exists())
 
     def test_trial_boot_commits(self):
         self.trial_setup()
