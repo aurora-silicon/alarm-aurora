@@ -86,6 +86,26 @@ class ArchLayout(unittest.TestCase):
         self.assertEqual(self.backup.read_bytes(), b'OLDER-STAGE2')
         self.assertFalse((self.root / 'boot/dtb').exists())
 
+    def test_inline_guard_comments_and_quoted_syntax(self):
+        self.kernel('7.3')
+        self.kernel('7.1')
+        update = arch.ArchUpdate(self.root, self.env)
+        images = update.kernel_images()
+        for directory in ('grub', 'grub2'):
+            for config, expected in [
+                (b'if [ -z "${boot_once}" ]; then # ordinary boot\n'
+                 b'  set default="1"\nfi\n', '7.1'),
+                (b'set use_retained=no\nif [ "${use_retained}" = "yes" ]; then\n'
+                 b'  echo ";" "fi"\n'
+                 b'  if [ -z "${boot_once}" ]; then set default="1"; fi\nfi\n', '7.3'),
+            ]:
+                with self.subTest(directory=directory, config=config):
+                    cfg = self.put(f'/boot/{directory}/custom.cfg', b'set default=0\n' + config)
+                    selected = update.select_kernel(images, update.boot_menu(images))
+                    cfg.unlink()
+                    self.assertEqual(selected, expected)
+        self.unchanged()
+
     def test_nested_inline_guard_cannot_override_normal_default(self):
         self.kernel('7.3')
         self.kernel('7.1')

@@ -1,11 +1,11 @@
 {
   "repository": "https://github.com/aurora-silicon/fedora-aurora",
-  "commit": "c4d730fdfd6ce28380d9c603496d1ac8ded5f43b",
+  "commit": "02e6ae4be26c22a26b356225a09317d88587dab9",
   "source_directory": "packages/update-aura",
   "copy_directory": "packages/update-aura",
   "upstream_files_sha256": {
-    "bootchain.py": "361061b47479048c1d49c716ab4f83d908442aa01ce6c764010d873e9e3e3e28",
-    "test_bootchain.py": "d3563a38e76284e4dab1026cd19e772061fbd27c034e77272321ee45200dd90d"
+    "bootchain.py": "725c4442a7d5be721bb4490a5bc899a2a4f596b6a7355c7f6aecdb6f334644b1",
+    "test_bootchain.py": "bbdab738f398957b46ee0be27add1ec1b46a50d45a2823449ed628e387b1bde5"
   },
   "adaptations": "None in these files: change them in fedora-aurora first and copy them here. bootchain_arch.py gives them Arch's paths."
 }
