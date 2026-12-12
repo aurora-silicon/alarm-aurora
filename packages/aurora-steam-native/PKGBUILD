@@ -32,7 +32,7 @@ prepare() {
   patch -Np1 < "$srcdir/native-proton.patch"
   find . -name __pycache__ -prune -exec rm -rf {} +
   sed -e "s,@LIBDIR@,$_lib," -e 's,@USERPAGES@,/usr/bin/userpages,' \
-    -e 's|@USER4K_HINT@|aurora-userpages adds user4k=on to GRUB_CMDLINE_LINUX unless /etc/default/grub sets user4k=; remove user4k=off there, run sudo grub-mkconfig -o /boot/grub/grub.cfg and reboot|' \
+    -e 's|@USER4K_HINT@|remove user4k=off from /etc/default/grub, run sudo grub-mkconfig -o /boot/grub/grub.cfg and reboot|' \
     "$srcdir/steam" > "$srcdir/steam.aurora"
   sed "s,@LIBDIR@,$_lib," "$srcdir/aurora-play" > "$srcdir/aurora-play.aurora"
   sed "s,@PROTON@,$_proton," "$srcdir/prepare-proton" > "$srcdir/prepare-proton.aurora"

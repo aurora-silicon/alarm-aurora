@@ -554,7 +554,7 @@ class CheckBasicsTests(unittest.TestCase):
             '  protocol: linux\n'
             '  path: boot():/Aurora/limine/linux-aurora/Image\n'
             '  module_path: boot():/Aurora/limine/linux-aurora/initramfs.img\n'
-            '  cmdline: root=UUID=11111111-2222-3333-4444-555555555555 rw rootflags=subvol=root user4k=on quiet\n'
+            '  cmdline: root=UUID=11111111-2222-3333-4444-555555555555 rw rootflags=subvol=root quiet\n'
         )
         write(esp / 'limine.conf', conf)
         args = ('--profile', 'minimal', '--esp', str(esp), '--boot-dir', str(boot),
