@@ -134,8 +134,31 @@ class Tree(dict):
         return {name: data for name, data in self.items() if board in self.boards[name]}
 
 
+FDT_MAGIC = b'\xd0\x0d\xfe\xed'
 # FDT structure block tokens
 FDT_BEGIN_NODE, FDT_END_NODE, FDT_PROP, FDT_NOP, FDT_END = 1, 2, 3, 4, 9
+
+
+def stage2_dtbs(image):
+    """The device trees of a composed Stage 2: aura, the trees, then U-Boot's gzip stream.
+
+    The aura in front of the trees can be an older build than the installed
+    one, so its length is unknown. The trees start at the first FDT magic
+    from which whole FDTs lead exactly to the gzip header.
+    """
+    start = image.find(FDT_MAGIC)
+    while start >= 0:
+        blobs, offset = [], start
+        while image[offset:offset + 4] == FDT_MAGIC:
+            size = int.from_bytes(image[offset + 4:offset + 8], 'big')
+            if size < 40 or offset + size > len(image):
+                break
+            blobs.append(image[offset:offset + size])
+            offset += size
+        if blobs and image[offset:offset + 2] == b'\x1f\x8b':
+            return blobs
+        start = image.find(FDT_MAGIC, start + 1)
+    return []
 
 
 def dtb_nodes(blob):
@@ -267,6 +290,8 @@ def grub_entry_cmp(a, b):
 
 
 class Update:
+    retry_command = 'sudo update-aura --retry'
+
     def __init__(self, root=Path('/'), env=None, allow_downgrade=False):
         self.root = Path(root)
         self.env = os.environ if env is None else env
@@ -597,19 +622,32 @@ class Update:
         return selected, source, trees[selected], payload
 
     def chosen(self, name):
+        """A /chosen string property up to its first NUL, stripped; '' when absent or unreadable."""
         path = self.path('/proc/device-tree/chosen') / name
-        return path.read_bytes().rstrip(b'\0').decode('ascii') if path.exists() else ''
+        try:
+            return path.read_bytes().split(b'\0')[0].decode('ascii').strip()
+        except (OSError, UnicodeDecodeError):
+            return ''
 
     def stage1_version(self):
         """This boot's Stage 1 version, and whether the property names aura's.
 
-        The aura properties are authoritative when present; aurora,aura-* is
-        aura#313's name for asahi,m1n1-*, which Stage 2 writes too for a while.
+        aura,stage1-version is authoritative when present. aurora,aura-stage1-version
+        is aura#313's name for asahi,m1n1-stage1-version and carries the same value,
+        which can be stock m1n1's (1.6.1), so both get the legacy qualification; the
+        first that parses wins, so a blank or malformed new name falls back to
+        the old one (LEGACY-ASAHI(2027-02-28)).
         """
-        for name in ('aura,stage1-version', 'aurora,aura-stage1-version'):
-            if self.chosen(name):
-                return self.chosen(name), True
-        return self.chosen('asahi,m1n1-stage1-version'), False
+        version = self.chosen('aura,stage1-version')
+        if version:
+            return version, True
+        legacy = [self.chosen(name) for name in ('aurora,aura-stage1-version', 'asahi,m1n1-stage1-version')]
+        # The first that parses wins, stock m1n1 (1.6.1) included; aura_release
+        # then qualifies it, so a stock value is never passed over for the other name.
+        for version in legacy:
+            if AURA_TAG.fullmatch(version):
+                return version, False
+        return next((version for version in legacy if version), ''), False
 
     def stage2_version(self):
         """The running Stage 2's version (its ##aura_ver## tag), and whether the property names aura's."""
@@ -971,8 +1009,11 @@ class Update:
         # Only a committed candidate may be tried again, e.g. after a package
         # revert. One that fell back or was interrupted is never rearmed.
         if recorded is not None and recorded.get('result') != 'committed':
+            note = (f'; if that trial stopped before unlocking the disk, run '
+                    f'{self.retry_command!r} to try it once more'
+                    if current == ('spent', relative) else '')
             print(f'Stage 2 trial already attempted for candidate {digest} '
-                  f'(kernel {recorded.get("kernel")}); not rearming')
+                  f'(kernel {recorded.get("kernel")}); not rearming{note}')
             return
         attempt = self.attempts() / digest
         if current and current[0] == 'armed':
@@ -1003,7 +1044,67 @@ class Update:
         os.replace(temporary, marker)
         sync_dir(marker.parent)
         self.flush_esp()
-        print(f'Stage 2 trial armed for kernel {selected} at {relative}, sha256 {digest}; live image kept')
+        print(f'Stage 2 trial armed for kernel {selected} at {relative}, sha256 {digest}; '
+              f'live image kept; the next boot tries it once (unlock the disk in that boot '
+              f'so it can commit)')
+
+    def retry_trial(self):
+        """Explicitly rearm a spent Stage 2 trial that fell back for one more boot."""
+        if not self.supports_trial():
+            raise Refused('Stage 1 does not support aura-try')
+        target, candidate, receipt, marker, relative = self.trial_paths()
+        current = self.marker(marker)
+        if self.trial_running(current) or self.chosen('aurora,trial'):
+            raise Refused('a trial is running; preserve its candidate until the next boot')
+        if not current:
+            raise Refused('no spent Stage 2 trial to retry')
+        if current[1] != relative:
+            raise Refused('another aura-try owns the ESP marker')
+        if current[0] == 'armed':
+            raise Refused('a Stage 2 trial is already armed')
+        if current != ('spent', relative):
+            raise Refused('no spent Stage 2 trial to retry')
+        if not candidate.exists() or not receipt.exists():
+            raise Refused(f'trial {relative} is missing its candidate or receipt')
+        details = json.loads(receipt.read_text())
+        if (not isinstance(details, dict) or details.get('path') != relative
+                or not isinstance(details.get('kernel'), str)
+                or not isinstance(details.get('sha256'), str)
+                or not isinstance(details.get('dtb_offset'), int)
+                or isinstance(details.get('dtb_offset'), bool)
+                or not isinstance(details.get('generation'), int)
+                or isinstance(details.get('generation'), bool)):
+            raise Refused('trial receipt does not match this updater')
+        self.validate_version(details['kernel'])
+        payload = candidate.read_bytes()
+        digest = hashlib.sha256(payload).hexdigest()
+        if digest != details['sha256']:
+            raise Refused('trial candidate changed since it was armed')
+        _, recorded = self.attempt(digest)
+        if recorded != details or recorded.get('result') is not None:
+            raise Refused('trial receipt does not match an uncommitted attempt')
+        selected, _, _, _ = self.plan()
+        if details['kernel'] != selected:
+            raise Refused(f'spent trial is for kernel {details["kernel"]}, not {selected}')
+        hold = self.stage1_hold(target) or self.downgrade_hold(payload)
+        if hold:
+            raise Refused(hold)
+        self.verify_stage2(payload, details['dtb_offset'])
+        older = [version for version in self.kernel_images()
+                 if self.generation(version) < details['generation']]
+        if older:
+            raise Refused('retained kernels now require an older DT ABI generation: '
+                          + ', '.join(sorted(older)))
+        temporary = marker.with_name(marker.name + '.tmp')
+        if temporary.is_symlink():
+            raise Refused('aura-try.tmp is a symlink')
+        replace_file(temporary, f'armed\n{relative}\n'.encode())
+        os.replace(temporary, marker)
+        sync_dir(marker.parent)
+        self.flush_esp()
+        print(f'Stage 2 trial rearmed for kernel {selected} at {relative}, sha256 {digest}; '
+              f'live image kept; the next boot tries it once (unlock the disk in that boot '
+              f'so it can commit)')
 
     def deferred_dt_devices(self):
         """DT-described devices on the kernel's deferred-probe pending list, with their reasons."""
@@ -1159,7 +1260,9 @@ class Update:
                   'that trial is not managed here, nothing to commit')
             return
         if current[0] == 'spent' and not trial:
-            print(f'aurora-stage2-commit: trial {relative} fell back; live Stage 2 kept, candidate left for inspection')
+            print(f'aurora-stage2-commit: trial {relative} fell back; live Stage 2 kept, '
+                  f'candidate left for inspection (if the trial stopped before unlocking '
+                  f'the disk, run {self.retry_command!r} to try it once more)')
             return
         if current != ('spent', relative) or trial != relative:
             return
@@ -1326,6 +1429,99 @@ class Update:
                 temporary.unlink(missing_ok=True)
         print(f'Stage 2 {"left unchanged" if self.held else "verified"} at {target}; /boot/dtb -> {destination.name}')
 
+    def next_boot_images(self):
+        """The Stage 2 images the next boot can start.
+
+        Stage 1 starts the target, or an armed trial. A running trial can
+        still commit its candidate over the target during this boot.
+        """
+        images = [self.target()]
+        esp = self.env.get('ESP_ROOT')
+        current = self.marker(self.path(esp) / 'aura-try') if esp else None
+        if current:
+            state, relative = current
+            if not re.fullmatch(r'[A-Za-z0-9_./-]+', relative) or any(
+                    part in ('', '.', '..') for part in relative.split('/')):
+                raise Refused(f'invalid aura-try path {relative!r}')
+            trial = self.path(esp) / relative
+            if (state == 'armed' or self.chosen('aurora,trial') == relative) and (
+                    trial.exists() or trial.is_symlink()):
+                images.append(trial)
+        return images
+
+    def board_dtbs(self, image, board):
+        """Every distinct device tree for this board in a Stage 2, in image order.
+
+        aura may carry several trees for one board and picks among them by the
+        firmware's payload profile, so any of them can be the one Linux gets.
+        """
+        found = []
+        for blob in stage2_dtbs(image):
+            with tempfile.NamedTemporaryFile(suffix='.dtb') as stream:
+                stream.write(blob)
+                stream.flush()
+                compatible = subprocess.run(['fdtget', '-t', 's', stream.name, '/', 'compatible'],
+                                            capture_output=True, text=True)
+            if not compatible.returncode and board in compatible.stdout.split() and blob not in found:
+                found.append(blob)
+        return found
+
+    def finish_add(self):
+        """Whether kernel-install may finish adding a kernel whose Stage 2 update was refused.
+
+        kernel-install stops at the first plugin that fails, before the
+        kernel's initramfs and boot entry, and leaves the package installed
+        without them. Stage 2 is kept either way. The added kernel boots it
+        when every image the next boot can start hands this Mac a device tree
+        that an installed kernel of the same DT ABI generation ships: within a
+        generation, device trees change only compatibly.
+        """
+        if self.action != 'add':
+            raise Refused('finishing requires an add action')
+        try:
+            board = self.board()
+            if board is None:
+                raise Refused("this Mac's board is unknown")
+            generation = self.generation(self.version)
+            shipped = {}
+            for version in self.kernel_images():
+                try:
+                    if self.generation(version) != generation:
+                        continue
+                    for blob in self.tree(self.dtb_dir(version)).proof(board).values():
+                        shipped.setdefault(blob, version)
+                except (Refused, OSError, subprocess.SubprocessError):
+                    continue  # A kernel without provable trees proves nothing.
+            sources = []
+            for image in self.next_boot_images():
+                name = self.esp_relative(image)
+                if image.is_symlink() or not image.is_file():
+                    raise Refused(f'{name} is not a regular file')
+                trees = self.board_dtbs(image.read_bytes(), board)
+                if not trees:
+                    raise Refused(f'{name} has no {board} device tree')
+                # Which tree aura hands Linux depends on the firmware's payload
+                # profile: every one of them must be shipped, or none is proven.
+                if any(tree not in shipped for tree in trees):
+                    some = 'every' if len(trees) > 1 else 'the'
+                    raise Refused(f'no installed kernel of DT ABI generation {generation} '
+                                  f'ships {some} {board} device tree in {name}')
+                kernels = sorted({shipped[tree] for tree in trees})
+                sources.append(f'{name} carries the {board} device tree'
+                               f'{"s" if len(trees) > 1 else ""} of kernel {", ".join(kernels)}')
+        except (Refused, OSError, ValueError, subprocess.SubprocessError) as error:
+            print(f'update-aura: kernel-install stops before kernel {self.version} gets an initramfs '
+                  f'and a boot entry: it cannot be shown to boot the kept Stage 2 ({error}). '
+                  f'Fix the problem above, then finish with '
+                  f'`sudo kernel-install add {self.version} /usr/lib/modules/{self.version}/vmlinuz`',
+                  file=sys.stderr)
+            return False
+        print(f'update-aura: WARNING: Stage 2 was not updated for kernel {self.version}. It is installed '
+              f'anyway, since it boots the kept Stage 2 with DT ABI generation {generation} device trees: '
+              f'{"; ".join(sources)}. Fix the problem above, then run `sudo update-aura` to compose '
+              f'Stage 2 from kernel {self.version}', file=sys.stderr)
+        return True
+
     def drop_removed_link(self):
         link = self.path('/boot/dtb')
         if link.is_symlink() and os.readlink(link) in (
@@ -1347,13 +1543,31 @@ class Update:
     def transaction_record(self):
         return self.path('/run/update-m1n1/transaction')
 
-    def process_start(self, pid):
-        """A running process's start time, which tells it from a later one with its pid."""
+    def process_stat(self, pid):
+        """The fields of /proc/<pid>/stat after the command name, or None."""
         try:
-            fields = self.path(f'/proc/{int(pid)}/stat').read_text().rpartition(')')[2].split()
+            return self.path(f'/proc/{int(pid)}/stat').read_text().rpartition(')')[2].split()
         except (OSError, ValueError):
             return None
-        return fields[19] if len(fields) > 19 else None
+
+    def process_start(self, pid):
+        """A running process's start time, which tells it from a later one with its pid."""
+        fields = self.process_stat(pid)
+        return fields[19] if fields and len(fields) > 19 else None
+
+    def runs_under(self, ancestor):
+        """True when this process descends from the process with pid ancestor."""
+        pid, seen = os.getpid(), set()
+        while pid > 1 and pid not in seen:
+            if pid == ancestor:
+                return True
+            seen.add(pid)
+            fields = self.process_stat(pid)
+            try:
+                pid = int(fields[1])
+            except (TypeError, IndexError, ValueError):
+                return False
+        return False
 
     def begin_transaction(self):
         """Record the package transaction that is about to remove kernels."""
@@ -1391,6 +1605,13 @@ class Update:
         record = self.transaction()
         if record is None:
             return False
+        # Only the transaction's own remove phases (rpm, its scriptlet,
+        # kernel-install, this hook) leave Stage 2 to it. A record whose process
+        # outlived the transaction without its closing triggers, as in a daemon
+        # such as packagekitd, must not defer a removal run from elsewhere: no
+        # refresh would follow it. The record stays for its own transaction.
+        if not self.runs_under(int(record['pid'])):
+            return False
         # kernel-install removes /boot/dtb-<version> next.
         self.drop_removed_link()
         if self.version not in record['deferred']:
@@ -1414,11 +1635,21 @@ class Update:
         return due
 
 
-def main():
+REFUSALS = (Refused, OSError, ValueError, subprocess.SubprocessError)
+
+
+def refuse(error):
+    print(f'update-aura: {error}; keeping the last complete Stage 2 and trial evidence', file=sys.stderr)
+
+
+def main(argv=None, root=Path('/'), env=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--check', action='store_true')
+    # After a refused --check for an added kernel: exit 0 when kernel-install may finish adding it.
+    parser.add_argument('--finish-add', action='store_true')
     parser.add_argument('--commit', action='store_true')
     parser.add_argument('--guard', action='store_true')
+    parser.add_argument('--retry', action='store_true')
     parser.add_argument('--wait-probe', action='store_true')
     parser.add_argument('--cleanup-remove', action='store_true')
     # Exit 0 when the removal was left to the running package transaction.
@@ -1427,15 +1658,17 @@ def main():
     # Exit 0 when removals in the finished transaction left Stage 2 to a refresh.
     parser.add_argument('--transaction-end', action='store_true')
     parser.add_argument('--allow-downgrade', action='store_true')
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
     try:
-        update = Update(allow_downgrade=args.allow_downgrade)
+        update = Update(root, env, allow_downgrade=args.allow_downgrade)
         if args.guard:
             update.guard()
         elif args.wait_probe:
             update.wait_probe()
         elif args.commit:
             update.commit()
+        elif args.retry:
+            update.retry_trial()
         elif args.cleanup_remove:
             update.cleanup_remove()
         elif args.defer_remove:
@@ -1446,10 +1679,18 @@ def main():
             return 0 if update.end_transaction() else 1
         elif args.check:
             update.plan()
+        elif args.finish_add:
+            return 0 if update.finish_add() else 1
+        elif update.action == 'add':
+            try:
+                update.apply()
+            except REFUSALS as error:
+                refuse(error)
+                return 0 if update.finish_add() else 1
         else:
             update.apply()
-    except (Refused, OSError, ValueError, subprocess.SubprocessError) as error:
-        print(f'update-aura: {error}; keeping the last complete Stage 2 and trial evidence', file=sys.stderr)
+    except REFUSALS as error:
+        refuse(error)
         return 1
     return 0
 

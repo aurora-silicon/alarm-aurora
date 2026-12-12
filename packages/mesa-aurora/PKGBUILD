@@ -1,14 +1,14 @@
 pkgbase=mesa-aurora
 pkgname=('mesa-aurora' 'vulkan-aurora' 'opencl-rusticl-aurora' 'vulkan-lavapipe-aurora')
 epoch=1
-pkgver=26.3.0_devel.202612070125.73256d5c5e0
-pkgrel=3
+pkgver=27.0.0_devel.202612101351.bc0019eb63c
+pkgrel=2
 pkgdesc='Aurora Gallium, Vulkan and VA-API drivers for Apple Silicon and PCIe eGPUs'
 arch=('aarch64')
 groups=('aurora-platform-apple-silicon')
 url='https://github.com/aurora-silicon/mesa'
 license=('MIT')
-_commit=73256d5c5e0b4b68b30fd657dd789994744019ec
+_commit=bc0019eb63c0f9169e2ba9de0fad5d7bd6985636
 # Matched to the DRM UAPI in aurora-silicon/linux main.
 # Native GL/Honeykrisp link neither LLVM nor SPIRV-Tools; software drivers
 # retain those runtimes in their separate packages. Arch Linux ARM moves both
@@ -33,7 +33,7 @@ source=("mesa::git+$url.git#commit=$_commit"
 noextract=(syn-2.0.87.tar.gz quote-1.0.35.tar.gz proc-macro2-1.0.86.tar.gz
            unicode-ident-1.0.12.tar.gz paste-1.0.14.tar.gz rustc-hash-2.1.1.tar.gz)
 sha256sums=('SKIP'
-            '93a9986aadcd0958a52630761369a3d7df40968c29a2912f20292dbb8c5d9739'
+            'ab3635d3d82eff51be6672baeec62c5f870f8f58e5d82fe473ad79ccc3312f03'
             '25aa4ce346d03a6dcd68dd8b4010bcb74e54e62c90c573f394c46eae99aba32d'
             '291ec9ab5efd934aaf503a6466c5d5251535d108ee747472c3977cc5acc868ef'
             '5e719e8df665df0d1c8fbfd238015744736151d4445ec0836b8e628aae103b77'
@@ -44,7 +44,7 @@ options=('!debug')
 _options=(-Dplatforms=x11,wayland
   -Dgallium-drivers=asahi,radeonsi,r600,r300,iris,crocus,nouveau,zink,softpipe
   -Dvulkan-drivers=asahi,amd,intel,intel_hasvk,nouveau
-  -Damd-use-llvm=false -Dgallium-va=enabled
+  -Damd-options= -Dgallium-va=enabled
   -Degl=enabled -Dgbm=enabled -Dglx=dri -Dgles1=enabled -Dgles2=enabled
   -Dglvnd=enabled -Dvideo-codecs=all -Dvulkan-layers=
   -Dexpat=enabled -Dzstd=enabled -Dlmsensors=enabled -Dlibunwind=disabled -Dvalgrind=disabled)

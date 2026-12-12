@@ -6,7 +6,7 @@
 
 _auroraver=7.3.0
 _aurorarel=1
-pkgrel=57
+pkgrel=58
 
 # Immutable pin on aurora-silicon/linux main. Every bump is a
 # PR that moves _commit; its cold-boot qualification is recorded in
@@ -64,7 +64,7 @@ source=(validate-config.py "linux-${_commit}.tar.gz::https://codeload.github.com
         dtb-abi)
 sha256sums=('534214d07ad388822b3d7ca2b63efce988c1424131329775479ebbd7552715b0'
             'ddc1e83db78b519c3943e244291c19902ee2a5baaed073a70f0516fb0558941b'
-            '76cef34049e1e22be3abc0c9a457c381f8cdcf7ac419322c928555d269f0be08'
+            'a0a3b04e699d24a2852bd29aea876b51a92a1b4600c6ce05859979ffc66198ce'
             '84a03d5fea19cae243c89f50c1736c639622d25d4d1de8d7d53ebd8f603c0f62'
             '2bdc3c48b28b096ad7d47f88488fa775c6790460981807a97bb81da8944eb025'
             '26293576b6b9091cc8a725a85326b945f32fc87127878c8704d2f3927d58bd69'
@@ -82,9 +82,9 @@ export KBUILD_BUILD_TIMESTAMP="$(date -Ru${SOURCE_DATE_EPOCH:+d @$SOURCE_DATE_EP
 # Supply the wrapper and its real tool in every makepkg phase, not just prepare.
 _make() {
   AURORA_BINDGEN_REAL="$srcdir/private-bindgen/rust-bindgen-0.73.2/target/release/bindgen" \
-    RUSTFMT="$(rustup which --toolchain 1.99.0 rustfmt)" \
+    RUSTFMT="$(rustup which --toolchain stable rustfmt)" \
     LIBCLANG_PATH="${AURORA_LIBCLANG_PATH:-/usr/lib}" \
-    RUSTUP_TOOLCHAIN=1.99.0 make LLVM="${AURORA_LLVM:-1}" \
+    RUSTUP_TOOLCHAIN=stable make LLVM="${AURORA_LLVM:-1}" \
     BINDGEN="$srcdir/bindgen-kernel.py" LOCALVERSION= "$@"
 }
 
@@ -110,16 +110,18 @@ prepare() {
     patch -Np1 < "../$src"
   done
 
-  echo "Pinning the Rust toolchain..."
+  echo "Selecting the Rust toolchain (current stable)..."
   cp ../rust-toolchain.toml .
 
   export LLVM="${AURORA_LLVM:-1}"
-  rustup toolchain install 1.99.0 --profile minimal --component rustfmt
-  RUSTUP_TOOLCHAIN=1.99.0 RUSTFMT="$(rustup which --toolchain 1.99.0 rustfmt)" \
+  # Follow the current stable release; the kernel's own minimum (scripts/min-tool-version.sh)
+  # is checked below with `make rustavailable`, so a too-old toolchain stops here.
+  rustup toolchain install stable --profile minimal --component rustfmt --component rust-src
+  RUSTUP_TOOLCHAIN=stable RUSTFMT="$(rustup which --toolchain stable rustfmt)" \
     python3 tools/aurora-bindgen/build.py --output-dir "$srcdir/private-bindgen"
   export AURORA_BINDGEN_REAL="$srcdir/private-bindgen/rust-bindgen-0.73.2/target/release/bindgen"
-  export RUSTUP_TOOLCHAIN=1.99.0
-  rustup toolchain install 1.99.0 --profile minimal --component rust-src
+  export RUSTUP_TOOLCHAIN=stable
+  _make rustavailable
   mkdir -p build/base
   # The full distribution configuration (resolved against this pin) is the
   # base; the source-pinned asahi.config owns shared Apple hardware settings.
@@ -170,7 +172,7 @@ prepare() {
 build() {
   cd $_srcname
   echo "Building base..."
-  export LLVM="${AURORA_LLVM:-1}" RUSTUP_TOOLCHAIN=1.99.0
+  export LLVM="${AURORA_LLVM:-1}" RUSTUP_TOOLCHAIN=stable
   export AURORA_BINDGEN_REAL="$srcdir/private-bindgen/rust-bindgen-0.73.2/target/release/bindgen"
   _make O="$PWD/build/base" -j"${OMARCHY_BUILD_JOBS:-10}" Image modules dtbs
   # The launcher includes this tree's prctl.h, so its numbers match the kernel.

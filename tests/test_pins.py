@@ -10,7 +10,7 @@ import updatelib  # noqa: E402
 class PinTests(unittest.TestCase):
     def test_hardware_recipes_match_the_recorded_source_pins(self):
         pins = json.loads((ROOT / 'sources.json').read_text())
-        for name in ['aura', 'uboot-aurora', 'mesa-aurora', 'speakerguardd-v2', 'aurora-audio', 'alsa-ucm-conf-aurora', 'aurora-bless', 'avd-fw', 'libva-v4l2-request-avd', 'upower-aurora', 'omarchy-ane-tools', 'mil-hwx-compiler', 'aurora-camera-denoise', 'aurora-kbd-light', 'aurora-xart', 'aurora-touchid-rearm', 'aurora-sep-host-state', 'aurora-fido', 'aurora-sep-sk', 'aurora-sep-luks', 'aurora-wifi-firmware']:
+        for name in ['aura', 'uboot-aurora', 'mesa-aurora', 'speakerguardd-v2', 'aurora-audio', 'alsa-ucm-conf-aurora', 'aurora-bless', 'avd-fw', 'libva-v4l2-request-avd', 'upower-aurora', 'omarchy-ane-tools', 'mil-hwx-compiler', 'aurora-camera-denoise', 'aurora-kbd-light', 'aurora-cec', 'aurora-xart', 'aurora-touchid-rearm', 'aurora-sep-host-state', 'aurora-fido', 'aurora-sep-sk', 'aurora-sep-luks', 'aurora-wifi-firmware']:
             self.assertIn(pins[name]['commit'], (ROOT / 'packages' / name / 'PKGBUILD').read_text())
         self.assertIn(pins['kernel-aurora']['commit'], (ROOT / 'packages/linux-aurora/PKGBUILD').read_text())
         firstboot = (ROOT / 'packages/aurora-firstboot/PKGBUILD').read_text()
@@ -61,13 +61,18 @@ class PinTests(unittest.TestCase):
         self.assertNotIn('install -Dm644 legacy-gate.conf', main)
         self.assertNotRegex(main, r'(speakersafetyd|speakerguardd)\.service\.d')
         self.assertIn('packaging/session/gate.json', main)
+        # The microphone unit (speakerguardd#362) is installed and enabled,
+        # and is the one unit without the speaker gate.
+        self.assertIn("'speakerguardd-mic.service'", text)
+        self.assertRegex(main, r'(?m)^  for u in [^;]*\bspeakerguardd-v2-mic\.service\b[^;]*; do\n    ln -s "\.\./\$u" "\$pkgdir/usr/lib/systemd/system/multi-user\.target\.wants/\$u"')
         # verify needs the macOS parity attestation (speakerguardd#114).
         self.assertIn('packaging/session/parity.json', main)
         # The speaker graph needs Aurora's PipeWire (volume applied once,
         # refused starts recovered); plain 'pipewire' was met by stock builds.
         deps = re.search(r"(?m)^\s*depends=\((.*?)\)", main).group(1)
-        self.assertIn("'pipewire-speaker-graph>=2'", deps)
-        self.assertIn('pipewire-speaker-graph=2', (ROOT / 'packages/pipewire/PKGBUILD').read_text())
+        # Graph 3 (filter-graph soft-mute = false) carries speakerguardd#375's mute fade.
+        self.assertIn("'pipewire-speaker-graph>=3'", deps)
+        self.assertIn('pipewire-speaker-graph=3', (ROOT / 'packages/pipewire/PKGBUILD').read_text())
         self.assertNotIn('machines.json', main)
         # aurora-audio, which every install has, pulls v2 and the upgrade tool
         # and replaces the Asahi stack on the upgrade; no recipe of it remains.

@@ -404,10 +404,11 @@ class PeripheralAdmissionTests(unittest.TestCase):
                 self.assertEqual((root / 'destination/vendorfw/.vendorfw.manifest').read_bytes(), b'fixture')
 
     def test_asahi_scripts_functions_and_initcpio_hook_aurora_names(self):
-        scripts_dir = PACKAGE.parent / 'asahi-scripts'
+        scripts_dir = PACKAGE.parent / 'update-aura'
         functions = scripts_dir / 'functions.sh'
         hook = (scripts_dir / 'initcpio-hook-aurora').read_text()
         self.assertNotIn(':: Asahi', hook)
+        self.assertIn('/usr/share/aurora-vendor-firmware/functions.sh', hook)
         self.assertIn('aurora,efi-system-partition', hook)
         self.assertIn('asahi,efi-system-partition', hook)
         good = '5a1e0001-0000-4000-8000-00000000e5b0'
