@@ -497,11 +497,16 @@ class Update:
         for directory in ('/boot/grub2', '/boot/grub'):
             custom = self.path(directory + '/custom.cfg')
             if custom.is_file():
-                found = re.findall(r'^\s*set\s+default=(["\']?)([^"\'\s]+)\1\s*$',
-                                   custom.read_text(errors='replace'), re.M)
-                found = [value for _, value in found if '$' not in value]
-                if found:
-                    return found[-1], str(custom.relative_to(self.root))
+                # Plan for an ordinary boot, preserving the last literal assignment.
+                # Recognize only the inline empty-boot_once guard, never evaluate GRUB.
+                for line in reversed(custom.read_text(errors='replace').splitlines()):
+                    match = re.fullmatch(r'\s*set\s+default=(["\']?)([^"\'\s]+)\1\s*', line)
+                    if not match:
+                        match = re.fullmatch(
+                            r'\s*if\s+\[\s+-z\s+"\$\{boot_once\}"\s+\]\s*;\s*then\s+'
+                            r'set\s+default=(["\']?)([A-Za-z0-9._+~-]+)\1\s*;\s*fi\s*', line)
+                    if match and '$' not in match[2]:
+                        return match[2], str(custom.relative_to(self.root))
         configured = self.shell_assignments(self.path('/etc/default/grub')).get('GRUB_DEFAULT', 'saved')
         if configured != 'saved':
             return (configured, 'GRUB_DEFAULT') if configured else None

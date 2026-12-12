@@ -232,6 +232,33 @@ class BootchainTests(unittest.TestCase):
         self.assertTrue(self.selected_blob().startswith(b'AURA' + default))
         self.assertEqual(os.readlink(self.link), 'dtb-7.3.0-aurora-fleet42')
 
+    def test_inline_normal_boot_default_selects_its_tree(self):
+        default = self.kernel('7.1', 5).read_bytes()
+        self.kernel('7.3', 1)
+        self.put('/etc/default/grub', b'GRUB_DEFAULT=0\n')
+        self.put('/boot/grub/custom.cfg',
+                 b'if [ -z "${boot_once}" ]; then set default="aurora-7.1"; fi\n')
+        self.apply()
+        self.assertTrue(self.selected_blob().startswith(b'AURA' + default))
+        self.assertEqual(os.readlink(self.link), 'dtb-7.1')
+
+    def test_inline_default_order_and_scope(self):
+        guard = b'if [ -z "${boot_once}" ]; then set default="aurora-7.1"; fi'
+        self.put('/etc/default/grub', b'GRUB_DEFAULT=0\n')
+        update = bootchain.Update(self.root, self.env)
+        for content, expected in [
+            (b'set default=older\n' + guard, 'aurora-7.1'),
+            (guard + b'\nset default=later', 'later'),
+            (guard.replace(b'-z', b'-n'), '0'),
+            (guard.replace(b'boot_once', b'other'), '0'),
+            (guard.replace(b'aurora-7.1', b'${next_entry}'), '0'),
+            (guard.replace(b'; fi', b'; echo extra; fi'), '0'),
+            (b'# ' + guard, '0'),
+        ]:
+            with self.subTest(content=content):
+                self.put('/boot/grub2/custom.cfg', content + b'\n')
+                self.assertEqual(update.grub_default()[0], expected)
+
     def test_unknown_default_falls_back_to_newest(self):
         self.kernel('7.1', 1)
         newest = self.kernel('7.3', 5).read_bytes()
