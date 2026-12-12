@@ -47,6 +47,10 @@ packaging report in [#335](https://github.com/aurora-silicon/alarm-aurora/issues
   EGL, GLX, GBM, its DRI backend, and the Asahi, Zink and software DRI libraries.
   Required files have little-endian ELF shared-object headers of the correct
   class and machine (`EM_X86_64` or `EM_386`).
+- Each bundled display-info library must declare SONAME `libdisplay-info.so.3`
+  and export the strong `di_*` imports required by libraries of its architecture.
+  The check compares symbol names and rejects a dependency on another SONAME.
+  It does not verify symbol versions or execute the guest loader.
 - The Arch 20260318 guest lacks Expat 2.9's `XML_GetCurrentByteIndex64`,
   `XML_GetCurrentLineNumber64` and `XML_GetCurrentColumnNumber64`. The guest
   recipe uses Mesa's compatibility wrappers. The archive check rejects imports
