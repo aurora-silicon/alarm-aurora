@@ -16,6 +16,7 @@ import pkg_provenance  # noqa: E402
 
 SHARED = ('.github/workflows/packages.yml', '.github/ci/build-alarm-on-gcp.sh',
           'scripts/ci-build-package', 'scripts/ci-build-fex-guest',
+          'scripts/ci-build-flatpak-gl-x86_64',
           'scripts/ci-build-alarm-container',
           'scripts/fetch-base.py', 'images/base.json', 'keys/archlinuxarm-build-system.asc')
 PACKAGE = re.compile(r'[A-Za-z0-9_.+:~-]+\.pkg\.tar\.(xz|zst|gz)')
@@ -45,7 +46,7 @@ def eligible_recipes(root, metadata, repository):
     for recipe in (root / 'packages').glob('*/PKGBUILD'):
         name = recipe.parent.name
         key = {'linux-aurora': 'kernel-aurora', 'alsa-utils-aurora': 'alsa-utils',
-               'aurora-flatpak-gl': 'mesa-aurora'}.get(name, name)
+               'aurora-flatpak-gl': 'mesa-aurora', 'aurora-flatpak-gl-x86_64': 'mesa-aurora'}.get(name, name)
         if subprocess.run(['git', '-C', str(root), 'cat-file', '-e', f'{commit}:packages/{name}'],
                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode:
             continue
