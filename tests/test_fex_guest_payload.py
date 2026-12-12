@@ -9,6 +9,7 @@ import shutil
 import struct
 import tempfile
 import unittest
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
 spec = importlib.util.spec_from_file_location('fex_payload', ROOT / 'scripts/check-fex-guest-payload.py')
@@ -27,6 +28,12 @@ def elf(elf_class, machine):
 
 class FinishedPayloadTests(unittest.TestCase):
     def setUp(self):
+        # These fixtures carry only ELF headers. Supply a legacy dynamic import
+        # for ordinary layout tests and override it in the import controls.
+        reader = mock.patch.object(validator.subprocess, 'run', return_value=mock.Mock(
+            returncode=0, stdout=b'1: 0 0 FUNC GLOBAL DEFAULT UND XML_GetCurrentByteIndex\n'))
+        reader.start()
+        self.addCleanup(reader.stop)
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
         self.package = Path(self.tmp.name) / 'package'
@@ -259,6 +266,30 @@ class FinishedPayloadTests(unittest.TestCase):
         result, _, err = self.cli('--package-root', self.package)
         self.assertEqual(result, 1)
         self.assertIn('must not be redirected', err)
+
+    def test_guest_expat_imports_in_finished_libraries(self):
+        for subdir, library in [('lib', 'libgallium-26.3.0-devel.so'),
+                                ('lib32', 'libvulkan_intel.so'),
+                                ('lib', 'gbm/dri_gbm.so'), ('lib32', 'dri/zink_dri.so')]:
+            name = f'usr/{subdir}/{library}'
+            if subdir == 'lib32':
+                self.write(name, elf(1, 3))
+
+            def inspect(args, **kwargs):
+                output = b'1: 0 0 FUNC GLOBAL DEFAULT UND XML_GetCurrentLineNumber\n'
+                output += b'2: 0 0 FUNC GLOBAL DEFAULT 10 XML_GetCurrentByteIndex64\n'
+                if Path(args[-1]) == self.layer / name:
+                    output += b'3: 0 0 FUNC GLOBAL DEFAULT UND XML_GetCurrentColumnNumber64@EXPAT\n'
+                return mock.Mock(returncode=0, stdout=output)
+
+            with self.subTest(name=name), mock.patch.object(validator.subprocess, 'run', inspect):
+                self.assertEqual(self.errors(), f'{name}: guest Expat lacks XML_GetCurrentColumnNumber64')
+
+    def test_unreadable_dynamic_imports_fail_closed(self):
+        for status in (0, 1):
+            with self.subTest(status=status), mock.patch.object(
+                    validator.subprocess, 'run', return_value=mock.Mock(returncode=status, stdout=b'')):
+                self.assertIn('cannot inspect dynamic imports', self.errors())
 
     def test_check_does_not_modify_payload(self):
         def snapshot():

@@ -34,6 +34,13 @@ options=('!strip' '!debug')
 install=mesa-aurora-fex-guest.install
 
 prepare() {
+  # The guest Expat predates 2.9. Use Mesa's existing compatibility
+  # wrappers even when building on Arch with newer headers.
+  local file
+  for file in "mesa-$_commit"/src/{util/xmlconfig.c,intel/decoder/intel_decoder.c}; do
+    [[ $(grep -Ec '^#(el)?if XML_MAJOR_VERSION == 2 && XML_MINOR_VERSION < 9$' "$file") == 1 ]] || return 1
+    sed -i 's/XML_MAJOR_VERSION == 2 && XML_MINOR_VERSION < 9$/XML_MAJOR_VERSION == 2/' "$file" || return 1
+  done
   patch -d "mesa-$_commit" -Np1 -i "$srcdir/0001-radv-amdgpu-pad-page-cpu-page-size.patch"
 }
 build() {
@@ -82,7 +89,7 @@ EOF
 }
 
 check() {
-  local bits directory binary dependencies icd vulkan icd_file
+  local bits directory binary dependencies symbols icd vulkan icd_file
   for bits in 64 32; do
     # The guest is an Arch root: x86_64 in usr/lib, i686 in usr/lib32.
     directory=lib
@@ -110,6 +117,10 @@ check() {
   python -c 'import json, sys; json.load(open(sys.argv[1]))["graphics_provider_v0"]' \
     "$srcdir/graphics_provider.json" || return 1
   while IFS= read -r -d '' binary; do
+    symbols=$(readelf --dyn-syms --wide "$binary") || return 1
+    if grep -E 'UND +XML_GetCurrent(LineNumber|ColumnNumber|ByteIndex)64(@|$)' <<<"$symbols"; then
+      echo "Guest Expat lacks this 2.9 API: $binary" >&2; return 1
+    fi
     dependencies=$(readelf -d "$binary") || return 1
     if grep -E 'NEEDED.*(libLLVM|libSPIRV-Tools|libsensors|libunwind)' <<<"$dependencies"; then
       echo "Guest driver needs a release-specific runtime: $binary" >&2; return 1
