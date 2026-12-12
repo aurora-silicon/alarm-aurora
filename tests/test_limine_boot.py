@@ -542,6 +542,36 @@ fi
         self.assertTrue((self.kdir / 'linux-aurora-trial/linux.efi').is_file())
         self.assertTrue(self.raw.exists())
 
+    def check_incomplete_fallback(self):
+        before = self.menu.read_bytes()
+        trial = self.kdir / 'linux-aurora-trial/linux.efi'
+        old = trial.read_bytes()
+        for room in ('4194304', '8388608'):
+            with self.subTest(room=room):
+                write(self.bin / 'df', f'#!/bin/sh\necho Avail\necho {room}\n', 0o755)
+                self.assertNotEqual(self.update(check=False).returncode, 0)
+                self.assertEqual(self.menu.read_bytes(), before)
+                self.assertEqual(trial.read_bytes(), old)
+                self.assertEqual(self.efi.read_bytes(), self.old)
+                self.assertTrue(self.raw.exists())
+
+    def test_installed_kernel_without_either_boot_file_keeps_fallback(self):
+        self.crowded_window()
+        write(self.root / 'usr/lib/modules/7.4.0/vmlinuz', b'installed')
+        (self.root / 'boot/vmlinuz-linux-aurora-trial').unlink()
+        (self.root / 'boot/initramfs-linux-aurora-trial.img').unlink()
+        self.check_incomplete_fallback()
+
+    def test_empty_boot_input_cannot_replace_a_working_uki(self):
+        self.crowded_window()
+        for filename in ('initramfs-linux-aurora-trial.img', 'vmlinuz-linux-aurora-trial'):
+            with self.subTest(filename=filename):
+                src = self.root / 'boot' / filename
+                original = src.read_bytes()
+                src.write_bytes(b'')
+                self.check_incomplete_fallback()
+                src.write_bytes(original)
+
     def test_reclaim_never_publishes_an_incomplete_uki_menu(self):
         self.crowded_window()
         self.efi.unlink()

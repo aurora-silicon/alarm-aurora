@@ -96,7 +96,7 @@ declare -A release=() installed=()
 for f in "$modules"/*/pkgbase; do
   [[ -f $f ]] || continue
   pkgbase=$(<"$f"); [[ $pkgbase =~ ^[A-Za-z0-9._+-]+$ ]] || continue
-  if [[ -f $boot/vmlinuz-$pkgbase || -f $boot/initramfs-$pkgbase.img ]]; then
+  if [[ -f ${f%/*}/vmlinuz || -f $boot/vmlinuz-$pkgbase || -f $boot/initramfs-$pkgbase.img ]]; then
     installed[${pkgbase,,}]=1
   fi
   [[ -f $boot/vmlinuz-$pkgbase && -f $boot/initramfs-$pkgbase.img ]] || continue
@@ -113,6 +113,18 @@ if ctxr_window; then
   uki=1
 fi
 
+# A live exec window requires LoadImage. Keep both formats on generic images and during migration.
+uki_only=0
+if (( clean && uki )) && [[ $phase != pending && -s ${compatible%/*}/chosen/aurora,ctxr-exec-window ]]; then
+  # During mkinitcpio a packaged kernel may have neither /boot file yet.
+  # Never publish a smaller menu or replace a working UKI with empty inputs.
+  (( ${#installed[@]} == ${#kernels[@]} )) || fail "incomplete kernel files in $boot; $conf is unchanged"
+  for k in "${kernels[@]}"; do
+    [[ -s $boot/vmlinuz-$k && -s $boot/initramfs-$k.img ]] || fail "empty kernel or initramfs for $k; $conf is unchanged"
+  done
+  uki_only=1
+fi
+
 # Build the UKIs first, off the ESP, so the space check below knows their real size.
 declare -A built=()
 trap 'rm -f "${built[@]}"' EXIT
@@ -121,12 +133,6 @@ if (( uki )); then
     built[$k]=$(mktemp) || fail "cannot build the UKI of $k; $conf is unchanged"
     build_uki "${built[$k]}" "$boot/vmlinuz-$k" "$boot/initramfs-$k.img" "${release[$k]}" || fail "cannot build the UKI of $k; $conf is unchanged"
   done
-fi
-
-# A live exec window requires LoadImage. Keep both formats on generic images and during migration.
-uki_only=0
-if (( clean && uki )) && [[ $phase != pending && -s ${compatible%/*}/chosen/aurora,ctxr-exec-window ]]; then
-  uki_only=1
 fi
 
 # The copies to write, in order: SRC[i] goes to DST[i].
@@ -199,8 +205,7 @@ publish_menu() {
 # A failed retry must still leave the old UKIs reachable, including after a power loss.
 can_reclaim() {
   local k
-  # A partially rebuilt kernel may still be the only working fallback.
-  (( uki_only && ${#installed[@]} == ${#kernels[@]} )) || return 1
+  (( uki_only )) || return 1
   [[ $phase != switched || -s $ESP$grub_efi ]] || return 1
   [[ -f $conf && $(head -n 1 "$conf") == "$HEADER" ]] || return 1
   for k in "${kernels[@]}"; do

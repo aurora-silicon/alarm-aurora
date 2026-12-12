@@ -49,6 +49,10 @@ builder assumes a monitor-free aura may need UKIs. On an installed system a refr
 stays available on migrated installations. Without UKI support the updater retains the raw entries and
 removes any old `linux.efi` after publishing the menu.
 
+A live UKI-only refresh checks the kernel package's modules directory as well as its boot files.
+If an installed kernel has a missing or empty kernel image or initramfs, the updater stops before
+changing the menu or any existing UKI. This protects fallback entries during a partial rebuild.
+
 If a replacement UKI cannot be staged alongside its predecessor, the updater first checks that its
 existing menu already points to a nonempty UKI for every remaining kernel. It publishes and flushes the
 shorter menu before removing redundant copies and files for uninstalled kernels. It measures free space
