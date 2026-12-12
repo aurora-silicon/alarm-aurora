@@ -1,0 +1,19 @@
+[Unit]
+Description=Swap file and resume target for hibernation
+Documentation=file:///usr/share/doc/aurora-hibernate/README.md
+# aura hands Linux the fixed hibernation layout; without it the kernel offers no hibernation.
+ConditionPathExists=/proc/device-tree/chosen/aura,hibernate-layout
+# After fstab's own swaps are on: a parallel swapon of a file on the same btrfs fails with EBUSY.
+After=local-fs.target swap.target
+# Before the desktop: Plasma and GNOME ask logind at start whether hibernation is offered.
+Before=display-manager.service sleep.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/lib/aurora/aurora-hibernate-setup
+# Not the whole boot's start limit: the boot loader refresh may take a while on a slow ESP.
+TimeoutStartSec=5min
+
+[Install]
+WantedBy=multi-user.target

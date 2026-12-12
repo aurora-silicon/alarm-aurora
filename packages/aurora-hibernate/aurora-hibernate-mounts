@@ -1,0 +1,70 @@
+#!/bin/sh
+# aurora-hibernate-mounts pre|post: /boot and the ESP unmounted across a hibernation
+# (aurora-hibernate-mounts.service, which systemd-hibernate, systemd-hybrid-sleep and
+# systemd-suspend-then-hibernate require).
+#
+# The initramfs of the resume boot runs before the image is restored, and may mount these file systems
+# itself: on an Aurora image, aurora-initrd-root mounts the Boot partition read-write (ext4, replaying its
+# journal) and the ESP to find the disk key, before it unlocks the root. An image that still has them
+# mounted would come back over a file system that changed under it. So, before the image:
+#   pre:  unmount every file system at or below /boot and /efi, deepest first. Fails (and the hibernation
+#         does not start) when one stays busy; what was unmounted is mounted again.
+#   post: mount them again, outermost first. Runs after the resume and after a refused or failed attempt.
+set -u
+state=${AURORA_HIBERNATE_MOUNTS_STATE:-/run/aurora-hibernate-mounts}
+roots=${AURORA_HIBERNATE_MOUNT_ROOTS:-/boot /efi}
+
+log() { echo "aurora-hibernate-mounts: $*"; }
+
+# Mounted file systems at or below the roots, outermost first: TARGET SOURCE FSTYPE OPTIONS per line.
+# Matched by path, so an ESP at /boot/efi is found when /boot itself is a plain directory too.
+# An automount point (autofs) is systemd's and stays; the file system mounted on it is listed.
+mounts() {
+  findmnt -n -r -o TARGET,SOURCE,FSTYPE,OPTIONS 2>/dev/null | awk -v roots="$roots" '
+    BEGIN { n = split(roots, r, " ") }
+    $3 != "autofs" { for (i = 1; i <= n; i++) if ($1 == r[i] || index($1, r[i] "/") == 1) { print; next } }' |
+    sort -u -k1,1 | awk '{ print length($1), $0 }' | sort -n -s | cut -d' ' -f2-
+}
+remount() {
+  # Outermost first; fstab's entry when there is one, else what was mounted before.
+  while read -r target source fstype options; do
+    [ -n "$target" ] || continue
+    findmnt -n -M "$target" >/dev/null 2>&1 && continue
+    if findmnt -s -n "$target" >/dev/null 2>&1; then mount "$target"
+    else mount -t "$fstype" -o "$options" "$source" "$target"
+    fi || { log "could not mount $target again"; rc=1; }
+  done < "$state/unmounted"
+}
+
+case "${1:-}" in
+pre)
+  rm -rf "$state"; mkdir -p "$state"; : > "$state/unmounted"
+  mounts > "$state/mounted"
+  [ -s "$state/mounted" ] || { log "nothing mounted at or below $roots"; exit 0; }
+  sync
+  # Deepest first: the reverse of the outermost-first list.
+  tac "$state/mounted" | while read -r target rest; do
+    if umount "$target"; then
+      printf '%s %s\n' "$target" "$rest" >> "$state/unmounted"
+    else
+      log "not hibernating: $target is busy ($(fuser -vm "$target" 2>&1 | awk 'NR > 1 && !/ kernel / {print $NF}' | sort -u | tr '\n' ' '))"
+      exit 1
+    fi
+  done || {
+    # Back to how it was: outermost first.
+    tac "$state/unmounted" > "$state/unmounted.rev" && mv "$state/unmounted.rev" "$state/unmounted"
+    rc=0; remount; rm -rf "$state"; exit 1
+  }
+  tac "$state/unmounted" > "$state/unmounted.rev" && mv "$state/unmounted.rev" "$state/unmounted"
+  log "unmounted $(awk '{print $1}' "$state/unmounted" | tr '\n' ' ')for the hibernation"
+  ;;
+post)
+  [ -s "$state/unmounted" ] || { rm -rf "$state"; exit 0; }
+  rc=0; remount
+  [ $rc = 0 ] && log "mounted $(awk '{print $1}' "$state/unmounted" | tr '\n' ' ')again"
+  rm -rf "$state"
+  exit $rc
+  ;;
+*) echo "usage: $0 pre|post" >&2; exit 2 ;;
+esac
+exit 0
