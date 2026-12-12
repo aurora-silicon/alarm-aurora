@@ -86,6 +86,60 @@ class ArchLayout(unittest.TestCase):
         self.assertEqual(self.backup.read_bytes(), b'OLDER-STAGE2')
         self.assertFalse((self.root / 'boot/dtb').exists())
 
+    def test_inline_guard_comments_and_quoted_syntax(self):
+        self.kernel('7.3')
+        self.kernel('7.1')
+        update = arch.ArchUpdate(self.root, self.env)
+        images = update.kernel_images()
+        for directory in ('grub', 'grub2'):
+            for config, expected in [
+                (b'if [ -z "${boot_once}" ]; then # ordinary boot\n'
+                 b'  set default="1"\nfi\n', '7.1'),
+                (b'set use_retained=no\nif [ "${use_retained}" = "yes" ]; then\n'
+                 b'  echo ";" "fi"\n'
+                 b'  if [ -z "${boot_once}" ]; then set default="1"; fi\nfi\n', '7.3'),
+            ]:
+                with self.subTest(directory=directory, config=config):
+                    cfg = self.put(f'/boot/{directory}/custom.cfg', b'set default=0\n' + config)
+                    selected = update.select_kernel(images, update.boot_menu(images))
+                    cfg.unlink()
+                    self.assertEqual(selected, expected)
+        self.unchanged()
+
+    def test_nested_inline_guard_cannot_override_normal_default(self):
+        self.kernel('7.3')
+        self.kernel('7.1')
+        update = arch.ArchUpdate(self.root, self.env)
+        images = update.kernel_images()
+        for directory in ('grub', 'grub2'):
+            with self.subTest(directory=directory):
+                cfg = self.put(f'/boot/{directory}/custom.cfg',
+                               b'set default=0\nset use_retained=no\n'
+                               b'if [ "${use_retained}" = "yes" ]; then\n'
+                               b'  if [ -z "${boot_once}" ]; then set default="1"; fi\n'
+                               b'fi\n')
+                self.assertEqual(update.select_kernel(images, update.boot_menu(images)), '7.3')
+                cfg.unlink()
+        self.unchanged()
+
+    def test_inline_default_selects_retained_boot_image_and_requires_its_tree(self):
+        self.kernel('7.3.0-1-40-ARCH', pkgbase='linux-aurora')
+        self.put('/boot/vmlinuz-m4drv8', b'retained kernel')
+        self.put('/etc/default/grub', b'GRUB_DEFAULT=0\n')
+        self.put('/boot/grub/custom.cfg',
+                 b'if [ -z "${boot_once}" ]; then set default="aurora-m4drv8"; fi\n'
+                 b'menuentry "Retained" --id aurora-m4drv8 {\n  linux /vmlinuz-m4drv8\n}\n')
+        update = arch.ArchUpdate(self.root, self.env)
+        images = update.kernel_images()
+        self.assertEqual(update.select_kernel(images, update.boot_menu(images)), 'm4drv8')
+        with self.assertRaisesRegex(arch.Refused, 'm4drv8 has no DTB directory'):
+            self.apply()
+        self.unchanged()
+        tree = self.dtb('j413', 5)
+        self.put('/usr/lib/modules/m4drv8/dtbs/t8112-j413.dtb', tree)
+        self.apply()
+        self.assertTrue(self.target.read_bytes().startswith(b'AURA' + tree))
+
     def test_newest_kernel_trees_are_written_with_a_backup_and_no_boot_dtb(self):
         self.kernel('7.3.0-1-23-ARCH', pkgbase='linux-aurora-fallback')
         blob = self.kernel('7.3.0-1-24-ARCH', 5, pkgbase='linux-aurora').read_bytes()
