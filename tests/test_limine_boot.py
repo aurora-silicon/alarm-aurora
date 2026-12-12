@@ -413,6 +413,20 @@ remember_last_entry: no
         self.assertTrue((self.esp / 'Aurora/limine/linux-aurora/linux.efi').is_file())
         self.assertIn('/Aurora Linux (linux-aurora, UKI)\n  protocol: efi\n', (self.esp / 'limine.conf').read_text())
 
+    def test_image_build_ignores_a_readable_non_ctxr_host_devicetree(self):
+        # The same device tree is right for an installed Mac, but the image
+        # builder exposes it to a chroot preparing a payload for every Mac.
+        self.ctxr('apple,j274', 'apple,t8103')
+        self.update()
+        conf = self.esp / 'limine.conf'
+        self.assertNotIn('protocol: efi', conf.read_text())
+        build = (ROOT / 'scripts/build-image').read_text().split('chroot "$mountroot"', 1)[0]
+        exports = '\n'.join(re.findall(r'^export AURORA_.*$', build, re.M))
+        run(['bash', '-ec', exports + '\nexec "$1" --no-clean', 'image',
+             str(BOOT / 'aurora-limine-update')], self.env)
+        self.assertTrue((self.esp / 'Aurora/limine/linux-aurora/linux.efi').is_file())
+        self.assertLess(conf.read_text().index('protocol: efi'), conf.read_text().index('protocol: linux'))
+
     def test_macbook_neo_t8140_boots_ukis(self):
         self.ctxr('apple,j700', 'apple,t8140', 'apple,arm-platform')
         self.update()

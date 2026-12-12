@@ -613,6 +613,50 @@ class CheckBasicsTests(unittest.TestCase):
         self.assertNotEqual(chainload.returncode, 0, chainload.stdout)
         self.assertIn('still carries an EFI chainload entry', chainload.stdout)
 
+    def test_image_builder_requests_the_uki_check_only_for_monitor_free_images(self):
+        build = (ROOT / 'scripts/build-image').read_text()
+        start = build.index('boot_checks=()')
+        check = build[start:build.index('if [[ -n $edge_tag', start)]
+        # Record the final checker's arguments without preparing an image.
+        stub = '''root=/image profile=arch-kde boot_uuid=b efi_uuid=e root_uuid=r monitor_free=$1
+python3() {
+    if [[ $1 == */check-basics.py ]]; then printf '%s\\n' "$@"; fi
+}
+'''
+        for marker in ('true', 'false'):
+            args = subprocess.check_output(['bash', '-euc', stub + check, 'image', marker], text=True).splitlines()
+            self.assertIn('--esp', args)
+            self.assertEqual('--require-limine-uki' in args, marker == 'true')
+
+    def test_monitor_free_image_requires_the_stock_uki_as_limine_default(self):
+        esp = self.base / 'esp'
+        boot = self.base / 'boot'
+        boot.mkdir()
+        write(esp / 'EFI/BOOT/BOOTAA64.EFI', b'LIMINE')
+        write(esp / 'Aurora/limine/state', 'native\n')
+        for name in ('Image', 'initramfs.img', 'linux.efi'):
+            write(esp / 'Aurora/limine/linux-aurora' / name, b'payload')
+        args = ('--profile', 'minimal', '--esp', str(esp), '--boot-dir', str(boot), '--boot-uuid', BOOT)
+        uki = ('/Stock UKI\n  protocol: efi\n'
+               '  path: boot():/Aurora/limine/linux-aurora/linux.efi\n')
+        linux = ('/Fallback\n  protocol: linux\n  path: boot():/Aurora/limine/linux-aurora/Image\n'
+                 '  module_path: boot():/Aurora/limine/linux-aurora/initramfs.img\n  cmdline: user4k=on\n')
+        write(esp / 'limine.conf', 'default_entry: 1\n' + uki + linux)
+        ok = self.check(*args, '--require-limine-uki')
+        self.assertEqual(ok.returncode, 0, ok.stdout)
+        trial = uki.replace('linux-aurora/', 'linux-aurora-trial/')
+        write(esp / 'Aurora/limine/linux-aurora-trial/linux.efi', b'trial')
+        for default, entries in ((1, linux), (1, linux + uki), (2, uki + linux), (1, trial + uki + linux)):
+            with self.subTest(default=default, entries=entries):
+                write(esp / 'limine.conf', f'default_entry: {default}\n' + entries)
+                bad = self.check(*args, '--require-limine-uki')
+                self.assertNotEqual(bad.returncode, 0, bad.stdout)
+                self.assertIn('must default to the linux-aurora UKI', bad.stdout)
+        (esp / 'Aurora/limine/state').unlink()
+        missing = self.check(*args, '--require-limine-uki')
+        self.assertNotEqual(missing.returncode, 0, missing.stdout)
+        self.assertIn('missing Aurora/limine/state', missing.stdout)
+
     def test_fingerprint_at_the_console_login_fails(self):
         self.assert_fails('minimal', lambda root: write(root / 'etc/pam.d/system-login',
                           FPRINTD + 'auth include system-auth\n'), 'login offers a fingerprint')
