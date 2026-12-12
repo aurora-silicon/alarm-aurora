@@ -880,6 +880,17 @@ class Update:
 
     def stage2_hold(self, target, payload):
         """Why `payload` must not be written for `target` on this boot, or None."""
+        # A proxy boot can omit the Stage 1 version even when the next
+        # boot will honor aura-try. A direct write would replace the
+        # fallback without the ownership checks in stage_trial().
+        esp = self.env.get('ESP_ROOT')
+        if esp:
+            try:
+                (self.path(esp) / 'aura-try').lstat()
+            except FileNotFoundError:
+                pass
+            else:
+                raise Refused('aura-try marker present; refusing a direct Stage 2 update')
         return self.stage1_hold(target) or self.downgrade_hold(payload)
 
     def live_attempt(self, target):
