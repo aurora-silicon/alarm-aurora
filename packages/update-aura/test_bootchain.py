@@ -90,6 +90,38 @@ class BootchainTests(unittest.TestCase):
         self.assertEqual(self.backup.read_bytes(), b'GOOD-STAGE2')
         self.assertEqual(self.target.read_bytes(), payload)
 
+    def test_direct_update_preserves_an_existing_trial_marker(self):
+        self.kernel('7.3')
+        self.env['ESP_ROOT'] = '/esp'
+        self.put('/proc/device-tree/compatible', b'apple,j413\0apple,t8112\0')
+        self.put('/proc/device-tree/chosen/asahi,m1n1-stage2-version', b'1.0.0b18\0')
+        for contents in (b'spent\ncustom/probe\n', b'armed\nm1n1/boot.bin.next\n', b'unknown'):
+            with self.subTest(contents=contents):
+                marker = self.put('/esp/aura-try', contents)
+                with self.assertRaisesRegex(bootchain.Refused, 'aura-try'):
+                    self.apply()
+                self.unchanged()
+                self.assertEqual(marker.read_bytes(), contents)
+                self.assertFalse(self.target.with_name('boot.bin.next').exists())
+
+    def test_direct_update_preserves_dangling_trial_marker(self):
+        self.kernel('7.3')
+        self.env['ESP_ROOT'] = '/esp'
+        marker = self.root / 'esp/aura-try'
+        marker.symlink_to('missing')
+        with self.assertRaisesRegex(bootchain.Refused, 'aura-try'):
+            self.apply()
+        self.unchanged()
+        self.assertEqual(os.readlink(marker), 'missing')
+
+    def test_direct_update_without_trial_marker_keeps_legacy_path(self):
+        self.kernel('7.3')
+        self.env['ESP_ROOT'] = '/esp'
+        self.apply()
+        self.assertTrue(self.target.read_bytes().startswith(b'AURA'))
+        self.assertEqual(self.backup.read_bytes(), b'GOOD-STAGE2')
+        self.assertFalse((self.root / 'esp/aura-try').exists())
+
     def test_fallback_removal_allows_new_tree(self):
         self.kernel('7.1', 1)
         new = self.kernel('7.3', 5).read_bytes()

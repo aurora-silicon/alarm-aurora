@@ -573,6 +573,27 @@ class ArchTrial(unittest.TestCase):
         self.assertFalse(self.marker.exists())
         self.assertFalse(self.candidate.exists())
 
+    def test_proxy_boot_preserves_ctxr_fallback_with_foreign_marker(self):
+        self.trial_setup()
+        (self.root / 'proc/device-tree/chosen/aura,stage1-version').unlink()
+        self.put('/proc/device-tree/chosen/asahi,m1n1-stage2-version', b'1.0.0b18\0')
+        self.put('/usr/share/aura/monitor-free', b'')
+        self.put('/proc/device-tree/compatible', b'apple,j773g\0apple,t8132\0')
+        self.kernel(self.RELEASE, board='j773g', pkgbase='linux-aurora')
+        ctxr = self.put('/esp/m1n1/boot-ctxr.bin', b'GOOD-CTXR')
+        backup = self.put('/esp/m1n1/boot-ctxr.bin.old', b'OLDER-CTXR')
+        self.marker.write_bytes(b'spent\ncustom/probe\n')
+        before = self.trial_files()
+        with self.assertRaisesRegex(bootchain.Refused, 'aura-try'):
+            self.apply()
+        self.assertEqual(self.trial_files(), before)
+
+        self.marker.unlink()
+        self.apply()
+        self.assertTrue(ctxr.read_bytes().startswith(b'AURA'))
+        self.assertEqual(backup.read_bytes(), b'GOOD-CTXR')
+        self.unchanged()
+
     def test_ctxr_trial_and_commit_touch_only_the_ctxr_slot(self):
         self.trial_setup()
         self.put('/usr/share/aura/monitor-free', b'')
