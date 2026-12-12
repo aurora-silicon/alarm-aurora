@@ -111,7 +111,10 @@ class ArchUpdate(bootchain.Update):
             elif words[0] == '}':
                 selected = False
             elif selected and words[0] == 'linux' and len(words) > 1:
-                image = re.fullmatch(r"""(["']?)(/[-A-Za-z0-9_./+~]+)\1""", words[1])
+                # grub_line already keeps a quoted path in one word. Exclude
+                # expansions, globs, escapes and mixed quoting, not ordinary
+                # filename characters such as @ or a quoted space.
+                image = re.fullmatch(r"""(["']?)(/[^"'\\$`*?\[\]{}]+)\1""", words[1])
                 if image and not re.fullmatch(r'/(?:boot/)?vmlinuz-[^/]+|/usr/lib/modules/[^/]+/vmlinuz', image[2]):
                     raise Refused(f'GRUB default {entry!r} loads {image[2]} outside the '
                                   'managed kernel inventory; cannot verify its DTBs')

@@ -168,6 +168,31 @@ class ArchLayout(unittest.TestCase):
             self.apply()
         self.unchanged()
 
+    def test_manual_image_punctuation_and_spaces_precede_version_suffix(self):
+        self.kernel('7.1', pkgbase='linux-aurora-old')
+        self.kernel('7.3', pkgbase='linux-aurora')
+        self.put('/etc/default/grub', b'GRUB_DEFAULT=manual-7.1\n')
+        for image in ('/@/boot/Image', '/boot/Linux@next-Image', '"/boot/Manual Image"',
+                      "'/boot/Manual Image'", '"/boot/Manual; Image #1"'):
+            with self.subTest(image=image):
+                self.put('/boot/grub/grub.cfg',
+                         f'menuentry "Other" --id manual-7.1 {{ linux {image} root=LABEL=root; }}\n'.encode())
+                with self.assertRaisesRegex(arch.Refused, 'manual-7.1.*outside the managed kernel inventory'):
+                    arch.ArchUpdate(self.root, self.env).plan()
+                self.unchanged()
+
+    def test_manual_image_check_leaves_managed_paths_and_expressions_alone(self):
+        self.kernel('7.1', pkgbase='linux-aurora-old')
+        self.kernel('7.3', pkgbase='linux-aurora')
+        self.put('/etc/default/grub', b'GRUB_DEFAULT=manual-7.1\n')
+        for image in ('"/boot/vmlinuz-linux-aurora-old"', '/usr/lib/modules/7.1/vmlinuz',
+                      '/boot/$image', '"/boot/${name} Image"', '($root)/boot/Image', '/boot/Image*'):
+            with self.subTest(image=image):
+                self.put('/boot/grub/grub.cfg',
+                         f'menuentry manual-7.1 {{ linux {image}; }}\n'.encode())
+                self.assertEqual(arch.ArchUpdate(self.root, self.env).plan()[0], '7.1')
+                self.unchanged()
+
     def test_saved_id_in_inline_menu_refuses_without_touching_trial(self):
         self.kernel('7.3', pkgbase='linux-aurora')
         self.put('/boot/grub/grubenv', b'saved_entry=manual\n')
