@@ -480,12 +480,13 @@ class Recipes(unittest.TestCase):
         self.assertIn('vercmp "$2" 20261023-4', install)
         self.assertRegex(PKGBUILD.read_text(), r'(?m)^pkgname=update-aura$')
         self.assertRegex(PKGBUILD.read_text(), r'(?m)^pkgver=20261023$')
-        self.assertRegex(PKGBUILD.read_text(), r'(?m)^pkgrel=27$')
+        self.assertRegex(PKGBUILD.read_text(), r'(?m)^pkgrel=28$')
         self.assertRegex(PKGBUILD.read_text(), r"(?m)^conflicts=\('asahi-scripts'\)$")
         self.assertRegex(PKGBUILD.read_text(), r"(?m)^replaces=\('asahi-scripts'\)$")
         pkg = PKGBUILD.read_text()
         for dead in ('/usr/bin/asahi-diagnose', '/usr/bin/asahi-fwupdate',
-                     '/usr/bin/first-boot', '/usr/lib/systemd/system/first-boot.service'):
+                     '/usr/bin/first-boot', '/usr/lib/systemd/system/first-boot.service',
+                     '/usr/lib/systemd/system/multi-user.target.wants/first-boot.service'):
             self.assertIn(dead, pkg)
         self.assertIn('65-autosuspend-override-aurora-sdhci.hwdb', pkg)
         self.assertRegex((ROOT / 'packages/aura/PKGBUILD').read_text(),

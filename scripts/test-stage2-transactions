@@ -121,6 +121,9 @@ cmp /usr/share/libalpm/hooks/95-update-aura-install.hook /src/packages/update-au
 [[ ! -e /usr/share/libalpm/hooks/95-m1n1-install.hook ]]
 [[ ! -e /usr/bin/asahi-diagnose && ! -e /usr/bin/asahi-fwupdate && ! -e /usr/bin/first-boot ]]
 [[ ! -e /usr/lib/systemd/system/first-boot.service ]]
+# -e follows the symlink and misses a dangling wants entry.
+first_boot_want=/usr/lib/systemd/system/multi-user.target.wants/first-boot.service
+[[ ! -e $first_boot_want && ! -L $first_boot_want ]]
 [[ -f /usr/lib/udev/hwdb.d/65-autosuspend-override-aurora-sdhci.hwdb ]]
 [[ ! -e /usr/lib/udev/hwdb.d/65-autosuspend-override-asahi-sdhci.hwdb ]]
 systemctl --root=/ is-enabled aurora-stage2-commit.service aurora-stage2-guard.timer | tee "$proof/units-enabled.txt"
