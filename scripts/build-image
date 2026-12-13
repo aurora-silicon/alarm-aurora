@@ -168,11 +168,11 @@ fi
 # The generic base can carry the stock firmware bundle. Remove it and its
 # unused dependencies, but keep the firmware families the package list names
 # (eGPUs, dock NICs): the base pulled them in as dependencies of the bundle and
-# --needed left them so, so mark them explicit first or -Rss takes them too.
+# --needed left them so, so mark them explicit first or -Rs takes them too.
 firmware_kept=(linux-firmware-amdgpu linux-firmware-radeon linux-firmware-nvidia linux-firmware-realtek)
 chroot "$mountroot" pacman -D --asexplicit "${firmware_kept[@]}" >/dev/null
 if installed "$mountroot" linux-firmware; then
-  chroot "$mountroot" pacman -Rss --noconfirm linux-firmware
+  chroot "$mountroot" pacman -Rs --noconfirm linux-firmware
 fi
 chroot "$mountroot" pacman -Q "${firmware_kept[@]}"
 chroot "$mountroot" pacman -Q linux-aurora aurora-userpages avd-fw libva-v4l2-request-avd upower-aurora openssh
