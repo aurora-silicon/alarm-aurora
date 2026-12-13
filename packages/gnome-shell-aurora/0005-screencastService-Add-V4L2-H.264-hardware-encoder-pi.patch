@@ -1,0 +1,69 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Ryan Murray <ryan@aurorasilicon.org>
+Date: Mon, 7 Dec 2026 00:40:00 +1100
+Subject: [PATCH] screencastService: Add V4L2 H.264 hardware encoder pipelines
+
+GNOME Shell's screencast recorder currently tries VA-API H.264 encoders
+(vah264lpenc, vah264enc) and then falls straight through to software
+encoding (openh264enc, vp8enc). On platforms that expose a V4L2 stateful
+H.264 encoder (v4l2h264enc) rather than VA-API encode, screen recording
+falls back to software VP8 and saturates the CPU (138% CPU at 2408x1506,
+1100% CPU at 3456x2234).
+
+Add DMABuf (GPU GL colorspace convert to NV12 -> v4l2h264enc) and memfd
+(videoconvert -> NV12 -> v4l2h264enc) hardware H.264 High profile
+pipelines directly after the VA-API entries and before the software
+fallbacks. Disable B-frames via the standard V4L2 control
+(video_b_frames=0) so live screen recordings avoid reorder latency and
+keep strictly monotonic PTS == DTS into mp4mux (GstV4l2VideoEnc does not
+offset min_pts for reordered B-frames).
+
+On systems without v4l2h264enc, pipeline creation fails cleanly and the
+existing fallback chain proceeds unchanged.
+
+Signed-off-by: Ryan Murray <ryan@aurorasilicon.org>
+---
+ js/dbusServices/screencast/screencastService.js | 28 +++++++++++++++++++++++++
+ 1 file changed, 28 insertions(+)
+
+diff --git a/js/dbusServices/screencast/screencastService.js b/js/dbusServices/screencast/screencastService.js
+index 1111111..2222222 100644
+--- a/js/dbusServices/screencast/screencastService.js
++++ b/js/dbusServices/screencast/screencastService.js
+@@ -52,6 +52,34 @@ const PIPELINES = [
+              h264parse ! \
+              mp4mux fragment-duration=500 fragment-mode=first-moov-then-finalise',
+     },
++    {
++        id: 'hwenc-dmabuf-h264-v4l2',
++        fileExtension: 'mp4',
++        pipelineString:
++            'capsfilter caps=video/x-raw(memory:DMABuf),max-framerate=%F/1 ! \
++             glupload ! glcolorconvert ! gldownload ! \
++             video/x-raw,format=NV12 ! \
++             queue ! \
++             v4l2h264enc extra-controls="controls,video_b_frames=0;" ! \
++             video/x-h264,profile=high ! \
++             queue ! \
++             h264parse ! \
++             mp4mux fragment-duration=500 fragment-mode=first-moov-then-finalise',
++    },
++    {
++        id: 'hwenc-memfd-h264-v4l2',
++        fileExtension: 'mp4',
++        pipelineString:
++            'capsfilter caps=video/x-raw,max-framerate=%F/1 ! \
++             videoconvert chroma-mode=none dither=none matrix-mode=output-only n-threads=%T ! \
++             video/x-raw,format=NV12 ! \
++             queue ! \
++             v4l2h264enc extra-controls="controls,video_b_frames=0;" ! \
++             video/x-h264,profile=high ! \
++             queue ! \
++             h264parse ! \
++             mp4mux fragment-duration=500 fragment-mode=first-moov-then-finalise',
++    },
+     {
+         id: 'swenc-dmabuf-h264-openh264',
+         fileExtension: 'mp4',
+-- 
+2.54.0
