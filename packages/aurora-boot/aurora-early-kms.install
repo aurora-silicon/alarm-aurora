@@ -4,15 +4,17 @@
 # root is ready long before udev reaches the display, so appledrm used to
 # load only on the real root and the splash came late.
 build() {
-  add_module appledrm?
-  add_module mux-apple-display-crossbar?
+  add_module 'appledrm?'
+  add_module 'mux-apple-display-crossbar?'
   # The external DCPs' Type-C chain: without it appledrm (which waits for
   # every DCP) registers only on the real root, and the panel is black from
   # the internal DCP's start until then.
-  add_module i2c-pasemi-platform?
-  add_module phy-ti-cd2e22?
-  add_module tps6598x?
-  add_module sn201202x?
+  add_module 'i2c-pasemi-platform?'
+  add_module 'phy-ti-cd2e22?'
+  add_module 'tps6598x?'
+  add_module 'spmi-apple-controller?'
+  add_module 'sn201202x?'
+  add_module 'thunderbolt_apple?'
   # Every Apple PHY driver, not a list of the ones known today: which PHYs
   # a display's DCPs need depends on the SoC (T6041's external DCPs need
   # its USB2 PHY and the HDMI output's LPDPTX PHY besides the Type-C one,
