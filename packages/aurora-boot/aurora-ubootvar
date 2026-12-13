@@ -4,7 +4,9 @@
   aurora-ubootvar [--store FILE] show
   aurora-ubootvar [--store FILE] bootnext-set DESC PATH   add Boot<NNNN> = short-form File(PATH) at the first
                                                           unused number, set BootNext=NNNN, print NNNN
-  aurora-ubootvar [--store FILE] bootnext-clear NNNN      remove Boot<NNNN>, and BootNext if it names it
+  aurora-ubootvar [--store FILE] bootnext-clear NNNN [DESC PATH]
+                                                          remove Boot<NNNN> (only if matching DESC/PATH when given),
+                                                          and BootNext if it names it
   aurora-ubootvar [--store FILE] oneshot get|set ID|clear Limine's LoaderEntryOneShot
 
 U-Boot's boot manager deletes BootNext before it loads that option, loads a short-form file path from the
@@ -131,9 +133,12 @@ def main(argv):
             (GLOBAL, name, NV_BS_RT, 0, load_option(*args), b''),
             (GLOBAL, 'BootNext', NV_BS_RT, 0, struct.pack('<H', num), b'')])
         print(f'{num:04X}')
-    elif cmd == 'bootnext-clear' and len(args) == 1:
+    elif cmd == 'bootnext-clear' and len(args) in (1, 3):
         num = int(args[0], 16)
-        drop = [f'Boot{num:04X}']
+        name = f'Boot{num:04X}'
+        if len(args) == 3 and value(entries, GLOBAL, name) != load_option(args[1], args[2]):
+            return
+        drop = [name]
         if value(entries, GLOBAL, 'BootNext') == struct.pack('<H', num):
             drop.append('BootNext')
         new = without(entries, GLOBAL, *drop)

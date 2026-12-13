@@ -117,12 +117,19 @@ jobs:
         run: |
           set -euo pipefail
           if [[ -z $RELEASE_TAG ]]; then
-            "$GITHUB_WORKSPACE/scripts/gh-retry" api "repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq '.[].tag_name' > existing-tags
+            # Drafts are left out: a draft is what an interrupted release step leaves, and picking its name
+            # again lets the release step resume it.
+            "$GITHUB_WORKSPACE/scripts/gh-retry" api "repos/$GITHUB_REPOSITORY/releases?per_page=100" \
+              --jq '.[] | select(.draft | not) | .tag_name' > existing-tags
             RELEASE_TAG=$(python3 scripts/next-tag.py testing- < existing-tags)
           fi
           [[ $RELEASE_TAG =~ ^testing-[A-Za-z0-9._-]+$ ]]
-          if "$GITHUB_WORKSPACE/scripts/gh-retry" release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+          # The release step resumes a draft (scripts/gh-release-paced). A published release is final.
+          draft=$("$GITHUB_WORKSPACE/scripts/gh-retry" release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --json isDraft --jq .isDraft 2>/dev/null || true)
+          if [[ $draft == false ]]; then
             echo "Release $RELEASE_TAG already exists" >&2; exit 1
+          elif [[ $draft == true ]]; then
+            echo "Release $RELEASE_TAG is a draft left by an interrupted run; the release step resumes it" >&2
           fi
           echo "tag=$RELEASE_TAG" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
@@ -416,9 +423,9 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           RELEASE_TAG: ${{ needs.plan.outputs.release-tag }}
         run: |
-          "$GITHUB_WORKSPACE/scripts/gh-retry" release create "$RELEASE_TAG" repository/* --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
-            --prerelease --title "Aurora Alarm $RELEASE_TAG" \
-            --notes 'Signed native Aurora Alarm development package snapshot. Package and database signatures are verified before upload, and every asset carries a GitHub build provenance attestation (SHA256SUMS). Physical installation qualification is recorded separately.'
+          # Several hundred assets: upload them as a draft in paced batches, then publish (scripts/gh-release-paced).
+          "$GITHUB_WORKSPACE/scripts/gh-release-paced" "$RELEASE_TAG" repository "Aurora Alarm $RELEASE_TAG" \
+            'Signed native Aurora Alarm development package snapshot. Package and database signatures are verified before upload, and every asset carries a GitHub build provenance attestation (SHA256SUMS). Physical installation qualification is recorded separately.'
           echo "Published [$RELEASE_TAG](https://github.com/$GITHUB_REPOSITORY/releases/tag/$RELEASE_TAG)." >> "$GITHUB_STEP_SUMMARY"
 
   deploy:

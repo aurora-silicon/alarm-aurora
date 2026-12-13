@@ -338,11 +338,22 @@ class DiscoveryTests(unittest.TestCase):
     PLUGGED = block("/dev/sda", "disk", tran="usb", hotplug=True, children=[
         block("/dev/sda1", "part", "iBootSystemContainer")])
 
-    def tree(self, directory, uuid=UUID):
+    def tree(self, directory, uuid=UUID, prop="asahi,efi-system-partition"):
         if uuid:
-            (Path(directory) / "chosen").mkdir()
-            (Path(directory) / "chosen" / "asahi,efi-system-partition").write_bytes(uuid.encode() + b"\0")
+            (Path(directory) / "chosen").mkdir(exist_ok=True)
+            (Path(directory) / "chosen" / prop).write_bytes(uuid.encode() + b"\0")
         return Path(directory)
+
+    def test_the_aurora_esp_property_comes_first(self):
+        # LEGACY-ASAHI(2027-02-28): aura before the rename writes only asahi,efi-system-partition
+        # (the default above); aurora,efi-system-partition alone works and wins over it.
+        with tempfile.TemporaryDirectory() as directory:
+            tree = self.tree(directory, prop="aurora,efi-system-partition")
+            self.assertEqual(extractor.discover_isc_inputs(lsblk_run(self.INTERNAL, self.PLUGGED), tree),
+                             [Path("/dev/nvme0n1p1")])
+            self.tree(directory, "00000000-0000-0000-0000-000000000000")
+            self.assertEqual(extractor.discover_isc_inputs(lsblk_run(self.INTERNAL, self.PLUGGED), tree),
+                             [Path("/dev/nvme0n1p1")])
 
     def test_only_the_container_on_the_esp_disk_is_discovered(self):
         with tempfile.TemporaryDirectory() as directory:

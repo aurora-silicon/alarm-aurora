@@ -5,7 +5,7 @@
 #   --confirm      run on the next boot (aurora-limine-confirm.service): if it came through Limine, make
 #                  Limine U-Boot's loader and keep GRUB as a Limine entry; if not, leave GRUB and stop
 #   --undo         put GRUB back as U-Boot's loader and take Limine's files off the ESP
-#   --status       print the state: none, pending, switched or native
+#   --status       print the state: none, pending, switched, native or omarchy
 # GRUB stays installed and its grub.cfg current throughout. U-Boot deletes BootNext before it loads Limine,
 # so a failed Limine boot falls back to BootOrder, which is GRUB.
 set -euo pipefail
@@ -16,6 +16,7 @@ SLOT=$ESP/EFI/BOOT/BOOTAA64.EFI; SAVED=$ESP/EFI/grub/grubaa64.efi
 UNIT=aurora-limine-confirm.service
 LG=4a67b082-0a4c-41cf-b6c7-440b29bb8c4f
 EFIVARS=${AURORA_LIMINE_EFIVARS:-/sys/firmware/efi/efivars}
+OMARCHY_GATE=${AURORA_OMARCHY_LIMINE_GATE:-/var/lib/omarchy/limine.enabled}
 
 log() { echo "aurora-limine-migrate: $*"; }
 die() { echo "aurora-limine-migrate: $*" >&2; exit 1; }
@@ -26,19 +27,21 @@ systemctl_() { systemctl "$@" || true; }
 # The vfat driver sets the FAT dirty bit while the ESP is mounted read-write; clear it after every write.
 clean_esp() {
   mountpoint -q "$ESP" || return 0
-  local dev; dev=$(findmnt -no SOURCE "$ESP"); sync
+  local dev; dev=$(findmnt -no SOURCE "$ESP") || return
+  sync
   if umount "$ESP"; then fsck.vfat -a "$dev" >/dev/null 2>&1 || true; mount "$ESP"
   else log "cannot unmount $ESP to clear the FAT dirty bit"; fi
 }
 rename_into() { install -m0644 "$1" "$2.new" && sync "$2.new" && mv -f "$2.new" "$2"; }
 clear_bootnext() {
   [[ -f $PENDING ]] || return 0
-  "$LIB/aurora-ubootvar" --store "$ESP/ubootefi.var" bootnext-clear "$(<"$PENDING")"
+  "$LIB/aurora-ubootvar" --store "$ESP/ubootefi.var" bootnext-clear "$(<"$PENDING")" Limine '\EFI\limine\BOOTAA64.EFI' || return
   rm -f "$PENDING"
 }
 
 case "${1:-}" in
 "")
+  [[ ! -e $OMARCHY_GATE ]] || die "Omarchy manages Limine on this installation ($OMARCHY_GATE); refusing to modify the ESP"
   [[ $(phase) != switched && $(phase) != native ]] || { log "Limine is already the loader"; exit 0; }
   mountpoint -q "$ESP" || die "the ESP is not mounted at $ESP"
   [[ -f $SLOT ]] || die "no loader in U-Boot's slot $SLOT"
@@ -80,6 +83,20 @@ case "${1:-}" in
   log "staged: the next boot starts Limine once (Boot$num, BootNext); GRUB stays U-Boot's loader until that boot confirms"
   ;;
 --confirm)
+  if [[ -e $OMARCHY_GATE ]]; then
+    rc=0
+    if [[ -f $PENDING ]]; then
+      if clear_bootnext; then
+        clean_esp || log "cannot clean $ESP; continuing"
+      else
+        rc=$?
+        log "cannot clear pending BootNext; keeping $PENDING"
+      fi
+    fi
+    systemctl_ disable "$UNIT"
+    log "Omarchy manages Limine; disabling $UNIT"
+    exit "$rc"
+  fi
   [[ $(phase) == pending && -f $PENDING ]] || { systemctl_ disable "$UNIT"; exit 0; }
   if ! via_limine; then
     clear_bootnext; clean_esp; systemctl_ disable "$UNIT"
@@ -96,6 +113,7 @@ case "${1:-}" in
   log "Limine is U-Boot's loader; GRUB stays in Limine's menu and comes back with aurora-limine-migrate --undo"
   ;;
 --undo)
+  [[ ! -e $OMARCHY_GATE ]] || die "Omarchy manages Limine on this installation ($OMARCHY_GATE); refusing to modify the ESP"
   case $(phase) in
     none) log "nothing to undo"; exit 0 ;;
     native) die "this installation boots Limine natively with no saved GRUB to restore" ;;
@@ -108,6 +126,8 @@ case "${1:-}" in
   clean_esp; systemctl_ disable "$UNIT"
   log "GRUB is U-Boot's loader; Limine's files are off the ESP"
   ;;
---status) phase ;;
+--status)
+  if [[ -e $OMARCHY_GATE ]]; then echo omarchy; else phase; fi
+  ;;
 *) sed -n 2,10p "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
 esac

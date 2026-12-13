@@ -113,7 +113,7 @@ packages=(base sudo bash python btrfs-progs dosfstools cryptsetup networkmanager
   linux-firmware-amdgpu linux-firmware-radeon linux-firmware-nvidia linux-firmware-realtek
   asahi-alarm-keyring aurora-keyring linux-aurora aurora-userpages aurora-boot aurora-firstboot aurora-sep libfprint-aurora aurora-firmware aura uboot-aurora
   avd-fw libva-v4l2-request-avd upower-aurora mesa-aurora vulkan-aurora mesa-aurora-fex-guest aurora-flatpak-gl aurora-system-fixes aurora-logos
-  aurora-audio alsa-utils-aurora alsa-ucm-conf-aurora aurora-bless aurora-nvram aurora-btsync aurora-wifisync aurora-panel-nits aurora-camera-denoise aurora-kbd-light aurora-wifi-firmware lzfse aurora-fido aurora-sep-sk tiny-dfr pipewire-pulse pipewire-alsa openssh bolt)
+  aurora-audio alsa-utils-aurora alsa-ucm-conf-aurora aurora-bless aurora-nvram aurora-btsync aurora-wifisync aurora-panel-nits aurora-camera-denoise aurora-kbd-light aurora-wifi-firmware lzfse aurora-fido aurora-sep-sk aurora-sep-luks tiny-dfr pipewire-pulse pipewire-alsa openssh bolt)
 # Desktops carry GameMode with Aurora's settings (aurora-gamemode: the P cores
 # where a Mac has four or more, schedutil kept); Aurora's `steam` starts every
 # game under it.
@@ -145,6 +145,14 @@ if base is not None:
     if actual != base['database_sha256']:
         raise ValueError(f"synced [aurora] database {actual} differs from Edge base {base['database_sha256']}")
 PY
+fi
+# On a fresh install pacman picks the exact xorg-xwayland name in Extra
+# before Aurora's provider. Older snapshots predate the Aurora package.
+if [[ $profile != arch-minimal ]]; then
+  aurora_packages=$(chroot "$mountroot" pacman -Slq aurora)
+  if grep -Fxq xorg-xwayland-aurora <<< "$aurora_packages"; then
+    packages+=(aurora/xorg-xwayland-aurora)
+  fi
 fi
 chroot "$mountroot" pacman -Sup --noconfirm --needed "${packages[@]}" >/dev/null
 attempt=1
@@ -197,6 +205,11 @@ done
 for branch in 25.08 26.08; do
   chroot "$mountroot" flatpak info --system "org.freedesktop.Platform.GL.aurora/aarch64/$branch"
 done
+# Check activation too. Installed refs alone do not affect app library lookup.
+grep -Fxq 'LD_LIBRARY_PATH=/usr/lib/aarch64-linux-gnu/GL/aurora/lib/mesa:/app/lib' \
+  "$mountroot/var/lib/flatpak/overrides/global"
+grep -Fxq 'LIBGL_DRIVERS_PATH=/usr/lib/aarch64-linux-gnu/GL/aurora/lib/dri:/usr/lib/aarch64-linux-gnu/GL/lib/dri' \
+  "$mountroot/var/lib/flatpak/overrides/global"
 # Stock upower is gone; upower-aurora (which provides upower) replaced it.
 refute installed "$mountroot" upower
 chroot "$mountroot" userdel -r alarm

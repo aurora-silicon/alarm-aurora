@@ -579,6 +579,39 @@ class CheckBasicsTests(unittest.TestCase):
         stray = self.check(*args)
         self.assertNotEqual(stray.returncode, 0, stray.stdout)
         self.assertIn('still carries GRUB files', stray.stdout)
+        (esp / 'EFI/BOOT/grub.cfg').unlink()
+        # Native Limine UKI (protocol: efi -> Aurora/limine/<pkgbase>/linux.efi) passes
+        # when present, fails if missing, and non-UKI EFI chainload entries still fail.
+        uki_conf = (
+            'timeout: 1\n'
+            'default_entry: 1\n\n'
+            '/Aurora Linux (linux-aurora, UKI)\n'
+            '  protocol: efi\n'
+            '  path: boot():/Aurora/limine/linux-aurora/linux.efi\n\n'
+            '/Aurora Linux (linux-aurora)\n'
+            '  protocol: linux\n'
+            '  path: boot():/Aurora/limine/linux-aurora/Image\n'
+            '  module_path: boot():/Aurora/limine/linux-aurora/initramfs.img\n'
+            '  cmdline: root=UUID=11111111-2222-3333-4444-555555555555 rw rootflags=subvol=root user4k=on quiet\n'
+        )
+        write(esp / 'limine.conf', uki_conf)
+        write(esp / 'Aurora/limine/linux-aurora/linux.efi', b'UKI')
+        uki_ok = self.check(*args)
+        self.assertEqual(uki_ok.returncode, 0, uki_ok.stdout)
+        (esp / 'Aurora/limine/linux-aurora/linux.efi').unlink()
+        uki_missing = self.check(*args)
+        self.assertNotEqual(uki_missing.returncode, 0, uki_missing.stdout)
+        self.assertIn('is missing from the ESP', uki_missing.stdout)
+        write(esp / 'Aurora/limine/linux-aurora/linux.efi', b'UKI')
+        chainload_conf = uki_conf + (
+            '\n/GRUB (previous boot menu)\n'
+            '  protocol: efi\n'
+            '  path: boot():/EFI/grub/grubaa64.efi\n'
+        )
+        write(esp / 'limine.conf', chainload_conf)
+        chainload = self.check(*args)
+        self.assertNotEqual(chainload.returncode, 0, chainload.stdout)
+        self.assertIn('still carries an EFI chainload entry', chainload.stdout)
 
     def test_fingerprint_at_the_console_login_fails(self):
         self.assert_fails('minimal', lambda root: write(root / 'etc/pam.d/system-login',

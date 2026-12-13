@@ -1185,12 +1185,29 @@ def check_limine_boot(args):
     linux_entries = [entry for entry in entries if entry.get('protocol') == 'linux']
     if not linux_entries:
         return 'limine.conf has no protocol: linux boot entries'
+    efi_entries = [entry for entry in entries if entry.get('protocol') == 'efi']
+    uki_entries = []
+    non_uki_efi = []
+    for entry in efi_entries:
+        ref = entry.get('path', '')
+        if re.fullmatch(r'boot\(\):/Aurora/limine/[A-Za-z0-9._+-]+/linux\.efi', ref):
+            uki_entries.append(entry)
+        else:
+            non_uki_efi.append(entry)
     if state == 'native':
         if (esp / 'EFI/BOOT/grub.cfg').exists() or (esp / 'EFI/grub').exists():
             return 'native Limine ESP still carries GRUB files'
-        if any(entry.get('protocol') == 'efi' for entry in entries):
+        if non_uki_efi:
             return 'native Limine limine.conf still carries an EFI chainload entry'
     problems = []
+    for entry in uki_entries:
+        title = entry['title']
+        if 'dtb_path' in entry:
+            problems.append(f'{title}: must not set dtb_path')
+        ref = entry.get('path', '')
+        target = esp / ref.removeprefix('boot():/')
+        if not target.is_file() or target.stat().st_size == 0:
+            problems.append(f'{title}: path {ref} is missing from the ESP')
     for entry in linux_entries:
         title = entry['title']
         if 'dtb_path' in entry:
