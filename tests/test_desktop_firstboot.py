@@ -31,6 +31,9 @@ class DesktopFirstBootTests(unittest.TestCase):
     def test_each_desktop_installs_its_owner_setup_and_the_splash(self):
         self.assertIn('plasma-setup', profile_packages('arch-kde'))
         self.assertIn('gnome-initial-setup', profile_packages('arch-gnome'))
+        self.assertIn('gnome-extensions-app', profile_packages('arch-gnome'))
+        self.assertNotIn('gnome-extensions-app', profile_packages('arch-kde'))
+        self.assertNotIn('gnome-extensions-app', re.search(r'(?s)^packages=\((.*?)\)\n', BUILD_IMAGE, re.M).group(1).split())
         for profile in ('arch-kde', 'arch-gnome'):
             self.assertIn('plymouth', profile_packages(profile))
             self.assertIn('plymouth-theme-aurora', profile_packages(profile))
@@ -42,6 +45,27 @@ class DesktopFirstBootTests(unittest.TestCase):
         self.assertFalse({'gamemode', 'aurora-gamemode'} & set(re.search(r'(?s)^packages=\((.*?)\)\n', BUILD_IMAGE, re.M).group(1).split()))
         self.assertRegex(BUILD_IMAGE, r'(?m)^  arch-kde\) chroot "\$mountroot" systemctl enable plasmalogin\.service plasma-setup\.service;')
         self.assertNotRegex(BUILD_IMAGE, r'(?m)^  arch-gnome\).*plasma-setup')
+
+    def test_desktop_selects_aurora_xwayland_when_in_the_snapshot(self):
+        # Exercise the selection between repository sync and the first transaction.
+        start = BUILD_IMAGE.index('\nPY\nfi\n', BUILD_IMAGE.index('pacman -Sy;')) + len('\nPY\nfi\n')
+        end = BUILD_IMAGE.index('chroot "$mountroot" pacman -Sup', start)
+        selector = '''
+set -euo pipefail
+profile=$1
+mountroot=/fixture
+packages=(base)
+chroot() {
+    [[ $* == "/fixture pacman -Slq aurora" ]] || return 2
+    printf '%s\\n' "$snapshot"
+}
+snapshot=$2
+''' + BUILD_IMAGE[start:end] + 'printf "%s\\n" "${packages[@]}"'
+        for profile in PROFILES:
+            with self.subTest(profile=profile):
+                self.assertEqual(bash(selector, profile, 'xorg-xwayland-aurora-debug').split(), ['base'])
+                expected = ['base'] if profile == 'arch-minimal' else ['base', 'aurora/xorg-xwayland-aurora']
+                self.assertEqual(bash(selector, profile, 'aura\nxorg-xwayland-aurora\nzlib').split(), expected)
 
     def test_splash_and_hook_are_configured_before_the_initramfs(self):
         initramfs = BUILD_IMAGE.index('chroot "$mountroot" mkinitcpio -P')
