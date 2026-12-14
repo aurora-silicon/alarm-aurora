@@ -1,0 +1,238 @@
+#!/bin/bash
+# aurora-hibernate-setup [--disable|--remove]: give hibernation a swap file and a resume target on a Mac
+# whose boot loader hands Linux the fixed hibernation layout (aura publishes /chosen/aura,hibernate-layout;
+# the kernel then offers "disk" in /sys/power/state). Runs at every boot (aurora-hibernate-setup.service):
+#   1. makes SWAP_FILE once (btrfs, its own subvolume, NOCOW, starting on a kernel page) and turns it on;
+#   2. keeps resume=UUID=<fs> resume_offset=<pages> in /etc/default/grub.d/60-aurora-hibernate.cfg, so
+#      systemd-hibernate-resume in the initramfs finds the image, and refreshes Limine or GRUB when it changes
+#      or when the boot loader's configuration lacks the words;
+#   3. only once the next boot is known to carry those words (the active boot loader's configuration, or
+#      this boot's command line), points /sys/power/resume and resume_offset at the file, so logind offers
+#      hibernation (no EFI variables on these Macs, so logind needs resume= set: CanHibernate is "na"
+#      without it). A failed refresh puts the old drop-in back and offers nothing.
+# Refuses an encrypted root whose swap file would be on an unencrypted device.
+# --disable (HIBERNATE=no runs it too) withdraws the resume target, the drop-in and the boot loader's words
+# and turns the file off; --remove (the package's pre_remove) also deletes the file and the subvolume this
+# script made. Does nothing on a Mac without the layout. Settings: /etc/aurora-hibernate.conf.
+set -uo pipefail
+
+conf=${AURORA_HIBERNATE_CONF:-/etc/aurora-hibernate.conf}
+dt=${AURORA_HIBERNATE_DT:-/proc/device-tree}
+power=${AURORA_HIBERNATE_POWER:-/sys/power}
+dropin=${AURORA_HIBERNATE_DROPIN:-/etc/default/grub.d/60-aurora-hibernate.cfg}
+limine_update=${AURORA_HIBERNATE_LIMINE_UPDATE:-/usr/lib/aurora/aurora-limine-update}
+esp=${ESP:-/boot/efi}
+limine_state=${AURORA_HIBERNATE_LIMINE_STATE:-$esp/Aurora/limine/state}
+limine_conf=${AURORA_HIBERNATE_LIMINE_CONF:-$esp/limine.conf}
+grub_cfg=${AURORA_HIBERNATE_GRUB_CFG:-/boot/grub/grub.cfg}
+grub_mkconfig=${AURORA_HIBERNATE_GRUB_MKCONFIG:-/usr/bin/grub-mkconfig}
+cmdline_file=${AURORA_HIBERNATE_CMDLINE:-/proc/cmdline}
+made=${AURORA_HIBERNATE_MADE:-/var/lib/aurora-hibernate/made}
+meminfo=${AURORA_HIBERNATE_MEMINFO:-/proc/meminfo}
+# Omarchy's own Limine manager owns the ESP when this exists, and aurora-limine-update then does nothing.
+omarchy_gate=${AURORA_OMARCHY_LIMINE_GATE:-/var/lib/omarchy/limine.enabled}
+
+HIBERNATE=auto
+SWAP_FILE=/var/swap/hibernate
+SWAP_SIZE_GIB=auto
+MIN_FREE_GIB=8
+# shellcheck disable=SC1090
+[[ -r $conf ]] && . "$conf"
+
+log() { echo "aurora-hibernate: $*"; }
+
+mode=setup
+case ${1:-} in
+  '') ;;
+  --disable) mode=disable ;;
+  --remove) mode=remove ;;
+  *) echo "usage: $0 [--disable|--remove]" >&2; exit 2 ;;
+esac
+[[ $mode != setup || $HIBERNATE != no ]] || mode=disable
+
+# The boot loaders' files hold the resume words; refresh them after the drop-in changes. --no-clean: this may
+# run while the system starts, and aurora-limine-update would otherwise unmount the ESP for its dirty bit.
+refresh_boot_loader() {
+  local rc=0
+  if [[ -x $limine_update ]]; then "$limine_update" --no-clean || rc=1; fi
+  if [[ -f $grub_cfg && -x $grub_mkconfig ]]; then "$grub_mkconfig" -o "$grub_cfg" >/dev/null 2>&1 || rc=1; fi
+  return $rc
+}
+# The configuration file of the boot loader this package refreshes and that boots this Mac: Limine's menu
+# (aurora-limine-update's), else GRUB's. None: the boot loader is someone else's (Omarchy's Limine manager,
+# the boot arguments of a development boot), and only this boot's command line tells.
+managed_config() {
+  if [[ -f $limine_state && ! -e $omarchy_gate ]]; then echo "$limine_conf"
+  elif [[ -f $grub_cfg ]]; then echo "$grub_cfg"
+  fi
+}
+# Whether the next boot carries WORDS.
+boot_carries() {
+  local file; file=$(managed_config)
+  has_words "${file:-$cmdline_file}" "$@"
+}
+has_words() {
+  local file=$1 w; shift
+  [[ -r $file ]] || return 1
+  for w; do grep -qE "(^|[[:space:]])${w//./\\.}([[:space:]]|$)" "$file" || return 1; done
+}
+withdraw_resume() {
+  # 0:0 is no device: the kernel forgets the target and logind stops offering hibernation.
+  if [[ -w $power/resume ]] && [[ $(cat "$power/resume" 2>/dev/null) != 0:0 ]]; then
+    echo 0:0 > "$power/resume" 2>/dev/null; echo 0 > "$power/resume_offset" 2>/dev/null
+  fi
+  return 0
+}
+
+if [[ $mode != setup ]]; then
+  withdraw_resume
+  if [[ -f $dropin ]]; then
+    rm -f "$dropin"
+    refresh_boot_loader || log "could not refresh the boot loader: resume= stays on its command line until its next update"
+    log "removed $dropin"
+  fi
+  file=$SWAP_FILE
+  [[ ! -s $made ]] || file=$(sed -n 1p "$made")
+  if swapon --show=NAME --noheadings | grep -qxF "$file"; then
+    swapoff "$file" && log "turned $file off" || log "could not turn $file off"
+  fi
+  if [[ $mode == remove && -s $made ]]; then
+    subvol=$(sed -n 2p "$made")
+    if ! swapon --show=NAME --noheadings | grep -qxF "$file"; then
+      rm -f "$file" && log "deleted $file"
+      if [[ -n $subvol ]]; then
+        btrfs subvolume delete "$subvol" >/dev/null 2>&1 && log "deleted the subvolume $subvol" || log "kept $subvol (not empty or not a subvolume)"
+      fi
+      rm -f "$made"
+    fi
+  fi
+  exit 0
+fi
+
+[[ -e $dt/chosen/aura,hibernate-layout ]] || exit 0
+grep -qw disk "$power/state" 2>/dev/null || { log "the kernel offers no hibernation (no 'disk' in $power/state)"; exit 0; }
+
+# The kernel's page size: the swap header and resume_offset count in it. Not getconf alone: a process tree
+# run with 4K user pages (user4k) on the 16K kernel sees 4096 there. The default huge page is a PMD, which
+# tells the kernel page in every process.
+kernel_page_size() {
+  case "$(awk '/^Hugepagesize:/ {print $2}' "$meminfo" 2>/dev/null)" in
+    2048) echo 4096 ;; 32768) echo 16384 ;; 524288) echo 65536 ;; *) getconf PAGESIZE ;;
+  esac
+}
+physical_start() { btrfs inspect-internal map-swapfile "$1" 2>/dev/null | awk '/^Physical start:/ {print $3}'; }
+# The block device of the file system at PATH, through any /dev/mapper link (an encrypted root is
+# /dev/mapper/root -> /dev/dm-0).
+block_device() { local s; s=$(findmnt -n -o SOURCE -T "$1") || return 1; s=${s%%\[*}; readlink -f "$s"; }
+# Whether DEVICE sits on dm-crypt anywhere below it.
+encrypted() { lsblk -s -n -r -o TYPE "$1" 2>/dev/null | grep -qx crypt; }
+
+page=$(kernel_page_size)
+[[ $SWAP_FILE == /?* && $SWAP_FILE != */ ]] || { log "SWAP_FILE=$SWAP_FILE is not an absolute file path"; exit 1; }
+dir=${SWAP_FILE%/*}; dir=${dir:-/}
+
+if [[ ! -f $SWAP_FILE ]]; then
+  parent=$dir; while [[ -n $parent && ! -d $parent ]]; do parent=${parent%/*}; done; parent=${parent:-/}
+  [[ $(findmnt -n -o FSTYPE -T "$parent") == btrfs ]] || { log "$parent is not btrfs: make a swap partition or file and set resume= by hand"; exit 0; }
+  # Its own subvolume, so the root's snapshots leave it out (btrfs refuses to snapshot a subvolume with an
+  # active swap file). An existing directory that is not one is left alone.
+  if [[ -d $dir && $(stat -c %i "$dir") != 256 ]]; then
+    log "$dir is a directory, not a btrfs subvolume: a swap file there would stop snapshots of its subvolume; set SWAP_FILE elsewhere or make $dir a subvolume"
+    exit 0
+  fi
+  if [[ $SWAP_SIZE_GIB == auto ]]; then
+    # Half the memory: the kernel shrinks the image to 2/5 of it (image_size) before writing.
+    mem_kib=$(awk '/^MemTotal:/ {print $2}' "$meminfo")
+    SWAP_SIZE_GIB=$(( (mem_kib + 2 * 1048576 - 1) / (2 * 1048576) ))
+  fi
+  [[ $SWAP_SIZE_GIB =~ ^[1-9][0-9]*$ ]] || { log "SWAP_SIZE_GIB=$SWAP_SIZE_GIB is not a size in GiB"; exit 1; }
+  [[ $MIN_FREE_GIB =~ ^[0-9]+$ ]] || { log "MIN_FREE_GIB=$MIN_FREE_GIB is not a size in GiB"; exit 1; }
+  avail_gib=$(( $(findmnt -n -b -o AVAIL -T "$parent") / 1073741824 ))
+  if (( avail_gib < SWAP_SIZE_GIB + MIN_FREE_GIB )); then
+    log "only $avail_gib GiB free: a $SWAP_SIZE_GIB GiB swap file needs $((SWAP_SIZE_GIB + MIN_FREE_GIB)) GiB (MIN_FREE_GIB=$MIN_FREE_GIB); no hibernation"
+    exit 0
+  fi
+  if encrypted "$(block_device /)" && ! encrypted "$(block_device "$parent")"; then
+    log "the root is encrypted and $parent is not: the image (all of memory, the disk keys too) would be written in the clear; no hibernation"
+    exit 0
+  fi
+  newsub=""
+  if [[ ! -d $dir ]]; then btrfs subvolume create "$dir" >/dev/null || exit 1; newsub=$dir; fi
+  chmod 700 "$dir"
+  # The swap area must start on a kernel page: the kernel reads the header at resume_offset pages, and
+  # btrfs allocates in 4K sectors. A file that lands mid-page is made again behind a NOCOW pad that takes
+  # up the gap (the pad is deleted afterwards; the file keeps its extents). The file is made as
+  # btrfs filesystem mkswapfile does (NOCOW, so neither compressed nor copied on write, then preallocated),
+  # with the kernel's page size given to mkswap.
+  pad=$dir/.aurora-hibernate-pad
+  rm -f "$pad"
+  for try in 1 2 3 4 5 6; do
+    rm -f "$SWAP_FILE"
+    { touch "$SWAP_FILE" && chmod 600 "$SWAP_FILE" && chattr +C "$SWAP_FILE" &&
+      fallocate -l "${SWAP_SIZE_GIB}G" "$SWAP_FILE" && mkswap -p "$page" "$SWAP_FILE" >/dev/null; } ||
+      { rm -f "$pad" "$SWAP_FILE"; log "could not make $SWAP_FILE"; exit 1; }
+    phys=$(physical_start "$SWAP_FILE")
+    [[ -n $phys ]] && (( phys % page == 0 )) && break
+    rm -f "$SWAP_FILE"; sync
+    (( try < 6 )) || { rm -f "$pad"; log "could not place $SWAP_FILE on a page boundary"; exit 1; }
+    touch "$pad"; chattr +C "$pad"
+    fallocate -l $(( $(stat -c %s "$pad") + 268435456 + (page - ${phys:-0} % page) % page )) "$pad" || { rm -f "$pad"; exit 1; }
+    sync
+  done
+  rm -f "$pad"
+  mkdir -p "${made%/*}" && printf '%s\n%s\n' "$SWAP_FILE" "$newsub" > "$made"
+  log "made $SWAP_FILE ($SWAP_SIZE_GIB GiB)"
+fi
+
+if encrypted "$(block_device /)" && ! encrypted "$(block_device "$SWAP_FILE")"; then
+  log "the root is encrypted and $SWAP_FILE is not: the image (all of memory, the disk keys too) would be written in the clear; no hibernation"
+  withdraw_resume
+  exit 0
+fi
+
+swaps=$(swapon --show=NAME --noheadings)
+if ! grep -qxF "$SWAP_FILE" <<<"$swaps"; then
+  # No priority given: the kernel's automatic ones are below every explicit one, so a zram swap (which sets
+  # one) takes everyday paging first and leaves this file free for the image. A file that still holds an image (a boot that did not resume it) is made a plain swap again: this boot
+  # already mounted the file systems the image remembers, so it can never be resumed safely.
+  swapon "$SWAP_FILE" 2>/dev/null || { mkswap -p "$page" "$SWAP_FILE" >/dev/null && swapon "$SWAP_FILE"; } || exit 1
+fi
+
+phys=$(physical_start "$SWAP_FILE")
+[[ -n $phys ]] || { log "btrfs inspect-internal map-swapfile failed on $SWAP_FILE"; exit 1; }
+(( phys % page == 0 )) || { log "$SWAP_FILE starts $((phys % page)) bytes into a page: delete it and start this unit again"; exit 1; }
+offset=$(( phys / page ))
+device=$(block_device "$SWAP_FILE")
+uuid=$(findmnt -n -o UUID -T "$SWAP_FILE")
+devno=$(mountpoint -x "$device" 2>/dev/null) || { log "no block device for $SWAP_FILE ($device)"; exit 1; }
+[[ -n $uuid ]] || { log "no file system UUID for $SWAP_FILE"; exit 1; }
+
+want="GRUB_CMDLINE_LINUX=\"\${GRUB_CMDLINE_LINUX:+\$GRUB_CMDLINE_LINUX }resume=UUID=$uuid resume_offset=$offset\""
+words=("resume=UUID=$uuid" "resume_offset=$offset")
+old=""
+[[ -f $dropin ]] && old=$(cat "$dropin")
+if [[ "$(grep -v '^#' "$dropin" 2>/dev/null)" != "$want" ]] || ! boot_carries "${words[@]}"; then
+  mkdir -p "${dropin%/*}"
+  printf '# Written by aurora-hibernate-setup: the swap file hibernation writes its image to.\n%s\n' "$want" > "$dropin.new" &&
+    mv -f "$dropin.new" "$dropin" || { rm -f "$dropin.new"; log "could not write $dropin"; withdraw_resume; exit 1; }
+  log "kernel command line: ${words[*]}"
+  if [[ -z $(managed_config) ]] && ! boot_carries "${words[@]}"; then
+    # Not a boot loader this package refreshes: whoever writes its command line has to add the words.
+    withdraw_resume
+    log "no Limine menu or GRUB configuration of Aurora's boots this Mac: add ${words[*]} to its kernel command line; no hibernation until a boot carries them"
+    exit 0
+  fi
+  if ! refresh_boot_loader || ! boot_carries "${words[@]}"; then
+    # The next boot would not find the image: put the old drop-in back and offer no hibernation.
+    if [[ -n $old ]]; then printf '%s\n' "$old" > "$dropin"; else rm -f "$dropin"; fi
+    refresh_boot_loader
+    withdraw_resume
+    log "the boot loader did not take resume=: no hibernation this boot"
+    exit 1
+  fi
+fi
+
+# The swap is on, so the kernel finds no image behind this (it refuses a swap area in use).
+echo "$offset" > "$power/resume_offset" && echo "$devno" > "$power/resume" || exit 1
+log "resume from $device ($devno) at page $offset"
+exit 0
