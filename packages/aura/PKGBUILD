@@ -8,7 +8,7 @@ groups=('aurora-platform-apple-silicon')
 url='https://github.com/aurora-silicon/aura'
 license=('MIT' 'GPL-2.0-only')
 _commit=4dbe902be7f3acf7f17b06449001354798955908
-_stage1_commit=faaeed17ca249a81b1a377b64afef770c19c7b6b
+_stage1_commit=4dbe902be7f3acf7f17b06449001354798955908
 # 1 once the pinned source has no monitor (aura#77); prepare() checks it. Such an
 # aura moves the kernel into the CTXR window, so it requires a kernel built with
 # CONFIG_ARM64_CTXR_EXECMEM, which linux-aurora provides as aurora-ctxr-execmem.
@@ -67,6 +67,7 @@ build() {
     python3 -c 'import os, sys; sys.path.insert(0, "tools"); import secboot_sign; sys.stdout.buffer.write(secboot_sign.pubkey(os.urandom(32)))' > "$srcdir/stage1/nobody.pub"
     make -j"${OMARCHY_BUILD_JOBS:-10}" RELEASE=1 CHAINLOADING=1 USE_CLANG=1 BUILTIN_LOGO=aurora SECBOOT=audit SECBOOT_FLAVOUR=secure SECBOOT_PUBKEY="$srcdir/stage1/nobody.pub"
     install -Dm644 build/aura.bin "$srcdir/stage1/aura-secure-raw.bin"
+    install -Dm644 build/aura-boot.macho "$srcdir/stage1/aura-secure-boot.macho"
   )
   make clean
   make -j"${OMARCHY_BUILD_JOBS:-10}" RELEASE=1 CHAINLOADING=1 ESP_STAGE2=1 USE_CLANG=1 BUILTIN_LOGO=aurora
@@ -90,6 +91,7 @@ package() {
   install -Dm644 stage1/aura-boot.macho "$pkgdir/usr/share/aura/stage1/aura-boot.macho"
   install -Dm644 stage1/aura.macho "$pkgdir/usr/share/aura/stage1/aura.macho"
   install -Dm644 stage1/aura-secure-raw.bin "$pkgdir/usr/share/aura/stage1/aura-secure-raw.bin"
+  install -Dm644 stage1/aura-secure-boot.macho "$pkgdir/usr/share/aura/stage1/aura-secure-boot.macho"
   # aura's own Stage 1 and signing tools, for aurora-secboot stage1 build and stage2 sign.
   local tool
   for tool in fill_stage1_config.py secboot_sign.py macho_boot_object.py; do

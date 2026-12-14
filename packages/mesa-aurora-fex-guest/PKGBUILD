@@ -1,14 +1,14 @@
 # x86 payload for the aarch64 FEX host. CI builds this recipe on x86_64 Arch.
 pkgname=mesa-aurora-fex-guest
 epoch=1
-pkgver=27.0.0_devel.202612140148.da562242e26
+pkgver=27.0.0_devel.202612140318.b5b114b3527
 pkgrel=1
 pkgdesc='Aurora Mesa x86_64 and i686 graphics layer for the FEX guest'
 arch=('any')
 url='https://github.com/aurora-silicon/mesa'
 license=('MIT')
-_commit=da562242e263de919633b43b0c5cc498eae302d0
-_sha256=44d542eb52aad04f2e59e4bcfbcabcc264105765185159bdf46474824d36869b
+_commit=b5b114b35275e6d2a5770030d5ddb827425fa5d2
+_sha256=7ef5c91a328a840bce123bb60056d93de876399e765cb029bebbcbadc9cff9a4
 makedepends=('meson' 'ninja' 'gcc-libs' 'gcc' 'lib32-gcc-libs' 'lib32-glibc' 'clang' 'llvm' 'libclc'
              'spirv-llvm-translator' 'spirv-tools' 'glslang' 'rust' 'rust-bindgen' 'cbindgen'
              'python-mako' 'python-yaml' 'python-packaging' 'python-ply' 'python-pycparser'
@@ -24,10 +24,12 @@ source=("mesa-$_commit.tar.gz::https://codeload.github.com/aurora-silicon/mesa/t
         aurora-fex-mesa.service
         60-aurora-fex-mesa-upgrade.hook
         0001-radv-amdgpu-pad-page-cpu-page-size.patch
+        0002-asahi-test-cxx-designator-order.patch
         graphics_provider.json)
-sha256sums=('44d542eb52aad04f2e59e4bcfbcabcc264105765185159bdf46474824d36869b' 'bb5094ed9c5377aae62925f57c7f3c3f75bd3d64b2cd70647277398bc4aa19f3'
+sha256sums=('7ef5c91a328a840bce123bb60056d93de876399e765cb029bebbcbadc9cff9a4' 'bb5094ed9c5377aae62925f57c7f3c3f75bd3d64b2cd70647277398bc4aa19f3'
             'acd1e005a05bd8e229300a846863b6fcb3c29f389d66d9c8b903cb5d70913503'
             'ab3635d3d82eff51be6672baeec62c5f870f8f58e5d82fe473ad79ccc3312f03'
+            'b733da16dd52813a0db6fe9ecc4dff85d73f550bd5735b61f73377fa5d6ab216'
             'ee9a8cdc6c19a194246c4e8695245ec84a72d85e5c907278a9c82a73cc44c8e7')
 # The embedded x86 layer is not linked against the host's libraries.
 options=('!strip' '!debug')
@@ -42,6 +44,7 @@ prepare() {
     sed -i 's/XML_MAJOR_VERSION == 2 && XML_MINOR_VERSION < 9$/XML_MAJOR_VERSION == 2/' "$file" || return 1
   done
   patch -d "mesa-$_commit" -Np1 -i "$srcdir/0001-radv-amdgpu-pad-page-cpu-page-size.patch"
+  patch -d "mesa-$_commit" -Np1 -i "$srcdir/0002-asahi-test-cxx-designator-order.patch"
 }
 build() {
   [[ $(uname -m) == x86_64 ]] || { echo 'Build the FEX guest layer on x86_64 Arch' >&2; return 1; }

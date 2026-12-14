@@ -1,14 +1,14 @@
 pkgbase=mesa-aurora
 pkgname=('mesa-aurora' 'vulkan-aurora' 'opencl-rusticl-aurora' 'vulkan-lavapipe-aurora')
 epoch=1
-pkgver=27.0.0_devel.202612140148.da562242e26
+pkgver=27.0.0_devel.202612140318.b5b114b3527
 pkgrel=1
 pkgdesc='Aurora Gallium, Vulkan and VA-API drivers for Apple Silicon and PCIe eGPUs'
 arch=('aarch64')
 groups=('aurora-platform-apple-silicon')
 url='https://github.com/aurora-silicon/mesa'
 license=('MIT')
-_commit=da562242e263de919633b43b0c5cc498eae302d0
+_commit=b5b114b35275e6d2a5770030d5ddb827425fa5d2
 # Matched to the DRM UAPI in aurora-silicon/linux main.
 # Native GL/Honeykrisp link neither LLVM nor SPIRV-Tools; software drivers
 # retain those runtimes in their separate packages. Arch Linux ARM moves both
@@ -24,6 +24,7 @@ makedepends=('git' 'meson' 'ninja' 'python-mako' 'python-yaml' 'python-packaging
              'lm_sensors' 'zlib' 'zstd' 'xcb-util-keysyms')
 source=("mesa::git+$url.git#commit=$_commit"
         0001-radv-amdgpu-pad-page-cpu-page-size.patch
+        0002-asahi-test-cxx-designator-order.patch
         "syn-2.0.87.tar.gz::https://static.crates.io/crates/syn/2.0.87/download"
         "quote-1.0.35.tar.gz::https://static.crates.io/crates/quote/1.0.35/download"
         "proc-macro2-1.0.86.tar.gz::https://static.crates.io/crates/proc-macro2/1.0.86/download"
@@ -34,6 +35,7 @@ noextract=(syn-2.0.87.tar.gz quote-1.0.35.tar.gz proc-macro2-1.0.86.tar.gz
            unicode-ident-1.0.12.tar.gz paste-1.0.14.tar.gz rustc-hash-2.1.1.tar.gz)
 sha256sums=('SKIP'
             'ab3635d3d82eff51be6672baeec62c5f870f8f58e5d82fe473ad79ccc3312f03'
+            'b733da16dd52813a0db6fe9ecc4dff85d73f550bd5735b61f73377fa5d6ab216'
             '25aa4ce346d03a6dcd68dd8b4010bcb74e54e62c90c573f394c46eae99aba32d'
             '291ec9ab5efd934aaf503a6466c5d5251535d108ee747472c3977cc5acc868ef'
             '5e719e8df665df0d1c8fbfd238015744736151d4445ec0836b8e628aae103b77'
@@ -56,6 +58,7 @@ _meson() {
 }
 prepare() {
   patch -d mesa -Np1 -i "$srcdir/0001-radv-amdgpu-pad-page-cpu-page-size.patch"
+  patch -d mesa -Np1 -i "$srcdir/0002-asahi-test-cxx-designator-order.patch"
   install -d mesa/subprojects/packagecache
   cp -f "$srcdir"/{syn-2.0.87,quote-1.0.35,proc-macro2-1.0.86,unicode-ident-1.0.12,paste-1.0.14,rustc-hash-2.1.1}.tar.gz \
     mesa/subprojects/packagecache/
