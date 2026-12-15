@@ -613,7 +613,8 @@ fi
         (self.bin / 'df').unlink()
         run([str(BOOT / 'aurora-limine-update'), '--no-clean'], self.env)
         self.assertIn('protocol: linux', self.menu.read_text())
-        self.assertIn('user4k=on', self.menu.read_text())
+        self.assertIn('plymouth.ignore-serial-consoles', self.menu.read_text())
+        self.assertNotIn('user4k=on', self.menu.read_text())
         self.assertEqual(self.raw.read_bytes(), b'upgraded')
 
     def test_failed_uki_write_after_reclaim_retains_previous_uki(self):
