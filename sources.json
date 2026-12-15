@@ -41,11 +41,11 @@
   },
   "speakerguardd-v2": {
     "repository": "https://github.com/aurora-silicon/speakerguardd",
-    "commit": "e64f21f41e55ba8e49d776087843c7ce6b6964b2",
+    "commit": "b7015fea25c384e78e22710c4ee3ccb3c456e52f",
     "version": "1.0.0-alpha.2",
-    "source_url": "https://codeload.github.com/aurora-silicon/speakerguardd/tar.gz/e64f21f41e55ba8e49d776087843c7ce6b6964b2",
-    "archive_root": "speakerguardd-e64f21f41e55ba8e49d776087843c7ce6b6964b2",
-    "sha256": "a9c31b7d484d7bcfac1b1c59d0fe11f439175633849df1e92165fd15a96f33ba"
+    "source_url": "https://codeload.github.com/aurora-silicon/speakerguardd/tar.gz/b7015fea25c384e78e22710c4ee3ccb3c456e52f",
+    "archive_root": "speakerguardd-b7015fea25c384e78e22710c4ee3ccb3c456e52f",
+    "sha256": "c2cd7199a0a107a924ce9c850a0c7c6b1ed5aaf0cf4244c8fe2e209221cfd419"
   },
   "aurora-camera-denoise": {
     "repository": "https://github.com/aurora-silicon/camera-denoise",
@@ -81,11 +81,11 @@
   },
   "aurora-audio": {
     "repository": "https://github.com/aurora-silicon/asahi-audio",
-    "commit": "5c213d0323b8fdc298e44f91ca46b512ec4a7b1d",
+    "commit": "cc604465f47da5bc26f68a642690d46f976c0c06",
     "version": "4.1",
-    "source_url": "https://codeload.github.com/aurora-silicon/asahi-audio/tar.gz/5c213d0323b8fdc298e44f91ca46b512ec4a7b1d",
-    "archive_root": "asahi-audio-5c213d0323b8fdc298e44f91ca46b512ec4a7b1d",
-    "sha256": "ac183de27bf6c6be88fc0e11cbf5a7f0d82925938b82170ec138fc035cedda1a"
+    "source_url": "https://codeload.github.com/aurora-silicon/asahi-audio/tar.gz/cc604465f47da5bc26f68a642690d46f976c0c06",
+    "archive_root": "asahi-audio-cc604465f47da5bc26f68a642690d46f976c0c06",
+    "sha256": "235c3582046c72cab244e7f63ba15f5d5a56deaef0d68ea0caf1ad2f08d22af2"
   },
   "aurora-bless": {
     "repository": "https://github.com/aurora-silicon/aurora-bless",
@@ -348,11 +348,11 @@
   },
   "aurora-speaker-upgrade": {
     "repository": "https://github.com/aurora-silicon/speakerguardd",
-    "commit": "e64f21f41e55ba8e49d776087843c7ce6b6964b2",
+    "commit": "b7015fea25c384e78e22710c4ee3ccb3c456e52f",
     "version": "0.1",
-    "source_url": "https://codeload.github.com/aurora-silicon/speakerguardd/tar.gz/e64f21f41e55ba8e49d776087843c7ce6b6964b2",
-    "archive_root": "speakerguardd-e64f21f41e55ba8e49d776087843c7ce6b6964b2",
-    "sha256": "a9c31b7d484d7bcfac1b1c59d0fe11f439175633849df1e92165fd15a96f33ba"
+    "source_url": "https://codeload.github.com/aurora-silicon/speakerguardd/tar.gz/b7015fea25c384e78e22710c4ee3ccb3c456e52f",
+    "archive_root": "speakerguardd-b7015fea25c384e78e22710c4ee3ccb3c456e52f",
+    "sha256": "c2cd7199a0a107a924ce9c850a0c7c6b1ed5aaf0cf4244c8fe2e209221cfd419"
   },
   "aurora-sep-luks": {
     "repository": "https://github.com/aurora-silicon/aurora-sep-userspace",
@@ -441,9 +441,9 @@
     },
     "redistribute_source": false,
     "corresponding_source": {
-      "archive_file": "aurora-proton-11.9-4-source.tar",
-      "source_url": "https://github.com/aurora-silicon/alarm-aurora/releases/download/source-cache/aurora-proton-11.9-4-source.tar",
-      "sha256": "4c6804d4884c0cda7bf658bfb41951597f70d331f09cdb2cdf1e11d1224b4a9f"
+      "archive_file": "aurora-proton-11.9-5-source.tar",
+      "source_url": "https://github.com/aurora-silicon/alarm-aurora/releases/download/source-cache/aurora-proton-11.9-5-source.tar",
+      "sha256": "059952f60049846b6d282bb4d022ff891eede6ed9b30e9898052cf3034fe30a7"
     }
   },
   "nvidia-open-aurora-dkms": {
