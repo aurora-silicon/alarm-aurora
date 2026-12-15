@@ -30,7 +30,8 @@ class ParityTests(unittest.TestCase):
         sources = json.loads((ROOT / 'sources.json').read_text())
         self.assertEqual(sources['mesa-aurora'], sources['mesa-aurora-fex-guest'])
         recipes = [(ROOT / 'packages' / name / 'PKGBUILD').read_text()
-                   for name in ('mesa-aurora', 'mesa-aurora-fex-guest', 'aurora-flatpak-gl')]
+                   for name in ('mesa-aurora', 'mesa-aurora-fex-guest', 'aurora-flatpak-gl',
+                                'aurora-flatpak-gl-x86_64')]
         for field in ('epoch', 'pkgver', 'pkgrel', '_commit'):
             values = [re.search(rf'^{field}=(.*)$', text, re.M)[1] for text in recipes]
             self.assertEqual(len(set(values)), 1, (field, values))
@@ -40,7 +41,7 @@ class ParityTests(unittest.TestCase):
     def test_local_source_checksums_are_current(self):
         # Parse through bash so source array ordering and variable expansion match makepkg.
         names = ('alsa-utils-aurora', 'aurora-audio', 'aurora-system-fixes',
-                 'aurora-flatpak-gl', 'mesa-aurora-fex-guest', 'linux-aurora')
+                 'aurora-flatpak-gl', 'aurora-flatpak-gl-x86_64', 'mesa-aurora-fex-guest', 'linux-aurora')
         for name in names:
             directory = ROOT / 'packages' / name
             result = subprocess.check_output(['bash', '-c',
@@ -156,6 +157,28 @@ EOF
         recipe = (directory / 'PKGBUILD').read_text()
         self.assertIn('install -Dm644 90-aurora-reboot-watchdog.conf '
                       '"$pkgdir/usr/lib/systemd/system.conf.d/90-aurora-reboot-watchdog.conf"', recipe)
+
+    def test_shutdown_timeouts_bounded(self):
+        # Bound system and user manager stop/abort/device timeouts for fast clean shutdowns.
+        directory = ROOT / 'packages' / 'aurora-system-fixes'
+        sys_conf = (directory / '90-aurora-shutdown-timeouts.conf').read_text()
+        user_conf = (directory / '90-aurora-user-shutdown-timeouts.conf').read_text()
+        self.assertIn('[Manager]', sys_conf.splitlines())
+        self.assertIn('[Manager]', user_conf.splitlines())
+        self.assertEqual(dict(re.findall(r'(?m)^(Default\w+Sec)=(\S+)$', sys_conf)), {
+            'DefaultTimeoutStopSec': '15s',
+            'DefaultTimeoutAbortSec': '10s',
+            'DefaultDeviceTimeoutSec': '30s',
+        })
+        self.assertEqual(dict(re.findall(r'(?m)^(Default\w+Sec)=(\S+)$', user_conf)), {
+            'DefaultTimeoutStopSec': '10s',
+            'DefaultTimeoutAbortSec': '5s',
+        })
+        recipe = (directory / 'PKGBUILD').read_text()
+        self.assertIn('install -Dm644 90-aurora-shutdown-timeouts.conf '
+                      '"$pkgdir/usr/lib/systemd/system.conf.d/90-aurora-shutdown-timeouts.conf"', recipe)
+        self.assertIn('install -Dm644 90-aurora-user-shutdown-timeouts.conf '
+                      '"$pkgdir/usr/lib/systemd/user.conf.d/90-aurora-shutdown-timeouts.conf"', recipe)
 
     def test_oomd_protects_compositor_from_app_slice_memory_hogs(self):
         # Match Fedora's oomd thresholds (80%/20s) without MemoryHigh=, protect
