@@ -8,11 +8,17 @@ fork first, so the package is pinned to its commits. It installs:
 ```text
 /usr/lib/dri/v4l2_request_drv_video.so
 /usr/lib/dri/aurora_drv_video.so -> v4l2_request_drv_video.so
+/usr/lib/dri/aurora-agx_drv_video.so -> v4l2_request_drv_video.so
 ```
 
-The alias matches Aurora's render-node driver name (`aurora`), so libva's
+The aliases match Aurora's render-node driver names (`aurora` for `drm/asahi`
+and `aurora-agx` for `drm/aurora`), so libva's
 normal discovery selects the driver. No global `LIBVA_DRIVER_NAME`, browser
 preference, firmware, permission change, or sandbox exception is installed.
+The package also ships `/usr/lib/environment.d/60-aurora-vaapi.conf` and
+`/etc/profile.d/aurora-vaapi.sh` setting `GST_VA_ALL_DRIVERS=1` (preserving any
+explicit user value) so GStreamer's `gst-plugin-va` accepts the `v4l2_request`
+driver alongside Intel/AMD/NVIDIA drivers.
 
 Validate the installed package with `env -u LIBVA_DRIVER_NAME vainfo --display
 drm`, then compare `ffmpeg -hwaccel vaapi` frame MD5 output with software for

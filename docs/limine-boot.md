@@ -24,12 +24,11 @@ ESP/EFI/BOOT/BOOTAA64.EFI                    U-Boot's loader slot: GRUB, then Li
 ESP/EFI/grub/grubaa64.efi                    GRUB once switched, chainloaded from Limine's menu
 ```
 
-Each installed kernel (`/usr/lib/modules/*/pkgbase` with its `/boot` files) gets a `protocol: linux` entry
-with `path` and `module_path` on `boot():`. The stock `linux-aurora` kernel comes first within each protocol.
-Leave out `dtb_path` so the kernel takes the devicetree Aura and U-Boot hand over with its runtime fixups.
-A DTB loaded from a file lacks those fixups and can leave the display black, as seen on J413.
-Migrated systems also have a final `GRUB (previous boot menu)` entry.
-New images install Limine directly with state `native` and no GRUB entry.
+One default boot format per installed kernel (`/usr/lib/modules/*/pkgbase` with its `/boot` files), `linux-aurora` first and
+the default. A raw kernel entry is `protocol: linux` with `path` and `module_path` on `boot():`, and **no `dtb_path`**:
+the kernel takes the devicetree Aura and U-Boot hand over, with its runtime fixups. A DTB loaded from a file
+lacks them (J413: black screen). Migrated systems also keep a final `GRUB (previous boot menu)` entry (`protocol: efi`);
+new images install Limine directly with state `native` and no GRUB entry.
 
 ### Macs with a CTXR exec window
 
@@ -44,14 +43,25 @@ allocates. Limine's `protocol: linux` loads the kernel itself, outside the windo
 On such a Mac each kernel is also a UKI, `Aurora/limine/<pkgbase>/linux.efi`: systemd's stub
 (`linuxaa64.efi.stub`) with `.osrel`, `.uname`, `.cmdline` (the line above), `.linux` and `.initrd` added by
 `objcopy` as mkinitcpio does without ukify, and no `.dtb`, so the kernel still takes the handed-over devicetree.
-Its `<name> (<pkgbase>, UKI)` entries use `protocol: efi` and come first. The first is the default.
-The `protocol: linux` entries follow as fallbacks. On an installed Mac without a CTXR window,
-the updater keeps the Linux entries and removes any old `linux.efi`.
+Its `<name> (<pkgbase>, UKI)` entries, `protocol: efi`, come first. The first is the default.
+Generic images and migrations keep the raw entries and copies too. Without a devicetree to read, an image
+builder assumes a monitor-free aura may need UKIs. During image creation and finalization, `scripts/build-image`
+tells both the Stage 2 updater and Limine to ignore the builder's devicetree; when the image contains
+`/usr/share/aura/monitor-free`, the final ESP check requires the first and default entry to load
+`Aurora/limine/linux-aurora/linux.efi` via EFI. On an installed system a refresh with a live
+`/chosen/aurora,ctxr-exec-window` property keeps just the UKIs for the kernels. The saved GRUB entry
+stays available on migrated installations. Without UKI support the updater retains the raw entries and
+removes any old `linux.efi` after publishing the menu.
 
-An installer image can boot on a different Mac from the one that built it. During image creation
-and finalization, `scripts/build-image` tells both the Stage 2 updater and Limine to ignore the
-builder's devicetree. When the image contains `/usr/share/aura/monitor-free`, the final ESP check
-requires the first and default entry to load `Aurora/limine/linux-aurora/linux.efi` via EFI.
+A live UKI-only refresh checks the kernel package's modules directory as well as its boot files.
+If an installed kernel has a missing or empty kernel image or initramfs, the updater stops before
+changing the menu or any existing UKI. This protects fallback entries during a partial rebuild.
+
+If a replacement UKI cannot be staged alongside its predecessor, the updater first checks that its
+existing menu already points to a nonempty UKI for every remaining kernel. It publishes and flushes the
+shorter menu before removing redundant copies and files for uninstalled kernels. It measures free space
+again before staging anything. If there is still too little room the update fails and the previous UKIs
+remain. Check that the booted kernel and installed modules match before relying on that installation.
 
 The command line comes from the inputs grub-mkconfig reads (`aurora-limine-cmdline`, the same logic as
 omarchy-aurora's `limine-cmdline`): `root=UUID=` and the subvolume from fstab's `/` row, `rw`, one `rootflags=`,
@@ -97,6 +107,16 @@ drop-ins. It is named to run after `90-mkinitcpio-install` and the `95-*` hooks 
 It refreshes Limine's binary where it lives, the changed kernel copies (after checking the ESP has room), and
 `limine.conf`, and removes copies of kernels that are gone. The updater also runs on native Limine
 installs. It does nothing on GRUB installs without a Limine state file.
+
+To check the result without writing anything, run `sudo aurora-limine-check` after the first boot and after
+updates. It reads `limine.conf` and checks that `default_entry` names the entry `aurora-limine-update`
+puts first (linux-aurora, as a UKI under a CTXR window), that its file on the ESP is there and not empty,
+and that the UKI's `.linux`, `.initrd`, `.uname` and `.cmdline` are the installed `/boot` kernel and
+initramfs, that kernel's release and the current command line. For a `protocol: linux` entry it compares
+the copies instead. It also checks that `/boot`'s kernel is its release's `vmlinuz` and that Limine's
+binary in U-Boot's slot is the installed one, and reports a pending one-shot and a reboot that would change
+the running kernel. Exit 0 means every check passed, 1 that one failed. An install that does not use
+Aurora's Limine is skipped with exit 0; `--require` makes that a failure.
 
 ## One-shot boots
 
