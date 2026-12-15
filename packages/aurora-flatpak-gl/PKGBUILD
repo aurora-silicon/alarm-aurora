@@ -2,7 +2,7 @@ pkgname=aurora-flatpak-gl
 epoch=1
 pkgver=27.0.0_devel.202612150338.e3d005e4749
 pkgrel=2
-pkgdesc='Aurora Mesa Flatpak GL extension for Freedesktop 25.08 and 26.08 (aarch64, and x86_64 apps under FEX)'
+pkgdesc='Aurora Mesa Flatpak GL extension for Freedesktop 25.08 and 26.08 (aarch64; x86_64 apps under FEX with aurora-flatpak-gl-x86_64)'
 arch=('aarch64')
 url='https://github.com/aurora-silicon/alarm-aurora'
 license=('MIT')
@@ -22,9 +22,9 @@ sha256sums=('2edcbcbc7f17bcafb04c554333ead98531bb76ed1994d5d35f7d1df89f0d010a'
             '32cf9c71aef5f13664369f299a2872835302410fd1a03ddca2a13a87879357b3'
             'e193fb70d360d81729615a18e9eb08dd715839f78767d82fde218727b1ca49f2'
             '2536436f3dce9d1e42277432c6c55295d3dae7b28388f4a919824806044a220d'
-            'be2aa642638c5159567ca2f3ef10c7af33955904918623caf124174bfc66b7d2'
+            'cc2274f767e8f15413b553e08ec16beb9e1be1069102b6e9d1711caa2c0e7d0e'
             'da14ca864bda4cb8f1e7b10f8f2b08527fb5761b89ed848b336a284ea53843c7'
-            'd2aa7cec780195b1c5791f5d3f2592c4ecd853e5bec14e7b8768e43eab76642c'
+            '744d82273dd097a72238ce1700822a4deb27465eb623acdbd535e439cd30a310'
             '811207d92b81da5b5e97cdfa52542769d8783325da5b422262ccecfa2d23c5a9'
             'cb1b6a741e678e70d7091cf44924be4f0cfe394e4679594bcffb85c0d7a8dca3'
             '9e4c24f1a3481f0110e5c0bb49d4cb948ce737ce17155b7e4f4b59edacc3f6a5'
@@ -72,10 +72,15 @@ package() {
   install -Dm644 aurora-flatpak-gl.sh "$pkgdir/etc/profile.d/aurora-flatpak-gl.sh"
   install -d "$pkgdir/usr/share/aurora-flatpak-gl"
   cp -a "$srcdir/repo" "$pkgdir/usr/share/aurora-flatpak-gl/repo"
-  # enable also exports and installs the x86_64 extension, so x86_64 apps
-  # find the files the override lists for their architecture; the hook does
-  # it again when the trees or the FEX bundle change.
-  depends+=("aurora-flatpak-gl-x86_64=$epoch:$pkgver-$pkgrel" 'aurora-userpages')
+  # With aurora-flatpak-gl-x86_64 installed, enable also exports and installs
+  # the x86_64 extension, so x86_64 apps find the files the override lists for
+  # their architecture; the hook does it again when the trees or the FEX
+  # bundle change. Without it, enable sets up the aarch64 extension alone, and
+  # without userpages the x86_64 entry wrapper does nothing. Neither is needed
+  # for aarch64 apps, so neither is a dependency: the x86_64 package is built
+  # on x86_64 and pulls in fex-emu.
+  optdepends+=('aurora-flatpak-gl-x86_64: GL for x86_64 Flatpak apps under FEX'
+               'aurora-userpages: start x86_64 Flatpak apps in a 4 KiB page tree')
   install -Dm644 70-aurora-flatpak-gl-x86_64.hook "$pkgdir/usr/share/libalpm/hooks/70-aurora-flatpak-gl-x86_64.hook"
   # Stopgap until FEX starts itself in a 4 KiB page tree: x86_64 app entries
   # start their app through userpages 4k. Wanted by paths.target from the
