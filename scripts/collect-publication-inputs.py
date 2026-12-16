@@ -18,9 +18,14 @@ SHARED = ('.github/workflows/packages.yml',
           'scripts/ci-build-package',
           'scripts/ci-build-alarm-container',
           'scripts/fetch-base.py', 'images/base.json', 'keys/archlinuxarm-build-system.asc')
-# packages.yml runs this builder only for the multilib guest. Keep the
-# workflow itself shared, so a change to that routing invalidates every job.
+# packages.yml runs these builders only for their respective x86_64 recipes.
+# Keep the workflow itself shared, so a change to that routing invalidates every job.
 GUEST_INPUTS = ('scripts/ci-build-fex-guest', 'scripts/check-fex-guest-payload.py')
+FLATPAK_GL_X86_INPUTS = ('scripts/ci-build-flatpak-gl-x86_64',)
+RECIPE_INPUTS = {
+    'mesa-aurora-fex-guest': GUEST_INPUTS,
+    'aurora-flatpak-gl-x86_64': FLATPAK_GL_X86_INPUTS,
+}
 BUILDER_SCRIPT = 'scripts/ci-build-package'
 # Guarded blocks in scripts/ci-build-package that only run when a recipe tree
 # provides the named relative path. A change limited to such a block cannot
@@ -41,7 +46,7 @@ def git(root, *args):
     return subprocess.check_output(['git', '-C', str(root), *args], text=True).strip()
 
 
-def eligible_recipes(root, metadata, repository):
+def eligible_recipes(root, metadata, repository, allow_tooling_drift=False):
     commit = metadata.get('head_sha', '')
     if (metadata.get('conclusion') != 'success'
             or metadata.get('head_repository', {}).get('full_name') != repository
@@ -53,12 +58,13 @@ def eligible_recipes(root, metadata, repository):
     if subprocess.run(['git', '-C', str(root), 'merge-base', '--is-ancestor', commit, 'HEAD']).returncode:
         raise ValueError('Build source is not merged into the publisher')
     builder_changed = False
-    for path in SHARED:
-        if path == BUILDER_SCRIPT:
-            if git(root, 'ls-tree', commit, '--', path) != git(root, 'ls-tree', 'HEAD', '--', path):
-                builder_changed = True
-        elif git(root, 'rev-parse', f'{commit}:{path}') != git(root, 'rev-parse', f'HEAD:{path}'):
-            raise ValueError(f'Build tooling changed: {path}')
+    if not allow_tooling_drift:
+        for path in SHARED:
+            if path == BUILDER_SCRIPT:
+                if git(root, 'ls-tree', commit, '--', path) != git(root, 'ls-tree', 'HEAD', '--', path):
+                    builder_changed = True
+            elif git(root, 'rev-parse', f'{commit}:{path}') != git(root, 'rev-parse', f'HEAD:{path}'):
+                raise ValueError(f'Build tooling changed: {path}')
     commit_builder = head_builder = None
     affected_by_block = {}
     if builder_changed:
@@ -99,15 +105,16 @@ def eligible_recipes(root, metadata, repository):
                     effective_head = pattern.sub('', effective_head)
             if effective_commit != effective_head:
                 continue
-        if name == 'mesa-aurora-fex-guest':
+        if name in RECIPE_INPUTS:
             # Compare modes as well as blob IDs. Missing helpers cannot qualify.
-            inputs = git(root, 'ls-tree', 'HEAD', '--', *GUEST_INPUTS)
-            if (len(inputs.splitlines()) != len(GUEST_INPUTS)
+            recipe_inputs = RECIPE_INPUTS[name]
+            inputs = git(root, 'ls-tree', 'HEAD', '--', *recipe_inputs)
+            if (len(inputs.splitlines()) != len(recipe_inputs)
                     or not all(row.startswith(('100644 blob ', '100755 blob ')) for row in inputs.splitlines())
-                    or inputs != git(root, 'ls-tree', commit, '--', *GUEST_INPUTS)):
+                    or inputs != git(root, 'ls-tree', commit, '--', *recipe_inputs)):
                 continue
         key = {'linux-aurora': 'kernel-aurora', 'alsa-utils-aurora': 'alsa-utils',
-               'aurora-flatpak-gl': 'mesa-aurora'}.get(name, name)
+               'aurora-flatpak-gl': 'mesa-aurora', 'aurora-flatpak-gl-x86_64': 'mesa-aurora'}.get(name, name)
         if subprocess.run(['git', '-C', str(root), 'cat-file', '-e', f'{commit}:packages/{name}'],
                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode:
             continue
@@ -225,7 +232,7 @@ def collect_plan(root, plan, repository, output, base_dir=None, require_attestat
             metadata = {'conclusion': 'success', 'head_repository': {'full_name': repository},
                         'path': '.github/workflows/packages.yml', 'event': 'workflow_dispatch',
                         'head_sha': item['head_sha'], 'head_branch': 'main'}
-            if name not in eligible_recipes(root, metadata, repository):
+            if name not in eligible_recipes(root, metadata, repository, allow_tooling_drift=True):
                 raise ValueError(f'{name}: the snapshot build no longer matches the recipe')
             invocations = {}
             carried_gcp = item.get('gcp_provenance')

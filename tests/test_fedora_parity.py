@@ -30,7 +30,8 @@ class ParityTests(unittest.TestCase):
         sources = json.loads((ROOT / 'sources.json').read_text())
         self.assertEqual(sources['mesa-aurora'], sources['mesa-aurora-fex-guest'])
         recipes = [(ROOT / 'packages' / name / 'PKGBUILD').read_text()
-                   for name in ('mesa-aurora', 'mesa-aurora-fex-guest', 'aurora-flatpak-gl')]
+                   for name in ('mesa-aurora', 'mesa-aurora-fex-guest', 'aurora-flatpak-gl',
+                                'aurora-flatpak-gl-x86_64')]
         for field in ('epoch', 'pkgver', 'pkgrel', '_commit'):
             values = [re.search(rf'^{field}=(.*)$', text, re.M)[1] for text in recipes]
             self.assertEqual(len(set(values)), 1, (field, values))
@@ -40,7 +41,7 @@ class ParityTests(unittest.TestCase):
     def test_local_source_checksums_are_current(self):
         # Parse through bash so source array ordering and variable expansion match makepkg.
         names = ('alsa-utils-aurora', 'aurora-audio', 'aurora-system-fixes',
-                 'aurora-flatpak-gl', 'mesa-aurora-fex-guest', 'linux-aurora')
+                 'aurora-flatpak-gl', 'aurora-flatpak-gl-x86_64', 'mesa-aurora-fex-guest', 'linux-aurora')
         for name in names:
             directory = ROOT / 'packages' / name
             result = subprocess.check_output(['bash', '-c',
@@ -51,6 +52,17 @@ class ParityTests(unittest.TestCase):
                 if '://' not in source:
                     with self.subTest(package=name, source=source):
                         self.assertEqual(hashlib.sha256((directory / source).read_bytes()).hexdigest(), digest)
+
+    def test_mutter_leaves_the_render_only_gpu_card_alone(self):
+        # Match both drm/asahi platform drivers and drm/aurora (drm_aurora).
+        directory = ROOT / 'packages' / 'aurora-system-fixes'
+        rules = [l for l in (directory / '62-aurora-gpu-render-only.rules').read_text().splitlines()
+                 if l and not l.startswith('#')]
+        self.assertEqual(rules, ['SUBSYSTEM=="drm", KERNEL=="card[0-9]*", '
+                                 'DRIVERS=="aurora|aurora-g15|aurora-g16|aurora-g18|drm_aurora", '
+                                 'TAG+="mutter-device-ignore"'])
+        pkgbuild = (directory / 'PKGBUILD').read_text()
+        self.assertIn('"$pkgdir/usr/lib/udev/rules.d/62-aurora-gpu-render-only.rules"', pkgbuild)
 
     def test_host_clicks_only_where_an_actuator_is(self):
         # Same rule as Fedora's aurora-platform: macOS plays every click from
@@ -156,6 +168,17 @@ EOF
         recipe = (directory / 'PKGBUILD').read_text()
         self.assertIn('install -Dm644 90-aurora-reboot-watchdog.conf '
                       '"$pkgdir/usr/lib/systemd/system.conf.d/90-aurora-reboot-watchdog.conf"', recipe)
+
+    def test_mount_ratelimit_burst_avoids_early_boot_stall(self):
+        # Match Fedora's aurora-platform drop-in: raise systemd's 5/s
+        # mount-monitor-dispatch burst to 50 so early boot mounts do not stall.
+        directory = ROOT / 'packages' / 'aurora-system-fixes'
+        conf = (directory / '90-aurora-mount-ratelimit.conf').read_text()
+        self.assertIn('[Manager]', conf.splitlines())
+        self.assertIn('ManagerEnvironment=SYSTEMD_DEFAULT_MOUNT_RATE_LIMIT_BURST=50', conf.splitlines())
+        recipe = (directory / 'PKGBUILD').read_text()
+        self.assertIn('install -Dm644 90-aurora-mount-ratelimit.conf '
+                      '"$pkgdir/usr/lib/systemd/system.conf.d/90-aurora-mount-ratelimit.conf"', recipe)
 
     def test_shutdown_timeouts_bounded(self):
         # Bound system and user manager stop/abort/device timeouts for fast clean shutdowns.
