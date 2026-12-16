@@ -488,6 +488,86 @@ class Update:
                     values[match[1]] = match[3]
         return values
 
+    @staticmethod
+    def grub_line(line):
+        """Keep quotes and escapes on words so only bare syntax changes scope."""
+        # A word can join literal, escaped and quoted fragments. A comment
+        # starts at a word boundary. Never expand variables or execute commands.
+        token = re.compile(r"""(?:[^\s;'"\\]|\\.|'[^']*'|"(?:[^"\\]|\\.)*")+|;""")
+        words = []
+        pos = 0
+        while pos < len(line):
+            if line[pos].isspace():
+                pos += 1
+                continue
+            if line[pos] == '#':
+                break
+            match = token.match(line, pos)
+            if not match:
+                # Unterminated quotes or a line continuation make scope unknown.
+                return None
+            words.append(match[0])
+            pos = match.end()
+        return line[:pos], words
+
+    @staticmethod
+    def custom_default(text):
+        """Read literal normal-boot defaults without running GRUB commands."""
+        value = None
+        blocks = []
+        for raw in text.splitlines():
+            parsed = Update.grub_line(raw)
+            if parsed is None:
+                break
+            line, words = parsed
+            if not blocks:
+                guard = re.fullmatch(
+                    r'\s*if\s+\[\s+-z\s+"\$\{boot_once\}"\s+\]\s*;\s*then\s+'
+                    r'set\s+default=(["\']?)([A-Za-z0-9._+~-]+)\1\s*;\s*fi\s*', line)
+                if guard:
+                    value = guard[2]
+                    continue
+                # Retain the existing multi-line normal-boot form.
+                if re.fullmatch(r'\s*if\s+\[\s+(?:-z\s+"\$\{boot_once\}"|'
+                                r'"\$\{boot_once\}"\s+!=\s+"true")\s+\]\s*;\s*then\s*', line):
+                    blocks.append('normal')
+                    continue
+            if not blocks or blocks == ['normal']:
+                literal = re.fullmatch(r'\s*set\s+default=(["\']?)([^"\'\s]+)\1\s*', line)
+                if literal and len(words) == 2 and '$' not in literal[2]:
+                    value = literal[2]
+                    continue
+
+            start = True
+            header = False
+            for word in words:
+                if word == ';':
+                    start = True
+                    header = False
+                elif word == '{' and (header or start):
+                    blocks.append('}')
+                    header = False
+                    start = True
+                elif start:
+                    if word in ('else', 'elif') and blocks == ['normal']:
+                        blocks[-1] = 'fi'
+                    if word in ('then', 'else', 'do'):
+                        continue
+                    if word == 'if':
+                        blocks.append('fi')
+                    elif word in ('for', 'while', 'until'):
+                        blocks.append('done')
+                    elif word in ('menuentry', 'submenu', 'function'):
+                        header = True
+                    elif word in ('fi', 'done', '}'):
+                        if not blocks:
+                            return value
+                        expected = blocks.pop()
+                        if word != ('fi' if expected == 'normal' else expected):
+                            return value
+                    start = False
+        return value
+
     def grub_default(self):
         """Return the GRUB default entry id and where it came from, or None.
 
@@ -497,11 +577,9 @@ class Update:
         for directory in ('/boot/grub2', '/boot/grub'):
             custom = self.path(directory + '/custom.cfg')
             if custom.is_file():
-                found = re.findall(r'^\s*set\s+default=(["\']?)([^"\'\s]+)\1\s*$',
-                                   custom.read_text(errors='replace'), re.M)
-                found = [value for _, value in found if '$' not in value]
-                if found:
-                    return found[-1], str(custom.relative_to(self.root))
+                value = self.custom_default(custom.read_text(errors='replace'))
+                if value is not None:
+                    return value, str(custom.relative_to(self.root))
         configured = self.shell_assignments(self.path('/etc/default/grub')).get('GRUB_DEFAULT', 'saved')
         if configured != 'saved':
             return (configured, 'GRUB_DEFAULT') if configured else None

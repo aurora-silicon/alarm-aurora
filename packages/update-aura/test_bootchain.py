@@ -232,6 +232,108 @@ class BootchainTests(unittest.TestCase):
         self.assertTrue(self.selected_blob().startswith(b'AURA' + default))
         self.assertEqual(os.readlink(self.link), 'dtb-7.3.0-aurora-fleet42')
 
+    def test_inline_scope_keeps_quoted_and_escaped_words(self):
+        guard = 'if [ -z "${boot_once}" ]; then set default=1; fi'
+        for data in ['";" fi', '";" "fi"', "';' 'fi'", r'\; fi', 'text";" "fi"',
+                     '"#"; echo "# fi"', '";" fi # end', '";" "fi" # "', '";" fi; echo x']:
+            with self.subTest(data=data):
+                text = f'set default=0\nif false; then\n echo {data}\n {guard}\nfi\n'
+                self.assertEqual(bootchain.Update.custom_default(text), '0')
+                self.assertEqual(bootchain.Update.custom_default(text + guard), '1')
+        for text in [guard + ' # answer', 'set default=1 # value',
+                     'if [ "${boot_once}" != "true" ]; then # normal\nset default=1\nfi']:
+            with self.subTest(text=text):
+                self.assertEqual(bootchain.Update.custom_default(text), '1')
+        for text in ['echo "unfinished', 'echo trailing\\']:
+            with self.subTest(text=text):
+                self.assertEqual(bootchain.Update.custom_default(f'set default=0\n{text}\n{guard}'), '0')
+
+    def test_inline_guard_comments_and_quoted_syntax(self):
+        self.kernel('7.3')
+        self.kernel('7.1')
+        update = bootchain.Update(self.root, self.env)
+        images = update.kernel_images()
+        for directory in ('grub', 'grub2'):
+            for config, expected in [
+                (b'if [ -z "${boot_once}" ]; then # ordinary boot\n'
+                 b'  set default="1"\nfi\n', '7.1'),
+                (b'set use_retained=no\nif [ "${use_retained}" = "yes" ]; then\n'
+                 b'  echo ";" "fi"\n'
+                 b'  if [ -z "${boot_once}" ]; then set default="1"; fi\nfi\n', '7.3'),
+            ]:
+                with self.subTest(directory=directory, config=config):
+                    cfg = self.put(f'/boot/{directory}/custom.cfg', b'set default=0\n' + config)
+                    selected = update.select_kernel(images, update.boot_menu(images))
+                    cfg.unlink()
+                    self.assertEqual(selected, expected)
+        self.unchanged()
+
+    def test_nested_inline_guard_cannot_override_normal_default(self):
+        self.kernel('7.3')
+        self.kernel('7.1')
+        update = bootchain.Update(self.root, self.env)
+        images = update.kernel_images()
+        for directory in ('grub', 'grub2'):
+            with self.subTest(directory=directory):
+                cfg = self.put(f'/boot/{directory}/custom.cfg',
+                               b'set default=0\nset use_retained=no\n'
+                               b'if [ "${use_retained}" = "yes" ]; then\n'
+                               b'  if [ -z "${boot_once}" ]; then set default="1"; fi\n'
+                               b'fi\n')
+                self.assertEqual(update.select_kernel(images, update.boot_menu(images)), '7.3')
+                cfg.unlink()
+        self.unchanged()
+
+    def test_inline_default_requires_top_level_scope(self):
+        guard = b'if [ -z "${boot_once}" ]; then set default=1; fi\n'
+        update = bootchain.Update(self.root, self.env)
+        for start, end in [
+            (b'if false; then', b'fi'),
+            (b'if true; then else', b'fi'),
+            (b'if [ "${boot_once}" != "true" ]; then', b'fi'),
+            (b'if false; then if false; then', b'fi; fi'),
+            (b'menuentry "Test" {', b'}'),
+            (b'function test_default {', b'}'),
+            (b'for disk in hd0; do', b'done'),
+        ]:
+            with self.subTest(start=start):
+                content = (b'set default=0\n' + start + b'\n'
+                           b'  echo "{" "else; fi; }" # fi\n' + guard + end + b'\n')
+                self.put('/boot/grub/custom.cfg', content)
+                self.assertEqual(update.grub_default()[0], '0')
+                self.put('/boot/grub/custom.cfg', content + guard)
+                self.assertEqual(update.grub_default()[0], '1')
+
+    def test_inline_normal_boot_default_selects_its_tree(self):
+        default = self.kernel('7.1', 5).read_bytes()
+        self.kernel('7.3', 1)
+        self.put('/etc/default/grub', b'GRUB_DEFAULT=0\n')
+        self.put('/boot/grub/custom.cfg',
+                 b'if [ -z "${boot_once}" ]; then set default="aurora-7.1"; fi\n')
+        self.apply()
+        self.assertTrue(self.selected_blob().startswith(b'AURA' + default))
+        self.assertEqual(os.readlink(self.link), 'dtb-7.1')
+
+    def test_inline_default_order_and_scope(self):
+        guard = b'if [ -z "${boot_once}" ]; then set default="aurora-7.1"; fi'
+        self.put('/etc/default/grub', b'GRUB_DEFAULT=0\n')
+        update = bootchain.Update(self.root, self.env)
+        for content, expected in [
+            (b'set default=older\n' + guard, 'aurora-7.1'),
+            (guard + b'\nset default=later', 'later'),
+            (guard.replace(b'-z', b'-n'), '0'),
+            (guard.replace(b'boot_once', b'other'), '0'),
+            (guard.replace(b'aurora-7.1', b'${next_entry}'), '0'),
+            (guard.replace(b'; fi', b'; echo extra; fi'), '0'),
+            (b'# ' + guard, '0'),
+            (b'if false; then\n  set default=1\nfi', '0'),
+            (b'if [ "${boot_once}" != "true" ]; then\n  set default=1\n'
+             b'else\n  set default=2\nfi', '1'),
+        ]:
+            with self.subTest(content=content):
+                self.put('/boot/grub2/custom.cfg', content + b'\n')
+                self.assertEqual(update.grub_default()[0], expected)
+
     def test_unknown_default_falls_back_to_newest(self):
         self.kernel('7.1', 1)
         newest = self.kernel('7.3', 5).read_bytes()
