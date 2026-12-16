@@ -17,7 +17,7 @@ Limine reads only FAT, so the kernels it boots are copies on the ESP:
 ESP/limine.conf                              the menu, written by aurora-limine-update
 ESP/Aurora/limine/<pkgbase>/Image            copy of /boot/vmlinuz-<pkgbase>
 ESP/Aurora/limine/<pkgbase>/initramfs.img    copy of /boot/initramfs-<pkgbase>.img
-ESP/Aurora/limine/<pkgbase>/linux.efi        the two as a UKI, on a Mac with a CTXR exec window only
+ESP/Aurora/limine/<pkgbase>/linux.efi        the two as a UKI for CTXR Macs and monitor-free images
 ESP/Aurora/limine/state                      pending, switched, or native (absent: not moved)
 ESP/EFI/limine/BOOTAA64.EFI                  Limine while the move is pending
 ESP/EFI/BOOT/BOOTAA64.EFI                    U-Boot's loader slot: GRUB, then Limine once switched
@@ -27,7 +27,8 @@ ESP/EFI/grub/grubaa64.efi                    GRUB once switched, chainloaded fro
 One default boot format per installed kernel (`/usr/lib/modules/*/pkgbase` with its `/boot` files), `linux-aurora` first and
 the default. A raw kernel entry is `protocol: linux` with `path` and `module_path` on `boot():`, and **no `dtb_path`**:
 the kernel takes the devicetree Aura and U-Boot hand over, with its runtime fixups. A DTB loaded from a file
-lacks them (J413: black screen). The last entry, `GRUB (previous boot menu)`, is `protocol: efi`.
+lacks them (J413: black screen). Migrated systems also keep a final `GRUB (previous boot menu)` entry (`protocol: efi`);
+new images install Limine directly with state `native` and no GRUB entry.
 
 ### Macs with a CTXR exec window
 
@@ -44,7 +45,10 @@ On such a Mac each kernel is also a UKI, `Aurora/limine/<pkgbase>/linux.efi`: sy
 `objcopy` as mkinitcpio does without ukify, and no `.dtb`, so the kernel still takes the handed-over devicetree.
 Its `<name> (<pkgbase>, UKI)` entries, `protocol: efi`, come first. The first is the default.
 Generic images and migrations keep the raw entries and copies too. Without a devicetree to read, an image
-builder assumes a monitor-free aura may need UKIs. On an installed system a refresh with a live
+builder assumes a monitor-free aura may need UKIs. During image creation and finalization, `scripts/build-image`
+tells both the Stage 2 updater and Limine to ignore the builder's devicetree; when the image contains
+`/usr/share/aura/monitor-free`, the final ESP check requires the first and default entry to load
+`Aurora/limine/linux-aurora/linux.efi` via EFI. On an installed system a refresh with a live
 `/chosen/aurora,ctxr-exec-window` property keeps just the UKIs for the kernels. The saved GRUB entry
 stays available on migrated installations. Without UKI support the updater retains the raw entries and
 removes any old `linux.efi` after publishing the menu.
@@ -101,8 +105,8 @@ ESP is mounted read-write.
 change to kernels, initramfs inputs (`usr/lib/initcpio`, firmware, modprobe.d, mkinitcpio config) or GRUB's
 drop-ins. It is named to run after `90-mkinitcpio-install` and the `95-*` hooks that rebuild the initramfs.
 It refreshes Limine's binary where it lives, the changed kernel copies (after checking the ESP has room), and
-`limine.conf`, and removes copies of kernels that are gone. On an install that has not run the migration it
-does nothing.
+`limine.conf`, and removes copies of kernels that are gone. The updater also runs on native Limine
+installs. It does nothing on GRUB installs without a Limine state file.
 
 To check the result without writing anything, run `sudo aurora-limine-check` after the first boot and after
 updates. It reads `limine.conf` and checks that `default_entry` names the entry `aurora-limine-update`
@@ -134,5 +138,4 @@ and its CRC unchanged, reads it back, and renames it over the original.
 ## Later
 
 - Automatic migration from the package once rows on more Macs pass; then GRUB is removed a release later.
-- Image builds that install Limine directly.
 - fedora-aurora and nixos-aurora get the same layout, each in its own PR.

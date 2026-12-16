@@ -8,7 +8,9 @@ filesystems the installer writes):
   locale     a UTF-8 default (/etc/locale.conf) that is actually generated
   terminal   desktops ship their terminal and its launcher
   wallpaper  GNOME's backgrounds and default picture; Plasma's wallpapers
-  boot       GRUB finds /boot by filesystem UUID on the startup disk only:
+  boot       Limine's menu names files on the ESP and defaults to the
+             stock UKI on monitor-free installer images.
+             GRUB finds /boot by filesystem UUID on the startup disk only:
              no partition number in the core, no lookup without a hint;
              every module, font, file and filesystem UUID its
              configurations name is in the image
@@ -1170,7 +1172,8 @@ def check_limine_boot(args):
     conf_file = esp / 'limine.conf'
     if not conf_file.is_file():
         return 'limine.conf is missing from the ESP'
-    entries, current = [], None
+    entries, settings = [], {}
+    current = settings
     for raw in conf_file.read_text(errors='replace').splitlines():
         line = raw.strip()
         if not line or line.startswith('#'):
@@ -1179,12 +1182,19 @@ def check_limine_boot(args):
             current = {'title': raw[1:].strip()}
             entries.append(current)
             continue
-        if current is not None and ':' in line:
+        if ':' in line:
             key, value = (part.strip() for part in line.split(':', 1))
             current[key] = value
     linux_entries = [entry for entry in entries if entry.get('protocol') == 'linux']
     if not linux_entries:
         return 'limine.conf has no protocol: linux boot entries'
+    if args.require_limine_uki:
+        # Limine's linux protocol can place the kernel outside the CTXR
+        # window. A fallback entry is fine, but it must not be the default.
+        if (settings.get('default_entry') != '1' or
+                entries[0].get('protocol') != 'efi' or
+                entries[0].get('path') != 'boot():/Aurora/limine/linux-aurora/linux.efi'):
+            return 'limine.conf must default to the linux-aurora UKI on a monitor-free image'
     efi_entries = [entry for entry in entries if entry.get('protocol') == 'efi']
     uki_entries = []
     non_uki_efi = []
@@ -1232,6 +1242,8 @@ def check_boot(args):
     esp, uuid = Path(args.esp), args.boot_uuid.lower()
     if args.grub_flavor == 'arch' and (esp / 'Aurora/limine/state').is_file():
         return check_limine_boot(args)
+    if args.require_limine_uki:
+        return 'monitor-free image is missing Aurora/limine/state'
     read = boot_reader(args)
     grub = 'grub2' if args.grub_flavor == 'fedora' else 'grub'
     if args.grub_flavor == 'fedora':
@@ -1303,6 +1315,8 @@ def main():
     parser.add_argument('--root', help='the finished image root')
     parser.add_argument('--system', help='NixOS: the system closure installed in the root')
     parser.add_argument('--esp', help='the EFI partition contents')
+    parser.add_argument('--require-limine-uki', action='store_true',
+                        help='require the stock UKI as the default for a monitor-free Arch image')
     parser.add_argument('--boot-dir', help='the /boot filesystem contents')
     parser.add_argument('--boot-image', help='the /boot filesystem image (ext4)')
     parser.add_argument('--boot-uuid', help='the /boot filesystem UUID')
@@ -1312,6 +1326,8 @@ def main():
     args = parser.parse_args()
     if not args.root and not args.esp:
         parser.error('nothing to check: give --root, --esp or both')
+    if args.require_limine_uki and (not args.esp or args.grub_flavor != 'arch'):
+        parser.error('--require-limine-uki needs an Arch ESP')
     if args.esp and not (args.boot_uuid and (args.boot_dir or args.boot_image)):
         parser.error('--esp needs --boot-uuid and --boot-dir or --boot-image')
     checks = []
