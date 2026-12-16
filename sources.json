@@ -54,11 +54,11 @@
   },
   "mesa-aurora": {
     "repository": "https://github.com/aurora-silicon/mesa",
-    "commit": "e3d005e4749b3336b3470c4c810d1fe2f87344bd",
+    "commit": "76276c815f2e96130959e3107e462049ce56afeb",
     "version": "27.0.0",
-    "source_url": "https://codeload.github.com/aurora-silicon/mesa/tar.gz/e3d005e4749b3336b3470c4c810d1fe2f87344bd",
-    "archive_root": "mesa-e3d005e4749b3336b3470c4c810d1fe2f87344bd",
-    "sha256": "c4bee6d04abe7c127fc03d38cf64f1fce0cde3c71670fc272a735ac6265f3592"
+    "source_url": "https://codeload.github.com/aurora-silicon/mesa/tar.gz/76276c815f2e96130959e3107e462049ce56afeb",
+    "archive_root": "mesa-76276c815f2e96130959e3107e462049ce56afeb",
+    "sha256": "4d18d248a8a15294312016cb9fddd3267221f98d77f77cb784f835ba55fe17d7"
   },
   "speakerguardd-v2": {
     "repository": "https://github.com/aurora-silicon/speakerguardd",
@@ -134,27 +134,27 @@
   },
   "aurora-firstboot": {
     "repository": "https://github.com/aurora-silicon/aurora-platform",
-    "commit": "4269c7008947456adc7b33a3e661cd04711bf5ef",
+    "commit": "0d7bb188f8818ce4d53e786d2b58d196804aa431",
     "version": "0.1.13",
-    "source_url": "https://codeload.github.com/aurora-silicon/aurora-platform/tar.gz/4269c7008947456adc7b33a3e661cd04711bf5ef",
-    "archive_root": "aurora-platform-4269c7008947456adc7b33a3e661cd04711bf5ef",
-    "sha256": "d75695c485dc1021a40d94c64b995bdd572240ab4f893ccd72c37fe5c90bab10"
+    "source_url": "https://codeload.github.com/aurora-silicon/aurora-platform/tar.gz/0d7bb188f8818ce4d53e786d2b58d196804aa431",
+    "archive_root": "aurora-platform-0d7bb188f8818ce4d53e786d2b58d196804aa431",
+    "sha256": "160f2e40cd1229abc1d578e20166355aad3ff3ae298e57c0b2d11aa3973cc127"
   },
   "aurora-cec": {
     "repository": "https://github.com/aurora-silicon/aurora-platform",
-    "commit": "f7123d2206302dcad092262823fc374973e72c84",
+    "commit": "0d7bb188f8818ce4d53e786d2b58d196804aa431",
     "version": "0.1.13",
-    "source_url": "https://codeload.github.com/aurora-silicon/aurora-platform/tar.gz/f7123d2206302dcad092262823fc374973e72c84",
-    "archive_root": "aurora-platform-f7123d2206302dcad092262823fc374973e72c84",
-    "sha256": "7d2af8a58578a7c6a85f36687729645d61079238788aa0264df16a646e3954f6"
+    "source_url": "https://codeload.github.com/aurora-silicon/aurora-platform/tar.gz/0d7bb188f8818ce4d53e786d2b58d196804aa431",
+    "archive_root": "aurora-platform-0d7bb188f8818ce4d53e786d2b58d196804aa431",
+    "sha256": "160f2e40cd1229abc1d578e20166355aad3ff3ae298e57c0b2d11aa3973cc127"
   },
   "libva-v4l2-request-avd": {
     "repository": "https://github.com/aurora-silicon/libva-v4l2_request",
-    "commit": "961df5dfeb9ebd7756106eb42edd12ebd584a5a2",
+    "commit": "5cd3823d06e758c7508498550951f3a8fe1641cf",
     "version": "1.3.r11",
-    "source_url": "https://codeload.github.com/aurora-silicon/libva-v4l2_request/tar.gz/961df5dfeb9ebd7756106eb42edd12ebd584a5a2",
-    "archive_root": "libva-v4l2_request-961df5dfeb9ebd7756106eb42edd12ebd584a5a2",
-    "sha256": "dc3ac255e02cb3d618708550f787571559d558e212c4fa3855bae9f088c3195d"
+    "source_url": "https://codeload.github.com/aurora-silicon/libva-v4l2_request/tar.gz/5cd3823d06e758c7508498550951f3a8fe1641cf",
+    "archive_root": "libva-v4l2_request-5cd3823d06e758c7508498550951f3a8fe1641cf",
+    "sha256": "0b22d145eb2d4c779664c48fa842924e78184c40620a251aefcfc91a8d87eb85"
   },
   "avd-fw": {
     "repository": "https://github.com/aurora-silicon/avd-fw",
@@ -182,11 +182,11 @@
   },
   "mesa-aurora-fex-guest": {
     "repository": "https://github.com/aurora-silicon/mesa",
-    "commit": "e3d005e4749b3336b3470c4c810d1fe2f87344bd",
+    "commit": "76276c815f2e96130959e3107e462049ce56afeb",
     "version": "27.0.0",
-    "source_url": "https://codeload.github.com/aurora-silicon/mesa/tar.gz/e3d005e4749b3336b3470c4c810d1fe2f87344bd",
-    "archive_root": "mesa-e3d005e4749b3336b3470c4c810d1fe2f87344bd",
-    "sha256": "c4bee6d04abe7c127fc03d38cf64f1fce0cde3c71670fc272a735ac6265f3592"
+    "source_url": "https://codeload.github.com/aurora-silicon/mesa/tar.gz/76276c815f2e96130959e3107e462049ce56afeb",
+    "archive_root": "mesa-76276c815f2e96130959e3107e462049ce56afeb",
+    "sha256": "4d18d248a8a15294312016cb9fddd3267221f98d77f77cb784f835ba55fe17d7"
   },
   "alsa-utils": {
     "repository": "https://github.com/alsa-project/alsa-utils",

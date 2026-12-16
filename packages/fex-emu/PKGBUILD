@@ -3,7 +3,7 @@
 pkgbase=fex-emu
 pkgname=(fex-emu fex-emu-steam)
 pkgver=2610.r202612142217.5c4878c2822
-pkgrel=2
+pkgrel=3
 pkgdesc='Fast usermode x86 and x86-64 emulator for ARM64 (Aurora build)'
 arch=('aarch64')
 url='https://github.com/aurora-silicon/fex'
