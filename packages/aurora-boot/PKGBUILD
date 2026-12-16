@@ -1,6 +1,6 @@
 pkgname=aurora-boot
 pkgver=20261018
-pkgrel=40
+pkgrel=42
 pkgdesc='Aurora Alarm boot integration'
 arch=('any')
 license=('MIT')
