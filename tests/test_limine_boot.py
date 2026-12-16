@@ -120,8 +120,7 @@ class Fixture(unittest.TestCase):
                           'GRUB_CMDLINE_LINUX="rootflags=subvol=root"\n'
                           'GRUB_CMDLINE_LINUX_DEFAULT="quiet loglevel=3 console=tty0"\n')
         dropins = r / 'etc/default/grub.d'
-        for f in (BOOT / '40-aurora-console.cfg', BOOT / '45-aurora-mte.cfg',
-                  ROOT / 'packages/linux-aurora/50-aurora-user4k.cfg'):
+        for f in (BOOT / '40-aurora-console.cfg', BOOT / '45-aurora-mte.cfg'):
             write(dropins / f.name, f.read_text())
         self.fstab = write(r / 'etc/fstab', f'# root\nUUID={UUID} / btrfs rw,noatime,compress=zstd:1,subvol=/root 0 0\n'
                            'UUID=ABCD-1234 /boot/efi vfat rw 0 2\n')
@@ -181,7 +180,7 @@ class CmdlineTests(Fixture):
 
     def test_line_is_the_one_grub_mkconfig_would_boot(self):
         self.assertEqual(self.cmdline().stdout.split(),
-                         f'root=UUID={UUID} rw rootflags=subvol=root plymouth.ignore-serial-consoles user4k=on '
+                         f'root=UUID={UUID} rw rootflags=subvol=root plymouth.ignore-serial-consoles '
                          'quiet loglevel=3 console=tty0'.split())
 
     def test_extra_rootflags_are_kept_and_words_not_repeated(self):
@@ -310,7 +309,7 @@ class UpdateTests(Fixture):
         self.assertFalse((self.esp / 'Aurora/limine/linux-gone').exists())
         self.assertEqual((self.esp / 'EFI/limine/BOOTAA64.EFI').read_bytes(), self.limine.read_bytes())
         self.assertEqual(self.grub_efi.read_bytes(), b'GRUB EFI')
-        line = (f'root=UUID={UUID} rw rootflags=subvol=root plymouth.ignore-serial-consoles user4k=on '
+        line = (f'root=UUID={UUID} rw rootflags=subvol=root plymouth.ignore-serial-consoles '
                 'quiet loglevel=3 console=tty0')
         conf = (self.esp / 'limine.conf').read_text()
         self.assertEqual(conf.split('\n', 1)[1], f'''timeout: 1
@@ -368,7 +367,7 @@ remember_last_entry: no
     def test_a_ctxr_window_boots_each_kernel_as_a_uki_first(self):
         self.ctxr('apple,j704', 'apple,t8142', 'apple,arm-platform')
         self.update()
-        line = (f'root=UUID={UUID} rw rootflags=subvol=root plymouth.ignore-serial-consoles user4k=on '
+        line = (f'root=UUID={UUID} rw rootflags=subvol=root plymouth.ignore-serial-consoles '
                 'quiet loglevel=3 console=tty0')
         for k, rel in (('linux-aurora', '7.3.0'), ('linux-aurora-trial', '7.4.0')):
             # Sections at the 0x1000 boundaries after the stub's last one (0x5100), each after the one before.
@@ -614,7 +613,8 @@ fi
         (self.bin / 'df').unlink()
         run([str(BOOT / 'aurora-limine-update'), '--no-clean'], self.env)
         self.assertIn('protocol: linux', self.menu.read_text())
-        self.assertIn('user4k=on', self.menu.read_text())
+        self.assertIn('plymouth.ignore-serial-consoles', self.menu.read_text())
+        self.assertNotIn('user4k=on', self.menu.read_text())
         self.assertEqual(self.raw.read_bytes(), b'upgraded')
 
     def test_failed_uki_write_after_reclaim_retains_previous_uki(self):

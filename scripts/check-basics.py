@@ -1223,8 +1223,6 @@ def check_limine_boot(args):
         words = entry.get('cmdline', '').split()
         if args.root_uuid and f'root=UUID={args.root_uuid}' not in words:
             problems.append(f'{title}: cmdline is missing root=UUID={args.root_uuid}')
-        if 'user4k=on' not in words:
-            problems.append(f'{title}: cmdline is missing user4k=on')
     return '; '.join(problems) or None
 
 
