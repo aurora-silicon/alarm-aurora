@@ -11,12 +11,7 @@ url='https://github.com/GloriousEggroll/proton-ge-custom'
 # d3d12.dll and d3d12core.dll (LGPL-2.1-or-later, with dxil-spirv and dxbc-spirv, MIT),
 # prepare-proton.py, arm64x.py and packaging (MIT). GE's own files are downloaded by each user.
 license=('LGPL-2.1-or-later' 'MIT' 'Apache-2.0' 'BSL-1.0' 'BSD-3-Clause' 'GPL-2.0-only')
-# Borealis up to 64e8a270 (rtb-1) sizes a multisample pass without attachments from its
-# framebuffer. vkd3d-proton's ROV passes use the largest framebuffer, so the kernel refuses them
-# (E2BIG on G16, ERANGE on G17P) and the device is lost. The fix is aurora-silicon/mesa#2922, on
-# rtb-1 as mesa#2930; every later vulkan-aurora build has it.
-depends=('glibc' 'libpulse' 'systemd-libs' 'alsa-lib' 'python' 'coreutils' 'ca-certificates'
-         'vulkan-aurora>1:27.0.0_devel.202612160758.64e8a270a70')
+depends=('glibc' 'libpulse' 'systemd-libs' 'alsa-lib' 'python' 'coreutils' 'ca-certificates')
 makedepends=('autoconf' 'bison' 'flex' 'perl' 'python' 'pkgconf' 'clang' 'lld' 'llvm' 'patchelf'
              'cmake' 'ninja' 'gcc' 'meson' 'glslang')
 # Retain the checked library bytes; inherited hardening/LTO must not alter Wine/FEX ABI.
@@ -228,6 +223,12 @@ check() {
 }
 
 package() {
+  # Borealis up to 64e8a270 (rtb-1) sizes a multisample pass without attachments from its
+  # framebuffer. vkd3d-proton's ROV passes use the largest framebuffer, so the kernel refuses them
+  # (E2BIG on G16, ERANGE on G17P) and the device is lost. The fix is aurora-silicon/mesa#2922, on
+  # rtb-1 as mesa#2930; every later vulkan-aurora build has it. A runtime dependency only: the
+  # build needs no Vulkan driver.
+  depends+=('vulkan-aurora>1:27.0.0_devel.202612160758.64e8a270a70')
   local destination="$pkgdir/usr/share/aurora-proton/$_revision"
   local library="$srcdir/ntdll-build/ge/wine/build/dlls/ntdll/ntdll.so"
   local pulse_library="$srcdir/ntdll-build/ge/wine/build/dlls/winepulse.drv/winepulse.so"
