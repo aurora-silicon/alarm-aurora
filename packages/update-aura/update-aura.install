@@ -25,13 +25,31 @@ _preset_stage2_units() {
     aurora-stage2-commit.service aurora-stage2-guard.timer >/dev/null 2>&1 || :
 }
 
+_migrate_legacy_config() (
+# Retire old disable settings without losing local Stage 2 paths.
+old=/etc/default/update-m1n1
+dest=/etc/default/update-aura.legacy
+if [ -f "$old" ] && [ ! -L "$old" ] && grep -q M1N1_UPDATE_DISABLED "$old"; then
+    if [ -e "$dest" ] || [ -L "$dest" ] || [ -e "$old.aurora-backup" ] || [ -L "$old.aurora-backup" ]; then
+        echo "update-aura: keeping $old because a migration file already exists" >&2
+    elif cp -pTn "$old" "$old.aurora-backup" && mv -Tn "$old" "$dest"; then
+        echo "update-aura: migrated $old to $dest and saved $old.aurora-backup" >&2
+    else
+        echo "update-aura: could not migrate $old; check $dest" >&2
+    fi
+fi
+# End legacy migration
+)
+
 post_install() {
+  _migrate_legacy_config
   systemctl stop macsmc-battery-charge-control-end-threshold.path >/dev/null 2>&1 || :
   _remove_obsolete_vendor_firmware
   _preset_stage2_units
 }
 
 post_upgrade() {
+  _migrate_legacy_config
   _remove_obsolete_vendor_firmware
   # The units are new to an existing install too; preset them once, on the
   # upgrade that brings them, as Fedora's %triggerun does.
