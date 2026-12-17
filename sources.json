@@ -9,11 +9,11 @@
   },
   "aura": {
     "repository": "https://github.com/aurora-silicon/aura",
-    "commit": "a50b4a4c0409af57336935e3d7b46594c9d276a1",
+    "commit": "a20f83509823f349ed27460166d2e54b02e7c40f",
     "version": "1.0.0b21",
-    "source_url": "https://codeload.github.com/aurora-silicon/aura/tar.gz/a50b4a4c0409af57336935e3d7b46594c9d276a1",
-    "archive_root": "aura-a50b4a4c0409af57336935e3d7b46594c9d276a1",
-    "sha256": "eb6427a3743cc173f8ed93d076897834a583e4c1acfff27ce306b01e58c8ccb8",
+    "source_url": "https://codeload.github.com/aurora-silicon/aura/tar.gz/a20f83509823f349ed27460166d2e54b02e7c40f",
+    "archive_root": "aura-a20f83509823f349ed27460166d2e54b02e7c40f",
+    "sha256": "c053f3b0e66736703f44bfad8bc0cc36a268937fb68749d473b92557c5c6453e",
     "extra_sources": {
       "aura-stage1": {
         "commit": "4dbe902be7f3acf7f17b06449001354798955908",
