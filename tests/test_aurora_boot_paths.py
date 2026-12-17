@@ -8,7 +8,7 @@ ROOT = Path(__file__).resolve().parents[1]
 class AuroraBootPayloadPathsTests(unittest.TestCase):
     def test_aura_installs_under_aurora_boot_with_legacy_symlinks(self):
         text = (ROOT / 'packages/aura/PKGBUILD').read_text()
-        self.assertIn('install -Dm644 aura/build/aura.bin "$pkgdir/usr/lib/aurora-boot/aura.bin"\n', text)
+        self.assertIn('install -Dm644 stage2-release/aura.bin "$pkgdir/usr/lib/aurora-boot/aura.bin"\n', text)
         self.assertIn('ln -s ../aurora-boot/aura.bin "$pkgdir/usr/lib/asahi-boot/m1n1.bin"\n', text)
         self.assertIn('ln -s ../aurora-boot/aura.bin "$pkgdir/usr/lib/m1n1-neo/m1n1.bin"\n', text)
 

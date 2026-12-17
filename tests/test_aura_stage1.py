@@ -23,7 +23,7 @@ class AuraStage1Tests(unittest.TestCase):
         self.assertIn(f'_stage1_release_zip="{release["archive_file"]}"\n', text)
         self.assertIn(f"_stage1_release_sha256='{release['sha256']}'\n", text)
         self.assertIn(f"'{release['sha256']}'", text)
-        self.assertIn('noextract=("$_stage1_release_zip")', text)
+        self.assertIn('noextract=("$_stage1_release_zip" "$_stage2_release_zip")', text)
 
         build = text.split('\nbuild() {\n', 1)[1].split('\n}\n', 1)[0]
         self.assertIn('python3 -m zipfile -e "$srcdir/$_stage1_release_zip" "$srcdir/stage1-release"', build)
@@ -50,6 +50,29 @@ class AuraStage1Tests(unittest.TestCase):
                 self.assertIn(f'install -Dm644 stage1/{name} "$pkgdir/usr/share/aura/stage1/{name}"', package)
                 self.assertIn(f'${var}  $pkgdir/usr/share/aura/stage1/{name}', package)
 
+    def test_canonical_stage2_release_is_vendored_and_verified(self):
+        release = json.loads((ROOT / 'sources.json').read_text())['aura']['extra_sources']['aura-stage2-release']
+        text = (ROOT / 'packages/aura/PKGBUILD').read_text()
+        self.assertEqual(release['commit'], json.loads((ROOT / 'sources.json').read_text())['aura']['commit'])
+        self.assertIn(f"_commit={release['commit']}\n", text)
+        self.assertEqual(release['source_url'],
+                         f"https://github.com/aurora-silicon/aura/releases/download/{release['release_tag']}/{release['archive_file']}")
+        self.assertIn(f"_stage2_release_tag={release['release_tag']}\n", text)
+        self.assertIn(f'_stage2_release_zip="{release["archive_file"]}"\n', text)
+        self.assertIn(f"_stage2_release_sha256='{release['sha256']}'\n", text)
+        self.assertIn(f"'{release['sha256']}'", text.split('\nsha256sums=(', 1)[1].split(')', 1)[0])
+        self.assertEqual(release['files']['aura.bin']['member'], 'aura.bin')
+        self.assertIn(f"_stage2_sha256='{release['files']['aura.bin']['sha256']}'\n", text)
+        self.assertIn('"$_stage2_release_zip::$url/releases/download/$_stage2_release_tag/$_stage2_release_zip"', text)
+
+        build = text.split('\nbuild() {\n', 1)[1].split('\n}\n', 1)[0]
+        self.assertIn('python3 -m zipfile -e "$srcdir/$_stage2_release_zip" "$srcdir/stage2-release"', build)
+        self.assertNotIn('AURA_VERSION_TAG=', build)
+        package = text.split('\npackage() {\n', 1)[1].split('\n}\n', 1)[0]
+        self.assertIn('install -Dm644 stage2-release/aura.bin "$pkgdir/usr/lib/aurora-boot/aura.bin"', package)
+        self.assertNotIn('aura/build/aura.bin', package)
+        self.assertIn('$_stage2_sha256  $pkgdir/usr/lib/aurora-boot/aura.bin', package)
+
     def test_stage1_hash_check_rejects_mismatch_and_accepts_match(self):
         with tempfile.TemporaryDirectory() as tmp:
             stage1_dir = Path(tmp) / 'usr/share/aura/stage1'
@@ -70,13 +93,13 @@ class AuraStage1Tests(unittest.TestCase):
         text = (ROOT / 'packages/aura/PKGBUILD').read_text()
         build = text.split('\nbuild() {\n', 1)[1].split('\n}\n', 1)[0]
         parts = build.split('make clean')
-        self.assertEqual(len(parts), 3)
+        self.assertEqual(len(parts), 2)
         secure = parts[1]
         self.assertIn('secboot_sign.pubkey(os.urandom(32))', secure)
         self.assertIn('SECBOOT=audit SECBOOT_FLAVOUR=secure SECBOOT_PUBKEY="$srcdir/stage1/nobody.pub"', secure)
         self.assertIn('install -Dm644 build/aura.bin "$srcdir/stage1/aura-secure-raw.bin"', secure)
         self.assertIn('install -Dm644 build/aura-boot.macho "$srcdir/stage1/aura-secure-boot.macho"', secure)
-        self.assertIn('ESP_STAGE2=1', parts[2])
+        self.assertNotIn('ESP_STAGE2', build)
         package = text.split('\npackage() {\n', 1)[1].split('\n}\n', 1)[0]
         self.assertIn('install -Dm644 stage1/aura-secure-raw.bin "$pkgdir/usr/share/aura/stage1/aura-secure-raw.bin"', package)
         self.assertIn('install -Dm644 stage1/aura-secure-boot.macho "$pkgdir/usr/share/aura/stage1/aura-secure-boot.macho"', package)
