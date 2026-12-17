@@ -458,6 +458,48 @@
         "archive_file": "llvm-mingw-20261117-ucrt-ubuntu-22.04-aarch64.tar.xz",
         "archive_root": "llvm-mingw-20261117-ucrt-ubuntu-22.04-aarch64",
         "sha256": "6d9442ead9ace3b3e4c3389bfef69f93f873305e0705e6cc60978ac895320872"
+      },
+      "vkd3d-proton": {
+        "source_url": "https://codeload.github.com/HansKristian-Work/vkd3d-proton/tar.gz/bfdb811c6d7ccd8c6151f19532654b063a6631f2",
+        "archive_file": "vkd3d-proton-bfdb811c6d7ccd8c6151f19532654b063a6631f2.tar.gz",
+        "sha256": "39aa347e6164a272d64951c181152ac12b5f48d9541f4ec94f89162b75656d33",
+        "commit": "bfdb811c6d7ccd8c6151f19532654b063a6631f2"
+      },
+      "vkd3d-spirv-headers": {
+        "source_url": "https://codeload.github.com/KhronosGroup/SPIRV-Headers/tar.gz/f88a2d766840fc825af1fc065977953ba1fa4a91",
+        "archive_file": "SPIRV-Headers-f88a2d766840fc825af1fc065977953ba1fa4a91.tar.gz",
+        "sha256": "028424e4934f2ed8567319939e79d0a87e529ac7c504501b8b406f98598bdadd",
+        "commit": "f88a2d766840fc825af1fc065977953ba1fa4a91"
+      },
+      "dxil-spirv": {
+        "source_url": "https://codeload.github.com/HansKristian-Work/dxil-spirv/tar.gz/a781dce9b5f2dd076f419d7f98dcc2dcf5f011d5",
+        "archive_file": "dxil-spirv-a781dce9b5f2dd076f419d7f98dcc2dcf5f011d5.tar.gz",
+        "sha256": "5f46762b50f9012ce9b047cbb6e87adc5c0ec3d061736f92089fddee86b0671a",
+        "commit": "a781dce9b5f2dd076f419d7f98dcc2dcf5f011d5"
+      },
+      "dxil-spirv-spirv-headers": {
+        "source_url": "https://codeload.github.com/KhronosGroup/SPIRV-Headers/tar.gz/c63848ecf2200425511319fd8bf2c17b751e501e",
+        "archive_file": "SPIRV-Headers-c63848ecf2200425511319fd8bf2c17b751e501e.tar.gz",
+        "sha256": "e62af3ae847d3dd4b4cf87ee70a3180bd527594c9f18c20f7434224a2ab20139",
+        "commit": "c63848ecf2200425511319fd8bf2c17b751e501e"
+      },
+      "dxbc-spirv": {
+        "source_url": "https://codeload.github.com/doitsujin/dxbc-spirv/tar.gz/d82d9eaa6cab5c7277a6839f328e1b4d2f146894",
+        "archive_file": "dxbc-spirv-d82d9eaa6cab5c7277a6839f328e1b4d2f146894.tar.gz",
+        "sha256": "3ff8a9c75845a9b9f3dd0f4fdb82fdbe9d8ee24a31cc6f13473ee62945966022",
+        "commit": "d82d9eaa6cab5c7277a6839f328e1b4d2f146894"
+      },
+      "dxbc-spirv-spirv-headers": {
+        "source_url": "https://codeload.github.com/KhronosGroup/SPIRV-Headers/tar.gz/c8ad050fcb29e42a2f57d9f59e97488f465c436d",
+        "archive_file": "SPIRV-Headers-c8ad050fcb29e42a2f57d9f59e97488f465c436d.tar.gz",
+        "sha256": "5b6f38b430f1c68c7395c570053403da14eb4cecc7fcb4040e7a5248c2f63874",
+        "commit": "c8ad050fcb29e42a2f57d9f59e97488f465c436d"
+      },
+      "vkd3d-patches": {
+        "source_url": "https://codeload.github.com/aurora-silicon/aurora-steam-native/tar.gz/8c4164b1e19eed7ba9e27b8cf3eaeb88152046d8",
+        "archive_file": "aurora-steam-native-8c4164b1e19eed7ba9e27b8cf3eaeb88152046d8.tar.gz",
+        "sha256": "6c557a7f65bdf429185e4b69977aeae79f883afafc6fc70df4077e220cdca657",
+        "commit": "8c4164b1e19eed7ba9e27b8cf3eaeb88152046d8"
       }
     },
     "redistribute_source": false,

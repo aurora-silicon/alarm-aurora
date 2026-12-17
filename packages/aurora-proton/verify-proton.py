@@ -143,6 +143,53 @@ def verify_fex_wine(original_wine_dir, replacement_wine_dir):
               f"{len(new_syms)} Unix exports, NEEDED={','.join(sorted(after[1]))}, runtime path={before[3]}")
 
 
+
+VKD3D_DLLS = ("d3d12", "d3d12core")
+
+
+def verify_vkd3d(original_dir, replacement_dir, wine_windows_dir):
+    """Rebuilt vkd3d-proton DLLs export what GE's export and import only from GE's DLLs."""
+    original_dir, replacement_dir = Path(original_dir), Path(replacement_dir)
+    wine_windows_dir = Path(wine_windows_dir)
+    for name in VKD3D_DLLS:
+        orig_dll = original_dir / f"{name}.dll"
+        new_dll = replacement_dir / f"{name}.dll"
+        machine = [re.search(r"Machine: (\S+)", output("llvm-readobj", "--file-headers", str(dll)))
+                   for dll in (orig_dll, new_dll)]
+        if not all(machine) or machine[0].group(1) != machine[1].group(1):
+            raise ValueError(f"{name}.dll machine differs from GE original")
+        previous = {sym for _ord, sym in pe_exports(orig_dll)}
+        current = {sym for _ord, sym in pe_exports(new_dll)}
+        if current != previous:
+            raise ValueError(f"{name}.dll PE exports differ from GE original: missing={sorted(previous - current)}, "
+                             f"additional={sorted(current - previous)}")
+        resolved = 0
+        for dep in output("llvm-readobj", "--coff-imports", str(new_dll)).split("Import {")[1:]:
+            match = re.search(r"Name: (\S+)", dep)
+            if not match:
+                raise ValueError(f"{name}.dll import block missing provider name")
+            provider_name = match.group(1).lower()
+            candidates = [replacement_dir / provider_name, wine_windows_dir / provider_name]
+            # Wine resolves API sets through its schema, not files: CRT sets to
+            # ucrtbase, core sets to kernelbase.
+            if provider_name.startswith("api-ms-win-crt-"):
+                candidates.append(wine_windows_dir / "ucrtbase.dll")
+            elif provider_name.startswith("api-ms-win-core-"):
+                candidates.append(wine_windows_dir / "kernelbase.dll")
+            provider_path = next((c for c in candidates if c.is_file()), None)
+            if provider_path is None:
+                raise ValueError(f"{name}.dll imports unknown provider DLL: {provider_name}")
+            provided = {sym for _ord, sym in pe_exports(provider_path)}
+            imports = set(re.findall(r"Symbol: (\S+)", dep))
+            missing = imports - provided
+            if missing:
+                raise ValueError(f"{name}.dll unresolved imports from {provider_name}: {sorted(missing)}")
+            resolved += len(imports)
+        if resolved <= 0:
+            raise ValueError(f"{name}.dll resolved zero PE imports")
+        print(f"Verified {name}.dll: {len(current)} exports matching GE, {resolved} resolved imports")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     mode = parser.add_mutually_exclusive_group()
@@ -150,9 +197,15 @@ def main():
                         help="Verify libarm64ecfex and libwow64fex DLL + Unix pairs between GE and built wine libdirs.")
     mode.add_argument("--arm64x", action="store_true",
                         help="Check GE Windows DLLs and write their hotpatch inventory to JSON.")
+    mode.add_argument("--vkd3d", metavar="WINE_WINDOWS_DIR", type=Path,
+                        help="Verify rebuilt d3d12/d3d12core DLLs against GE's vkd3d-proton directory; "
+                             "imports must resolve against WINE_WINDOWS_DIR or each other.")
     parser.add_argument("original", type=Path)
     parser.add_argument("replacement", type=Path)
     arguments = parser.parse_args()
+    if arguments.vkd3d:
+        verify_vkd3d(arguments.original, arguments.replacement, arguments.vkd3d)
+        return
     if arguments.arm64x:
         import arm64x
         files = arm64x.inventory(arguments.original)
