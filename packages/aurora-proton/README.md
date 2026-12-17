@@ -72,17 +72,21 @@ the private per-user client prefix and need no launcher migration.
 
 ## vkd3d-proton with Borealis patches
 
-GE-Proton11-9's own vkd3d-proton is upstream `bfdb811c`. This package builds the
-same revision with the vkd3d-proton patches carried in
+This package builds vkd3d-proton at upstream `bfdb811c` (v3.1-65, 2026-11-17),
+the base of the vkd3d-proton patches carried in
 [aurora-steam-native](https://github.com/aurora-silicon/aurora-steam-native/tree/main/proton)
 (`proton/vkd3d-*.patch` at the commit pinned in the recipe, applied in the order
 listed there with `patch -F0`): separate compute and copy queues, render-pass
 continuations, descriptor, CBV and memory paths for Borealis, fence and thread
 latency fixes, and rasterizer ordered views through sample interlock
-(`proton/rov-sample-interlock.md`). Rasterizer ordered views need a
-vulkan-aurora build newer than 64e8a270, and the package depends on one: older
-Borealis builds lose the device on the multisample passes without attachments
-that this path makes (aurora-silicon/mesa#2922). It is an ARM64X build with the
+(`proton/rov-sample-interlock.md`). GE-Proton11-9 itself pins vkd3d-proton
+`22307558` (2026-10-06), so D3D12 games get 97 upstream commits that GE's build
+does not have. GE's own vkd3d-proton patches (`patches/vkd3d-proton/` in GE's
+source tree, today one that bounds present waits during swapchain teardown) are
+applied after Aurora's, as GE applies them. Rasterizer ordered views need a
+vulkan-aurora build with aurora-silicon/mesa#2922 (on rtb-1 as mesa#2930), and
+the package depends on one: older Borealis builds lose the device on the
+multisample passes without attachments that this path makes. It is an ARM64X build with the
 pinned llvm-mingw, so one `d3d12.dll`/`d3d12core.dll` pair serves native ARM64 and
 x86-64 (ARM64EC) games: Proton copies `vkd3d-proton/aarch64-windows` into each
 prefix's `system32` on every launch. GE's `i386-windows` copy, used by 32-bit
@@ -123,7 +127,8 @@ this recipe with every file it uses (`build-ntdll.sh`, `build-fex-wine.sh`,
 GE-Proton11-9's source tree, Wine-Staging 6cc805ea, Vulkan-Docs v1.4.357
 `vk.xml`/`video.xml`, Aurora FEX 5c4878c2 plus its ten pinned submodules, vkd3d-proton bfdb811c with
 its pinned SPIRV-Headers, Vulkan-Headers, dxil-spirv and dxbc-spirv, and the
-aurora-steam-native tree that carries the vkd3d-proton patches),
+aurora-steam-native tree that carries the vkd3d-proton patches; GE's own
+vkd3d-proton patches are in GE's source tree),
 with a `SHA256SUMS` list. `makepkg` in the extracted directory rebuilds the
 package; it fetches only GE's binary release archive (used for ABI and thunk checks and
 downloaded by each user from GE's release page) and the pinned upstream

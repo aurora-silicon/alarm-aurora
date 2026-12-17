@@ -37,9 +37,12 @@ _fex_bundled=(
   'fmt fmtlib/fmt c07e2aa4b130b4fd359a1c6455a5201b17af01fa External/fmt'
   'xxHash Cyan4973/xxHash e626a72bc2321cd320e953a0ccf1584cad60f363 External/xxhash'
 )
-# vkd3d-proton at GE-Proton11-9's revision with Aurora's Borealis patch stack from
-# aurora-steam-native (proton/vkd3d-*.patch, applied in this order), built ARM64X with the
-# llvm-mingw above. Its d3d12.dll and d3d12core.dll replace GE's at first-launch preparation.
+# vkd3d-proton at upstream bfdb811c (v3.1-65), the base of Aurora's Borealis patch stack in
+# aurora-steam-native (proton/vkd3d-*.patch, applied in this order). GE-Proton11-9 pins
+# 22307558, so this is 97 upstream commits newer than the vkd3d-proton GE ships. GE's own
+# vkd3d-proton patches (patches/vkd3d-proton/ in the GE source archive above) go on top, as
+# GE applies them. Built ARM64X with the llvm-mingw above; its d3d12.dll and d3d12core.dll
+# replace GE's at first-launch preparation.
 _vkd3d_commit=bfdb811c6d7ccd8c6151f19532654b063a6631f2
 _steam_native_commit=8c4164b1e19eed7ba9e27b8cf3eaeb88152046d8
 _vkd3d_bundled=(
@@ -57,6 +60,9 @@ _vkd3d_patches=(
   borealis-pass-continuation-subsets borealis-hoist-static-cbv borealis-copy-desc-vtables
   query-reset-hoist-readonly borealis-general-depth-stencil borealis-readback-transfer-dst
   rov-sample-interlock
+)
+_ge_vkd3d_patches=(
+  0001-vkd3d-bound-present-waits-during-swapchain-drain.patch
 )
 source=(
   "GE-Proton11-9-aarch64.tar.gz::https://github.com/GloriousEggroll/proton-ge-custom/releases/download/GE-Proton11-9/GE-Proton11-9-aarch64.tar.gz"
@@ -120,7 +126,7 @@ sha256sums=(
   '0f7948de68bdec460f17201ca41ff665635e2feb679b2e53b3ef86202f3ba716'
   '618d130c651d2c556c52e2ac8ef2f7215a50c3203f72cff17764553413ccd797'
   '3427e2a3e073f2ad811a22c44875a33cc73345e7d1cbd63bc1d83b0ea56ba0fb'
-  '63538d37e76c0da601490e5f6f11a8c713291b12a45cc632506ccf07745ca3c2'
+  '92a39e2cc68a1e6b57de71824a4f1443a399e6f7f647d13c9298a244558a81a6'
   'bf17023a1d537ba43f001db3bea578ea6c2912df85050055e2b04411b0520989'
   'aaf3f1026eba09ea96cb951c56d559b4a096745fae8f4e6fd847e4e1c38cccd9'
   '39aa347e6164a272d64951c181152ac12b5f48d9541f4ec94f89162b75656d33'
@@ -175,6 +181,11 @@ prepare() {
     patch -d "$srcdir/vkd3d-src" -Np1 -F0 --no-backup-if-mismatch \
       < "$srcdir/steam-native/proton/vkd3d-$_patch.patch"
   done
+  for _patch in "${_ge_vkd3d_patches[@]}"; do
+    tar -xzOf "$srcdir/GE-Proton11-9.tar.gz" \
+      "proton-ge-custom-GE-Proton${_geversion}/patches/vkd3d-proton/$_patch" \
+      | patch -d "$srcdir/vkd3d-src" -Np1 -F0 --no-backup-if-mismatch
+  done
 }
 
 build() {
@@ -226,9 +237,9 @@ package() {
   # Borealis up to 64e8a270 (rtb-1) sizes a multisample pass without attachments from its
   # framebuffer. vkd3d-proton's ROV passes use the largest framebuffer, so the kernel refuses them
   # (E2BIG on G16, ERANGE on G17P) and the device is lost. The fix is aurora-silicon/mesa#2922, on
-  # rtb-1 as mesa#2930; every later vulkan-aurora build has it. A runtime dependency only: the
+  # rtb-1 as mesa#2930 (26d1e3a6); this floor is that build. A runtime dependency only: the
   # build needs no Vulkan driver.
-  depends+=('vulkan-aurora>1:27.0.0_devel.202612160758.64e8a270a70')
+  depends+=('vulkan-aurora>=1:27.0.0_devel.202612170351.26d1e3a6869')
   local destination="$pkgdir/usr/share/aurora-proton/$_revision"
   local library="$srcdir/ntdll-build/ge/wine/build/dlls/ntdll/ntdll.so"
   local pulse_library="$srcdir/ntdll-build/ge/wine/build/dlls/winepulse.drv/winepulse.so"
@@ -255,6 +266,7 @@ package() {
   python "$srcdir/verify-proton.py" --arm64x "$srcdir/bundle/files/lib/wine/aarch64-windows" "$srcdir/arm64x.json"
   VKD3D_COMMIT=$_vkd3d_commit STEAM_NATIVE_COMMIT=$_steam_native_commit \
   VKD3D_PATCHES="${_vkd3d_patches[*]}" VKD3D_INPUTS="${_vkd3d_inputs[*]}" \
+  GE_VKD3D_PATCHES="${_ge_vkd3d_patches[*]}" \
   python - "$destination" "$srcdir/GE-Proton11-9-aarch64.tar.gz" "$_fex_commit" "$_llvm_mingw_archive" "${_fex_bundled[@]}" <<'PY'
 import hashlib, json, os, pathlib, sys
 destination = pathlib.Path(sys.argv[1])
@@ -309,6 +321,11 @@ manifest = {
         "repository": "https://github.com/aurora-silicon/aurora-steam-native",
         "commit": os.environ["STEAM_NATIVE_COMMIT"],
         "order": ["proton/vkd3d-%s.patch" % name for name in os.environ["VKD3D_PATCHES"].split()],
+    },
+    "ge_vkd3d_patches": {
+        "repository": "https://github.com/GloriousEggroll/proton-ge-custom",
+        "commit": "01bfbf67b35418fdd705f2be09e0bfb43eece24b",
+        "order": ["patches/vkd3d-proton/" + name for name in os.environ["GE_VKD3D_PATCHES"].split()],
     },
     "archive_name": "GE-Proton11-9-aarch64.tar.gz",
     "archive_root": "GE-Proton11-9-aarch64",
