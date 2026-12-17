@@ -79,8 +79,11 @@ same revision with the vkd3d-proton patches carried in
 listed there with `patch -F0`): separate compute and copy queues, render-pass
 continuations, descriptor, CBV and memory paths for Borealis, fence and thread
 latency fixes, and rasterizer ordered views through sample interlock
-(`proton/rov-sample-interlock.md`). It is an ARM64X build with the pinned
-llvm-mingw, so one `d3d12.dll`/`d3d12core.dll` pair serves native ARM64 and
+(`proton/rov-sample-interlock.md`). Rasterizer ordered views need a
+vulkan-aurora build newer than 64e8a270, and the package depends on one: older
+Borealis builds lose the device on the multisample passes without attachments
+that this path makes (aurora-silicon/mesa#2922). It is an ARM64X build with the
+pinned llvm-mingw, so one `d3d12.dll`/`d3d12core.dll` pair serves native ARM64 and
 x86-64 (ARM64EC) games: Proton copies `vkd3d-proton/aarch64-windows` into each
 prefix's `system32` on every launch. GE's `i386-windows` copy, used by 32-bit
 D3D12 games, stays as GE ships it.
