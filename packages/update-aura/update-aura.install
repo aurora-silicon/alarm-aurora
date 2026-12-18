@@ -25,10 +25,43 @@ _preset_stage2_units() {
     aurora-stage2-commit.service aurora-stage2-guard.timer >/dev/null 2>&1 || :
 }
 
+_offer_boot_upgrade() {
+  [ -e /var/lib/aurora-stub/offer-deferred ] && return 0
+  os_fw=""
+  for f in /proc/device-tree/chosen/asahi,os-fw-version /proc/device-tree/chosen/os-fw-version; do
+    if [ -r "$f" ]; then
+      os_fw=$(tr -d '\0\r\n' < "$f" 2>/dev/null)
+      [ -n "$os_fw" ] && break
+    fi
+  done
+  [ -n "$os_fw" ] || return 0
+  case "$os_fw" in
+    27.[2-9]*|2[8-9].*|[3-9][0-9].*)
+      s1=""
+      for f in /proc/device-tree/chosen/aurora,aura-stage1-version /proc/device-tree/chosen/aura-stage1-version; do
+        if [ -r "$f" ]; then
+          s1=$(tr -d '\0\r\n' < "$f" 2>/dev/null)
+          [ -n "$s1" ] && break
+        fi
+      done
+      case "$s1" in
+        *1.0.0b2[3-9]*|*1.0.0b[3-9][0-9]*|*1.0.0-rc*|*1.0.0|*1.[1-9]*|*[2-9].*) return 0 ;;
+      esac
+      printf '==> Aurora Linux Stage 1 upgrade available (%s -> Aura v1.0.0b23 beta pair).\n' "${s1:-unknown}"
+      printf '==> Nothing runs automatically. When ready, run: sudo aurora-stub upgrade-aura\n'
+      ;;
+    *)
+      printf '==> Aurora Linux boot upgrade available (macOS %s -> 27.2 + Aura v1.0.0b23 beta Stage 1 & Stage 2).\n' "$os_fw"
+      printf '==> Nothing runs automatically. When ready, run: sudo aurora-stub upgrade-stub\n'
+      ;;
+  esac
+}
+
 post_install() {
   systemctl stop macsmc-battery-charge-control-end-threshold.path >/dev/null 2>&1 || :
   _remove_obsolete_vendor_firmware
   _preset_stage2_units
+  _offer_boot_upgrade
 }
 
 post_upgrade() {
@@ -38,6 +71,7 @@ post_upgrade() {
   if [ "$(vercmp "$2" 20261023-4)" -lt 0 ]; then
     _preset_stage2_units
   fi
+  _offer_boot_upgrade
 }
 
 pre_upgrade() {
