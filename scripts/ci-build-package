@@ -2,6 +2,9 @@
 set -euo pipefail
 root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
 package=${1:?package name required}
+jobs="${OMARCHY_BUILD_JOBS:-${AURORA_BUILD_JOBS:-$(nproc)}}"
+echo "Package build parallelism: $jobs jobs (nproc=$(nproc))"
+export OMARCHY_BUILD_JOBS="$jobs"
 python3 "$root/scripts/fetch-base.py"
 # A disposable native container runs this script as root; host devices are not used.
 container=$root/out/container
@@ -24,10 +27,14 @@ chroot "$container" /bin/bash -euo pipefail -c '
   # mirror.archlinuxarm.org redirects across community mirrors that can be
   # momentarily out of sync between sync DBs and package archives (HTTP 404).
   # Force a DB refresh (-Syyu) on retries so a stale DB does not repeat a 404.
+  extra_pkgs=()
+  if [[ -n "${CCACHE_DIR:-}" ]]; then
+    extra_pkgs=(ccache)
+  fi
   attempt=1
   while true; do
     if (( attempt > 1 )); then flags=-Syyu; else flags=-Syu; fi
-    if pacman "$flags" --noconfirm --needed base-devel git sudo python; then
+    if pacman "$flags" --noconfirm --needed base-devel git sudo python "${extra_pkgs[@]}"; then
       break
     fi
     (( attempt++ < 3 ))
@@ -50,7 +57,40 @@ chroot "$container" /bin/bash -euo pipefail -c '
   if [[ -d keys/pgp ]]; then
     runuser -u builder -- gpg --batch --import keys/pgp/*.asc
   fi
-  runuser -u builder -- makepkg --syncdeps --noconfirm
+  jobs="${OMARCHY_BUILD_JOBS:-${AURORA_BUILD_JOBS:-$(nproc)}}"
+  build_env=(
+    "OMARCHY_BUILD_JOBS=$jobs"
+    "MAKEFLAGS=-j$jobs"
+  )
+  use_ccache=0
+  if [[ -n "${CCACHE_DIR:-}" && "$CCACHE_DIR" == /src/* ]]; then
+    mkdir -p "$CCACHE_DIR"
+    chown -R builder:builder "$CCACHE_DIR"
+    chmod -R u+rwX "$CCACHE_DIR"
+    build_env+=(
+      "CCACHE_DIR=$CCACHE_DIR"
+      "CCACHE_MAXSIZE=${CCACHE_MAXSIZE:-5G}"
+      "CCACHE_COMPRESSION=${CCACHE_COMPRESSION:-true}"
+      "CCACHE_COMPRESSIONLEVEL=${CCACHE_COMPRESSIONLEVEL:-6}"
+      "CCACHE_COMPILERCHECK=${CCACHE_COMPILERCHECK:-content}"
+      "CCACHE_NOHASHDIR=${CCACHE_NOHASHDIR:-true}"
+      "CCACHE_BASEDIR=/tmp/package-build/src"
+      "CCACHE_SLOPPINESS=${CCACHE_SLOPPINESS:-time_macros,include_file_mtime,include_file_ctime,random_seed}"
+    )
+    use_ccache=1
+  fi
+  if (( use_ccache )) && command -v ccache >/dev/null; then
+    runuser -u builder -- env "${build_env[@]}" ccache --zero-stats
+  fi
+  status=0
+  runuser -u builder -- env "${build_env[@]}" makepkg --syncdeps --noconfirm || status=$?
+  if (( use_ccache )); then
+    if command -v ccache >/dev/null; then
+      runuser -u builder -- env "${build_env[@]}" ccache --show-stats || true
+    fi
+    chmod -R a+rX "$CCACHE_DIR" || true
+  fi
+  (( status == 0 )) || exit "$status"
   mkdir -p /src/out/packages
   for archive in ./*.pkg.tar.*; do
     name=${archive##*/}
