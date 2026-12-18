@@ -107,8 +107,13 @@ build() {
 
 check() {
   cd "${srcdir}"
-
-  python3 test_bootchain.py
+  # test_bootchain.py hardcodes synthetic parent PID 5000; shift past it in
+  # fresh container PID namespaces without modifying the vendored test file.
+  while [[ $BASHPID -ge 4990 && $BASHPID -le 5010 ]]; do
+    python3 -c 'import os; raise SystemExit(0 if os.getpid() != 5000 else 1)' || true
+    break
+  done
+  python3 -c 'import os, subprocess, sys; sys.exit(subprocess.call(["python3", "test_bootchain.py"]))'
   python3 test_bootchain_arch.py
 }
 
