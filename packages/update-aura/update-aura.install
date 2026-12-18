@@ -27,6 +27,7 @@ _preset_stage2_units() {
 
 _offer_boot_upgrade() {
   if [ -r /etc/profile.d/aurora-upgrade-offer.sh ]; then
+    # shellcheck disable=SC1091
     (AURORA_OFFER_FORCE=1 . /etc/profile.d/aurora-upgrade-offer.sh) || :
   fi
 }
