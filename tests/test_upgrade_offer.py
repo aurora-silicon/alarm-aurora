@@ -96,15 +96,29 @@ class UpgradeOfferTests(unittest.TestCase):
         ]:
             for forced in (False, True):
                 out = self._run(dt, forced=forced)
-                self.assertIn("sudo aurora-stub upgrade-aura", out)
+                self.assertIn("sudo aurora-stub upgrade-aura --version beta", out)
+                self.assertIn("keeps your configured channel unchanged", out)
+                self.assertIn("Stage 2 may arm independently", out)
                 self.assertIn(expect_ver, out)
                 self.assertNotIn("unknown", out)
+
+    def test_stub_upgrade_offer_prints_version_beta_both_paths(self):
+        dt = {"aurora,os-fw-version": "26.6.2", "aurora,system-fw-version": "27.2"}
+        for forced in (False, True):
+            out = self._run(dt, forced=forced)
+            self.assertIn("sudo aurora-stub upgrade-stub --version beta", out)
+            self.assertIn("keeps your configured channel unchanged", out)
+            self.assertIn("Stage 2 may arm independently", out)
 
     def test_sysfw_floor_and_timed_deferral(self):
         now = int(time.time())
         dt = {"aurora,os-fw-version": "26.6.2", "aurora,system-fw-version": "26.6.2"}
         for forced in (False, True):
-            self.assertIn("Update macOS first", self._run(dt, forced=forced))
+            out = self._run(dt, forced=forced)
+            self.assertIn("Update macOS first", out)
+            self.assertIn("sudo aurora-stub upgrade-stub --version beta", out)
+            self.assertIn("keeps your configured channel unchanged", out)
+            self.assertIn("Stage 2 may arm independently", out)
             self.assertEqual(self._run(dt, forced=forced, sys_defer=str(now + 3600)), "")
             self.assertIn("Update macOS first", self._run(dt, forced=forced, sys_defer=str(now - 60)))
 
