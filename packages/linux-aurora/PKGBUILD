@@ -62,8 +62,8 @@ url="https://github.com/aurora-silicon/linux"
 license=('GPL2')
 
 makedepends=(
-  base-devel bc dtc kmod libelf pahole cpio perl rustup clang llvm lld 
-  tar xz xmlto python git patch
+  base-devel bc dtc kmod libelf pahole cpio perl rustup clang llvm lld
+  tar xz xmlto python git patch ccache
 )
 options=('!strip')
 source=(validate-config.py "linux-${_commit}.tar.gz::https://codeload.github.com/aurora-silicon/linux/tar.gz/${_commit}"
@@ -89,11 +89,28 @@ export KBUILD_BUILD_TIMESTAMP="$(date -Ru${SOURCE_DATE_EPOCH:+d @$SOURCE_DATE_EP
 
 # Kbuild assigns BINDGEN itself, so an environment-only value is ignored.
 # Supply the wrapper and its real tool in every makepkg phase, not just prepare.
+# When CCACHE_DIR is set, pass single-word ccache symlinks for CC/HOSTCC/HOSTCXX
+# because multi-word HOSTCC ("ccache clang") breaks rust/Makefile's -Clinker=$(HOSTCC).
 _make() {
+  local -a ccache_args=()
+  if [[ -n "${CCACHE_DIR:-}" ]] && command -v ccache >/dev/null; then
+    local ccache_bin="$srcdir/ccache-bin"
+    local ccache_exe
+    ccache_exe="$(command -v ccache)"
+    mkdir -p "$ccache_bin"
+    ln -sfn "$ccache_exe" "$ccache_bin/clang"
+    ln -sfn "$ccache_exe" "$ccache_bin/clang++"
+    ccache_args=(
+      CC="$ccache_bin/clang"
+      HOSTCC="$ccache_bin/clang"
+      HOSTCXX="$ccache_bin/clang++"
+    )
+  fi
   AURORA_BINDGEN_REAL="$srcdir/private-bindgen/rust-bindgen-0.73.2/target/release/bindgen" \
     RUSTFMT="$(rustup which --toolchain stable rustfmt)" \
     LIBCLANG_PATH="${AURORA_LIBCLANG_PATH:-/usr/lib}" \
     RUSTUP_TOOLCHAIN=stable make LLVM="${AURORA_LLVM:-1}" \
+    "${ccache_args[@]}" \
     BINDGEN="$srcdir/bindgen-kernel.py" LOCALVERSION= "$@"
 }
 
@@ -127,7 +144,14 @@ _check_attestation_config() {
 }
 
 prepare() {
-  cd $_srcname
+  # Rename the extracted tree to a commit-invariant directory so Kbuild's
+  # realpath-based abs_srctree and -fmacro-prefix-map=$(srcroot)/= stay
+  # stable across kernel commit bumps (a symlink would be resolved by make).
+  if [[ -d "$srcdir/$_srcname" ]]; then
+    rm -rf "${srcdir:?}/linux-aurora"
+    mv "$srcdir/$_srcname" "$srcdir/linux-aurora"
+  fi
+  cd "$srcdir/linux-aurora"
 
   echo "Setting version..."
   echo "-$_aurorarel-$pkgrel" > localversion.10-pkgrel
@@ -205,7 +229,9 @@ prepare() {
       echo "linux-aurora requires CONFIG_${option} (y or m): this pin's source has the driver" >&2; return 1;
     }
   done
-  _make O="$PWD/build/base" prepare
+  local _jobs="${OMARCHY_BUILD_JOBS:-$(nproc)}"
+  echo "Kernel build parallelism: $_jobs jobs (nproc=$(nproc))"
+  _make O="$PWD/build/base" -j"$_jobs" prepare
   _make -s O="$PWD/build/base" kernelrelease > build/base/version
 
   _check_kernelrelease "$(<build/base/version)"
@@ -213,16 +239,18 @@ prepare() {
 }
 
 build() {
-  cd $_srcname
+  cd "$srcdir/linux-aurora"
+  local _jobs="${OMARCHY_BUILD_JOBS:-$(nproc)}"
+  echo "Kernel build parallelism: $_jobs jobs (nproc=$(nproc))"
   echo "Building base..."
   export LLVM="${AURORA_LLVM:-1}" RUSTUP_TOOLCHAIN=stable
   export AURORA_BINDGEN_REAL="$srcdir/private-bindgen/rust-bindgen-0.73.2/target/release/bindgen"
-  _make O="$PWD/build/base" -j"${OMARCHY_BUILD_JOBS:-10}" Image modules dtbs
+  _make O="$PWD/build/base" -j"$_jobs" Image modules dtbs
   echo "Building apfs..."
   # kmod/Makefile builds the Rust engine with cargo (crates from Cargo.lock),
   # then links it with the C glue against this tree.
   _make -C "$srcdir/apfs-$_apfs_commit/kmod" KDIR="$PWD/build/base" \
-    -j"${OMARCHY_BUILD_JOBS:-10}" modules
+    -j"$_jobs" modules
   # The launcher includes this tree's prctl.h, so its numbers match the kernel.
   make -C tools/aurora-userpages
 }
@@ -263,8 +291,9 @@ _package_kernel() {
   echo "$1" | install -Dm644 /dev/stdin "$modulesdir/pkgbase"
 
   echo "Installing modules..."
-  _make O="$O" INSTALL_MOD_PATH="$pkgdir/usr" INSTALL_MOD_STRIP=1 modules_install
-  _make -C "$O" M="$srcdir/apfs-$_apfs_commit/kmod" INSTALL_MOD_PATH="$pkgdir/usr" \
+  local _jobs="${OMARCHY_BUILD_JOBS:-$(nproc)}"
+  _make O="$O" -j"$_jobs" INSTALL_MOD_PATH="$pkgdir/usr" INSTALL_MOD_STRIP=1 modules_install
+  _make -C "$O" M="$srcdir/apfs-$_apfs_commit/kmod" -j"$_jobs" INSTALL_MOD_PATH="$pkgdir/usr" \
     INSTALL_MOD_DIR=extra INSTALL_MOD_STRIP=1 modules_install
   depmod -ae -F "$O/System.map" -b "$pkgdir/usr" "$kernver"
   # Signed like the in-tree modules, or the lockdown refuses it, and indexed in modules.dep.
@@ -285,7 +314,7 @@ _package_kernel() {
 }
 
 _package() {
-  cd $_srcname
+  cd "$srcdir/linux-aurora"
   export O="$PWD/build/base"
   _package_kernel "$pkgbase"
 }
@@ -298,7 +327,7 @@ _package-headers() {
 
   KARCH=arm64
 
-  cd $_srcname
+  cd "$srcdir/linux-aurora"
   O=build/base
   local builddir="$pkgdir/usr/lib/modules/$(<${O}/version)/build"
 
@@ -395,7 +424,7 @@ package_aurora-userpages() {
   depends=(glibc)
   options=(strip)
 
-  cd $_srcname
+  cd "$srcdir/linux-aurora"
   install -Dm755 tools/aurora-userpages/userpages "$pkgdir/usr/bin/userpages"
   install -Dm644 tools/aurora-userpages/README.rst "$pkgdir/usr/share/doc/aurora-userpages/README.rst"
   # Arch's GRUB reads /etc/default/grub.d after /etc/default/grub; the hook

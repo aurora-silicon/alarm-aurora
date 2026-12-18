@@ -220,6 +220,15 @@ jobs:
         with:
           path: cache/base
           key: alarm-base-v1-${{ hashFiles('images/base.json', 'keys/archlinuxarm-build-system.asc') }}
+      - name: Restore kernel ccache
+        if: matrix.package == 'linux-aurora'
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: cache/ccache
+          key: alarm-kernel-ccache-v1-${{ runner.arch }}-${{ hashFiles('packages/linux-aurora/config', 'images/base.json') }}-${{ github.run_id }}
+          restore-keys: |
+            alarm-kernel-ccache-v1-${{ runner.arch }}-${{ hashFiles('packages/linux-aurora/config', 'images/base.json') }}-
+            alarm-kernel-ccache-v1-${{ runner.arch }}-
       - name: Prepare build capacity for Firefox
         if: matrix.package == 'firefox'
         run: |
@@ -233,7 +242,25 @@ jobs:
         if: matrix.package != 'mesa-aurora-fex-guest' && matrix.package != 'aurora-flatpak-gl' && matrix.package != 'aurora-flatpak-gl-x86_64'
         run: |
           set -euo pipefail
-          docker run --rm --privileged -v "$PWD:/src" -w /src \
+          jobs="$(nproc)"
+          echo "Runner parallelism: nproc=$(nproc) OMARCHY_BUILD_JOBS=$jobs"
+          ccache_args=()
+          if [[ '${{ matrix.package }}' == linux-aurora ]]; then
+            mkdir -p cache/ccache
+            ccache_args=(
+              -e CCACHE_DIR=/src/cache/ccache
+              -e CCACHE_MAXSIZE=5G
+              -e CCACHE_COMPRESSION=true
+              -e CCACHE_COMPRESSIONLEVEL=6
+              -e CCACHE_COMPILERCHECK=content
+              -e CCACHE_NOHASHDIR=true
+              -e CCACHE_SLOPPINESS=time_macros,include_file_mtime,include_file_ctime,random_seed
+            )
+          fi
+          docker run --rm --privileged \
+            -e OMARCHY_BUILD_JOBS="$jobs" \
+            "${ccache_args[@]}" \
+            -v "$PWD:/src" -w /src \
             registry.fedoraproject.org/fedora:44 bash -euo pipefail -c '
               dnf install -y python3 gnupg2 tar gzip util-linux coreutils
               if [[ $1 == plymouth-theme-aurora ]]; then
@@ -303,6 +330,12 @@ jobs:
             out/gnome-settings-daemon-upgrade/
           include-hidden-files: true
           retention-days: 30
+      - name: Save kernel ccache
+        if: success() && matrix.package == 'linux-aurora' && github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: cache/ccache
+          key: alarm-kernel-ccache-v1-${{ runner.arch }}-${{ hashFiles('packages/linux-aurora/config', 'images/base.json') }}-${{ github.run_id }}
       # A failed attempt keeps its log under a name publication never reads.
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: failure()
