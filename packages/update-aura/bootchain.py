@@ -2008,12 +2008,12 @@ class Update:
         release = aura_release(version, aura)
         digests = self.stage1_loaded()
         if not digests:
-            if release is not None and release >= RECORDING_STAGE1:
-                raise Refused(
-                    f'Stage 1 {version} records the Stage 2 it loads, but this boot has no '
-                    f'next-stage measurement for trial {relative}'
-                )
-            return
+            if release is not None and TRIAL_STAGE1 <= release < RECORDING_STAGE1:
+                return
+            raise Refused(
+                f'Stage 1 {version or "(unknown)"} has no next-stage measurement '
+                f'for trial {relative}'
+            )
         if len(digests) != 1 or '' in digests:
             raise Refused(
                 f"this boot's Stage 1 next-stage measurement is unreadable or conflicting "

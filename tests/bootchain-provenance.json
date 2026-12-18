@@ -1,11 +1,11 @@
 {
   "repository": "https://github.com/aurora-silicon/fedora-aurora",
-  "commit": "e392074967bd1d7babee778d699d6ff2337542bd",
+  "commit": "fec0dd7dcf756a011a170dc4bf57d40ad09d8bea",
   "source_directory": "packages/update-aura",
   "copy_directory": "packages/update-aura",
   "upstream_files_sha256": {
-    "bootchain.py": "b0c733227d7e7398ebeb8e30493d1863b93bae0af24f1a6f6dcc7742537b64e7",
-    "test_bootchain.py": "355b3b6264a1c2e191eb6c57e8d11d6abedd919c67d18a4024287c61abd18f99"
+    "bootchain.py": "9354409b9f5be358281e87045041ff62ade1c664c1fb50c46a849d9065af52c3",
+    "test_bootchain.py": "c006b8f49e89d0f87087c0533b1146a028fcd0cd690864b9fc6667d1d2cd72ef"
   },
-  "adaptations": "None in these files: change them in fedora-aurora first and copy them here. bootchain_arch.py gives them Arch's paths. Vendored from fedora-aurora e392074967bd (fedora-aurora#909), adding Stage 1 next-stage measurement verification before commit alongside CTXR pin publication (#901) and unorderable running-version hold (#903)."
+  "adaptations": "None in these files: change them in fedora-aurora first and copy them here. bootchain_arch.py gives them Arch's paths. Vendored from fedora-aurora fec0dd7dcf75 (fedora-aurora#909), restricting absent Stage 1 next-stage measurements strictly to known non-recording trial loaders (b4-b11) alongside CTXR pin publication (#901) and unorderable running-version hold (#903)."
 }

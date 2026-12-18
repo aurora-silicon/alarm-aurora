@@ -1249,7 +1249,33 @@ class TrialTests(unittest.TestCase):
         self.commit()
         self.assertEqual(hashlib.sha256(self.target.read_bytes()).hexdigest(), full_digest)
 
-        # 3. Legacy non-recording Stage 1 (< 1.0.0b12) keeps explicit exception when no measurement is present.
+        # 3. Only known non-recording trial loaders (b4..b11) may commit without a measurement;
+        # absent, unparseable, dev-*, pre-b4, and >= b12 loaders MUST refuse without touching ESP.
+        for bad_ver in (None, b'unknown\0', b'dev-8785b07e4bf4\0', b'1.0.0b3\0', b'1.0.0b12\0'):
+            self.tearDown()
+            self.setUp()
+            self.trial_setup()
+            self.apply()
+            attempt_path = self.attempt(self.candidate.read_bytes())
+            attempt_before = attempt_path.read_bytes()
+            if bad_ver is None:
+                for p in ('aura,stage1-version', 'aurora,aura-stage1-version', 'asahi,m1n1-stage1-version'):
+                    f = self.root / 'proc/device-tree/chosen' / p
+                    if f.exists():
+                        f.unlink()
+            else:
+                self.put('/proc/device-tree/chosen/aura,stage1-version', bad_ver)
+            self.marker.write_bytes(b'spent\nm1n1/boot.bin.next\n')
+            self.put('/proc/device-tree/chosen/aurora,trial', b'm1n1/boot.bin.next\0')
+            self.sane()
+            with self.assertRaisesRegex(bootchain.Refused, 'measurement'):
+                self.commit()
+            self.assertEqual(self.target.read_bytes(), b'GOOD-STAGE2')
+            self.assertFalse(self.target.with_name('boot.bin.prev').exists())
+            self.assertEqual(self.marker.read_bytes(), b'spent\nm1n1/boot.bin.next\n')
+            self.assertEqual(attempt_path.read_bytes(), attempt_before)
+
+        # Known non-recording trial loader control (1.0.0b8) still commits without measurement.
         self.tearDown()
         self.setUp()
         self.trial_setup()
