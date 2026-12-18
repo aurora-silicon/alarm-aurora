@@ -10,7 +10,6 @@ pkgdesc='Aurora Silicon APFS and boot-stub upgrade tools'
 arch=('aarch64')
 url='https://github.com/aurora-silicon/apfs'
 license=('MIT' 'GPL-2.0-only')
-depends=('openssl' 'aurora-bless' 'aurora-nvram' 'curl' 'util-linux' 'cryptsetup' 'e2fsprogs' 'python' 'systemd')
 makedepends=('rust' 'cargo' 'make' 'python')
 provides=('aurora-stub' 'apfuse' 'aurora-upgrade')
 source=(
@@ -34,6 +33,7 @@ check() {
 }
 
 package() {
+  depends=('openssl' 'aurora-bless' 'aurora-nvram' 'curl' 'util-linux' 'cryptsetup' 'e2fsprogs' 'python' 'systemd')
   cd "$srcdir/apfs-$_commit"
   make -C crates/aurora-stub install DESTDIR="$pkgdir"
   install -Dm0755 target/release/apfuse "$pkgdir/usr/bin/apfuse"
