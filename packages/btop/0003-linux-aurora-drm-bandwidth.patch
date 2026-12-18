@@ -1,5 +1,5 @@
 diff --git a/src/btop_draw.cpp b/src/btop_draw.cpp
-index 1c3b1bc..1976bd0 100644
+index 1c3b1bc..2fa2086 100644
 --- a/src/btop_draw.cpp
 +++ b/src/btop_draw.cpp
 @@ -591,7 +591,7 @@ namespace Cpu {
@@ -31,18 +31,19 @@ index 1c3b1bc..1976bd0 100644
  						gpu_meters[i] = Draw::Meter{width_left, "cpu" };
  					}
  				}
-@@ -817,7 +817,9 @@ namespace Cpu {
+@@ -817,7 +817,10 @@ namespace Cpu {
  							if (gpu_auto and v_contains(Gpu::shown_panels, i)) {
  								continue;
  							}
 -							try {
 +							if (graph_field == "gpu-totals" and not gpus[i].gpu_utilization_valid) {
 +								out += Theme::c("inactive_fg") + ljust("N/A", graph_width);
++								if (graph_height > 1) out += Mv::d(graph_height - 1);
 +							} else try {
  								const auto& gpu_percent = gpus[i].gpu_percent;
  								out += graphs[i](safeVal(gpu_percent, graph_field), (data_same or redraw));
  							} catch (std::out_of_range& /* unused */) {
-@@ -833,6 +835,10 @@ namespace Cpu {
+@@ -833,6 +836,10 @@ namespace Cpu {
  								out += Theme::c("div_line") + (Symbols::v_line + Mv::l(1) + Mv::u(1))*graph_height + Mv::r(1) + Mv::d(1);
  						}
  					}
@@ -53,7 +54,7 @@ index 1c3b1bc..1976bd0 100644
  					else
  						out += graphs[0](safeVal(Gpu::shared_gpu_percent, graph_field), (data_same or redraw));
  				else
-@@ -980,7 +986,7 @@ namespace Cpu {
+@@ -980,7 +987,7 @@ namespace Cpu {
  					continue;
  				out += Mv::to(b_y + ++cy, b_x + 1) + Theme::c("main_fg") + Fx::b + "GPU";
  				if (gpus.size() > 1) out += rjust(to_string(i), 1 + (gpus.size() > 9));
@@ -62,7 +63,7 @@ index 1c3b1bc..1976bd0 100644
  					out += ' ';
  					if (b_columns > 1) {
  					out += gpu_meters[i](safeVal(gpus[i].gpu_percent, "gpu-totals"s).back())
-@@ -996,7 +1002,7 @@ namespace Cpu {
+@@ -996,7 +1003,7 @@ namespace Cpu {
  				}
  				if (gpus[i].supported_functions.mem_used) {
  						out += Theme::c("main_fg")
@@ -71,7 +72,7 @@ index 1c3b1bc..1976bd0 100644
  				}
  				if (gpus[i].supported_functions.mem_total) {
  						out += Theme::c("inactive_fg") + '/' + Theme::c("main_fg") + ljust(floating_humanizer(gpus[i].mem_total, true), 4);
-@@ -1082,7 +1088,7 @@ namespace Gpu {
+@@ -1082,7 +1089,7 @@ namespace Gpu {
  			graph_up_height = single_graph ? b_height_vec[index] : (b_height_vec[index] + 1) / 2;
  			int graph_low_height = single_graph ? 0 : b_height_vec[index] - graph_up_height;
  
@@ -80,7 +81,7 @@ index 1c3b1bc..1976bd0 100644
  				graph_upper = Draw::Graph{x + width - b_width - 3, graph_up_height, "cpu", safeVal(gpu.gpu_percent, "gpu-totals"s), graph_symbol, false, true}; // TODO cpu -> gpu
              	if (not single_graph) {
                  	graph_lower = Draw::Graph{
-@@ -1111,7 +1117,7 @@ namespace Gpu {
+@@ -1111,7 +1118,7 @@ namespace Gpu {
  		//* General GPU info
  		int rows_used = 1;
  		//? Gpu graph, meter & clock speed
@@ -89,7 +90,7 @@ index 1c3b1bc..1976bd0 100644
  			out += Fx::ub + Mv::to(y + rows_used, x + 1) + graph_upper(safeVal(gpu.gpu_percent, "gpu-totals"s), (data_same or redraw[index]));
  			if (not single_graph)
  				out += Mv::to(y + rows_used + graph_up_height, x + 1) + graph_lower(safeVal(gpu.gpu_percent, "gpu-totals"s), (data_same or redraw[index]));
-@@ -1130,10 +1136,24 @@ namespace Gpu {
+@@ -1130,10 +1137,23 @@ namespace Gpu {
  			rows_used++;
  		}
  
@@ -102,8 +103,7 @@ index 1c3b1bc..1976bd0 100644
 -			string clock_speed_string = to_string(gpu.gpu_clock_speed);
 -			out += Mv::to(b_y, b_x + b_width - 12) + Theme::c("div_line") + Symbols::h_line*(5-clock_speed_string.size())
 -				+ Symbols::title_left + Fx::b + Theme::c("title") + clock_speed_string + " MHz" + Fx::ub + Theme::c("div_line") + Symbols::title_right;
-+			const bool idle = gpu.gpu_utilization_valid and safeVal(gpu.gpu_percent, "gpu-totals"s).back() == 0;
-+			const string clock_speed_string = gpu.gpu_clock_valid ? to_string(gpu.gpu_clock_speed) + " MHz" : idle ? "idle" : "-- MHz";
++			const string clock_speed_string = gpu.gpu_clock_valid ? to_string(gpu.gpu_clock_speed) + " MHz" : gpu.is_idle() ? "idle" : "-- MHz";
 +			out += Mv::to(b_y, b_x + b_width - 12) + Theme::c("div_line") + Symbols::h_line*(9-clock_speed_string.size())
 +				+ Symbols::title_left + Fx::b + Theme::c("title") + clock_speed_string + Fx::ub + Theme::c("div_line") + Symbols::title_right;
 +		}
@@ -112,7 +112,7 @@ index 1c3b1bc..1976bd0 100644
 +			const int text_width = max(0, b_x - x - 3);
 +			out += Mv::to(y + 2, x + 2) + Theme::c("inactive_fg")
 +				+ string("GPU load unavailable").substr(0, text_width);
-+			if (gpu.mem_is_shared)
++			if (gpu.mem_is_shared and gpu.supported_functions.mem_used and height > 4)
 +				out += Mv::to(y + 3, x + 2) + string("Shared memory allocations").substr(0, text_width);
  		}
  
@@ -167,7 +167,7 @@ index 1c3b1bc..1976bd0 100644
  		return out + Fx::reset;
  	}
 diff --git a/src/btop_shared.hpp b/src/btop_shared.hpp
-index f243cef..79447be 100644
+index f243cef..3c8d819 100644
 --- a/src/btop_shared.hpp
 +++ b/src/btop_shared.hpp
 @@ -166,6 +166,10 @@ namespace Gpu {
@@ -181,7 +181,20 @@ index f243cef..79447be 100644
  		deque<long long> mem_utilization_percent = {0}; // TODO: properly handle GPUs that can't report some stats
  		long long mem_clock_speed = 0; // MHz
  
-@@ -293,6 +297,8 @@ namespace Mem {
+@@ -177,6 +181,12 @@ namespace Gpu {
+ 
+ 		gpu_info_supported supported_functions;
+ 
++		bool is_idle() const {
++			const auto& usage = gpu_percent.at("gpu-totals");
++			return supported_functions.gpu_utilization and gpu_utilization_valid
++				and not usage.empty() and usage.back() == 0;
++		}
++
+ 		// vector<proc_info> graphics_processes = {}; // TODO
+ 		// vector<proc_info> compute_processes = {};
+ 	};
+@@ -293,6 +303,8 @@ namespace Mem {
  	};
  
  	struct mem_info {
@@ -379,7 +392,7 @@ index 0000000..00482a8
 +
 +} // namespace AuroraDrm
 diff --git a/src/linux/btop_collect.cpp b/src/linux/btop_collect.cpp
-index cf16e74..78a6add 100644
+index cf16e74..6795240 100644
 --- a/src/linux/btop_collect.cpp
 +++ b/src/linux/btop_collect.cpp
 @@ -55,9 +55,11 @@ tab-size = 4
@@ -394,7 +407,7 @@ index cf16e74..78a6add 100644
  #endif
  
  #if defined(GPU_SUPPORT) && defined(INTEL_GPU_SUPPORT)
-@@ -2238,6 +2240,79 @@ namespace Gpu {
+@@ -2238,6 +2240,80 @@ namespace Gpu {
  	}
  
  	namespace Agx {
@@ -450,7 +463,8 @@ index cf16e74..78a6add 100644
 +				if (name.starts_with("renderD")) device.nodes.push_back("/dev/dri/" + name);
 +			}
 +			auto& gpu = gpus.emplace_back();
-+			gpu_names.push_back("Apple AGX (Aurora)");
++			gpu_names.resize(gpus.size());
++			gpu_names[device.index] = "Apple AGX (Aurora)";
 +			gpu.supported_functions = {
 +				.gpu_utilization = true, .mem_utilization = false,
 +				.gpu_clock = false, .mem_clock = false,
@@ -474,7 +488,7 @@ index cf16e74..78a6add 100644
  		static auto monotonic_now_ns() -> std::int64_t {
  			struct timespec ts{};
  			clock_gettime(CLOCK_MONOTONIC, &ts);
-@@ -2262,6 +2337,11 @@ namespace Gpu {
+@@ -2262,6 +2338,11 @@ namespace Gpu {
  				const auto dev = entry.path() / "device";
  				if (std::filesystem::exists(dev / "agx_stats", ec)) {
  					card_devices.push_back(dev);
@@ -486,7 +500,7 @@ index cf16e74..78a6add 100644
  				}
  			}
  			std::sort(card_devices.begin(), card_devices.end());
-@@ -2288,10 +2368,7 @@ namespace Gpu {
+@@ -2288,10 +2369,7 @@ namespace Gpu {
  			}
  
  			device_count = static_cast<uint32_t>(devices.size());
@@ -498,7 +512,7 @@ index cf16e74..78a6add 100644
  
  			const auto dt_compat = slurp_file("/proc/device-tree/compatible").value_or("");
  			slice_offset = gpus.size();
-@@ -2303,7 +2380,7 @@ namespace Gpu {
+@@ -2303,7 +2381,7 @@ namespace Gpu {
  			}
  
  			initialized = true;
@@ -507,7 +521,7 @@ index cf16e74..78a6add 100644
  			Agx::collect<1>(gpus.data() + slice_offset);
  			return true;
  		}
-@@ -2311,6 +2388,7 @@ namespace Gpu {
+@@ -2311,6 +2389,7 @@ namespace Gpu {
  		bool shutdown() {
  			if (not initialized) return false;
  			devices.clear();
@@ -515,7 +529,7 @@ index cf16e74..78a6add 100644
  			device_count = 0;
  			slice_offset = 0;
  			initialized = false;
-@@ -2319,9 +2397,12 @@ namespace Gpu {
+@@ -2319,9 +2398,12 @@ namespace Gpu {
  
  		template <bool is_init> bool collect(gpu_info* gpus_slice) {
  			if (not initialized) return false;
@@ -528,7 +542,7 @@ index cf16e74..78a6add 100644
  			}
  			return true;
  		}
-@@ -2347,13 +2428,16 @@ namespace Gpu {
+@@ -2347,13 +2429,16 @@ namespace Gpu {
  
  		//* Calculate average usage
  		long long avg = 0;
@@ -547,7 +561,7 @@ index cf16e74..78a6add 100644
  				mem_usage_total += gpu.mem_used;
  			if (gpu.supported_functions.mem_total)
  				mem_total += gpu.mem_total;
-@@ -2374,7 +2458,7 @@ namespace Gpu {
+@@ -2374,7 +2459,7 @@ namespace Gpu {
  			}
  		}
  
@@ -556,7 +570,7 @@ index cf16e74..78a6add 100644
  		if (mem_total != 0)
  			shared_gpu_percent.at("gpu-vram-total").push_back(static_cast<long long>(round(mem_usage_total * 100.0 / mem_total)));
  		if (gpu_pwr_total_max != 0)
-@@ -2461,6 +2545,15 @@ namespace Mem {
+@@ -2461,6 +2546,15 @@ namespace Mem {
  		auto totalMem = get_totalMem();
  		auto& mem = current_mem;
  
@@ -585,6 +599,28 @@ index 5a53dfd..a1b3a0e 100644
 +  add_executable(aurora_test aurora.cpp)
 +  add_test(NAME aurora COMMAND aurora_test)
 +endif()
+diff --git a/tests/agx_gpu.cpp b/tests/agx_gpu.cpp
+index a543786..3952e38 100644
+--- a/tests/agx_gpu.cpp
++++ b/tests/agx_gpu.cpp
+@@ -462,3 +462,17 @@ TEST(agx_gpu, device_state_all_temps_unreadable_never_fabricates_zero) {
+ 	}
+ }
+ #endif
++
++#ifdef GPU_SUPPORT
++TEST(agx_gpu, clock_without_engine_samples_does_not_imply_idle) {
++	Gpu::gpu_info gpu{};
++	gpu.supported_functions.gpu_utilization = false;
++	EXPECT_FALSE(gpu.is_idle());
++	gpu.supported_functions.gpu_utilization = true;
++	EXPECT_FALSE(gpu.is_idle());
++	gpu.gpu_percent.at("gpu-totals").push_back(0);
++	EXPECT_TRUE(gpu.is_idle());
++	gpu.gpu_utilization_valid = false;
++	EXPECT_FALSE(gpu.is_idle());
++}
++#endif
 diff --git a/tests/aurora.cpp b/tests/aurora.cpp
 new file mode 100644
 index 0000000..859cfbc
