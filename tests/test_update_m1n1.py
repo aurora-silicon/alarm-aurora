@@ -8,6 +8,7 @@ the pacman hook in real pacman transactions.
 import contextlib
 import fcntl
 import io
+import json
 import gzip
 import hashlib
 import importlib.util
@@ -636,60 +637,14 @@ class Recipes(unittest.TestCase):
         self.assertLess(unmount, guarded)
         self.assertEqual(text.count('prepare-ctxr-stage2.py'), 1)
 
-    def test_the_aura_recipe_orders_post_tag_version_tags(self):
-        snippet = self.step('aura', '  local release count', '  fi')
-        git_env = dict(
-            os.environ,
-            GIT_AUTHOR_NAME='Test',
-            GIT_AUTHOR_EMAIL='test@example.invalid',
-            GIT_COMMITTER_NAME='Test',
-            GIT_COMMITTER_EMAIL='test@example.invalid',
-        )
-        with tempfile.TemporaryDirectory() as temporary:
-            repo = Path(temporary)
-            def git(*args):
-                return subprocess.run(['git', *args], cwd=repo, check=True,
-                                      capture_output=True, text=True, env=git_env).stdout.strip()
-            def eval_tag():
-                sha = git('rev-parse', 'HEAD')
-                res = subprocess.run(
-                    ['bash', '-c', f'_commit={sha}; f() {{\n{snippet}\n}}; f; printf "%s" "$AURA_VERSION_TAG"'],
-                    cwd=repo, check=True, capture_output=True, text=True, env=git_env)
-                return res.stdout, sha[:8]
-
-            git('init', '-q')
-            (repo / 'VERSION').write_text('1.0.0b18\n')
-            git('add', 'VERSION')
-            git('commit', '-q', '-m', 'release')
-            git('tag', '-a', 'v1.0.0b18', '-m', 'v1.0.0b18')
-            tag, _ = eval_tag()
-            self.assertEqual(tag, '1.0.0b18')
-
-            for i in (1, 2):
-                (repo / 'note.txt').write_text(f'{i}\n')
-                git('add', 'note.txt')
-                git('commit', '-q', '-m', f'c{i}')
-            tag, short = eval_tag()
-            self.assertEqual(tag, f'1.0.0b18-2-g{short}')
-            self.assertEqual(bootchain.bootchain.aura_release(tag, aura=True), (1, 0, 0, 0, 18, 0, 2))
-
-            git('tag', 'v1.0.0b18.2', 'HEAD~1')
-            git('tag', 'v1.0.0b18.3-rc1')
-            tag, short = eval_tag()
-            self.assertEqual(tag, f'1.0.0b18.2-1-g{short}')
-            git('tag', 'v1.0.0b18.3')
-            tag, _ = eval_tag()
-            self.assertEqual(tag, '1.0.0b18.3')
-            self.assertTrue(bootchain.bootchain.aura_is_older(
-                '1.0.0b18.2', tag, running_aura=True))
-            git('tag', 'v1.0.0b18.10')
-            self.assertEqual(eval_tag()[0], '1.0.0b18.10')
-
-            (repo / 'VERSION').write_text('1.0.0b19\n')
-            git('add', 'VERSION')
-            git('commit', '-q', '-m', 'bump')
-            tag, short = eval_tag()
-            self.assertEqual(tag, f'1.0.0b19-g{short}')
+    def test_the_aura_stage2_is_the_release_image_and_orders_above_its_predecessors(self):
+        # The package ships the release's aura.bin unchanged, so the version the updater
+        # reads is the release's. It must order above every Stage 2 a distribution
+        # build has installed, or update-aura holds it as a downgrade.
+        release = json.loads((ROOT / 'sources.json').read_text())['aura']['extra_sources']['aura-stage2-release']
+        version = release['release_tag'].removeprefix('v')
+        for running in ('1.0.0b21.2', '1.0.0b21.3', '1.0.0b21.3-ga50b4a4c', '1.0.0b21-ga50b4a4c'):
+            self.assertFalse(bootchain.bootchain.aura_is_older(version, running, running_aura=True), running)
 
 
 class UpdateAuraPathSelectionTests(unittest.TestCase):

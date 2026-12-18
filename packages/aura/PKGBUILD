@@ -1,13 +1,13 @@
 # Aurora bootloader; ordinary updates refresh ESP Stage 2, never enroll Stage 1.
 pkgname=aura
-pkgver=1.0.0b21.r20261217
-pkgrel=2
+pkgver=1.0.0b21.4
+pkgrel=1
 pkgdesc='Aurora Silicon bootloader for Apple Silicon'
 arch=('aarch64')
 groups=('aurora-platform-apple-silicon')
 url='https://github.com/aurora-silicon/aura'
 license=('MIT' 'GPL-2.0-only')
-_commit=a50b4a4c0409af57336935e3d7b46594c9d276a1
+_commit=1a5657ffd67783b890b30d2dfa2aa56c0e4319b4
 _stage1_commit=4dbe902be7f3acf7f17b06449001354798955908
 # 1 once the pinned source has no monitor (aura#77); prepare() checks it. Such an
 # aura moves the kernel into the CTXR window, so it requires a kernel built with
@@ -27,13 +27,20 @@ _stage1_release_sha256='061176f2985d3253ee1c4bd580d99a23840e18553e18ed865667f372
 _stage1_raw_sha256='b10b4107eaca37b9c70f19d5a44bfd387c735b665aef5b9882fc8217b7dbef62'
 _stage1_macho_sha256='52059aa20ebf7238b2d898d428cedaec9505c5fd60af17bdfad99ae547cd83c3'
 _stage1_boot_macho_sha256='d30e176158fc5c0ff8a4a4bd38a7585f70ca67a63224d24388e57e8680a5a95d'
-noextract=("$_stage1_release_zip")
+# Stage 2 is the published release's aura.bin, unchanged, so the packaged
+# image is byte-identical to the release (package() checks its digest).
+_stage2_release_tag=v1.0.0b21.4
+_stage2_release_zip="aura-1.0.0b21.4-stage2.zip"
+_stage2_release_sha256='934da08f61a04411825a5cd03cdc55b0379f982b890f604c1d0324adf916010e'
+_stage2_sha256='b23a9e2ae3bd4537c3900d02ab85ce6440ec7a282c43e81c268e061237c94ed5'
+noextract=("$_stage1_release_zip" "$_stage2_release_zip")
 source=("aura::git+$url.git#commit=$_commit"
         "aura-stage1::git+$url.git#commit=$_stage1_commit"
         "$_stage1_release_zip::$url/releases/download/$_stage1_release_tag/$_stage1_release_zip"
+        "$_stage2_release_zip::$url/releases/download/$_stage2_release_tag/$_stage2_release_zip"
         build-qualification.json
         validate-qualification.py)
-sha256sums=('SKIP' 'SKIP' '061176f2985d3253ee1c4bd580d99a23840e18553e18ed865667f37293b31930' 'd490887789b77227294b0c084388e9954bf44254745580bb661c9a802c60e419' 'd89f89a68105e4663bdf14bf9d4d70f3fad79538a4c566e8fae73c0b40a9be26')
+sha256sums=('SKIP' 'SKIP' '061176f2985d3253ee1c4bd580d99a23840e18553e18ed865667f37293b31930' '934da08f61a04411825a5cd03cdc55b0379f982b890f604c1d0324adf916010e' '7e469b06cd084fa8b4ae45070bee9ad4ff65d3d9371f92d4c792fb849cc8660c' 'd89f89a68105e4663bdf14bf9d4d70f3fad79538a4c566e8fae73c0b40a9be26')
 prepare() {
   rustup toolchain install stable --profile minimal --target aarch64-unknown-none-softfloat
   [[ $(git -C aura rev-parse HEAD) == "$_commit" ]]
@@ -48,27 +55,9 @@ prepare() {
 build() {
   cd aura
   export RUSTUP_TOOLCHAIN=stable
-  # VERSION stays at the base beta on maintenance branches. Use the newest
-  # reachable point release so a b21.3 build also orders above literal b21.2.
-  local release count tag
-  release="$(cat VERSION)"
-  while IFS= read -r tag; do
-    [[ ${tag#"v$release."} =~ ^[1-9][0-9]*$ ]] || continue
-    release=${tag#v}
-    break
-  done < <(git tag --merged HEAD --sort=-version:refname --list "v$release.[0-9]*")
-  if [[ "$(git rev-parse --verify "refs/tags/v$release^{commit}" 2>/dev/null)" == "$_commit" ]]; then
-    export AURA_VERSION_TAG="$release"
-  elif git merge-base --is-ancestor "v$release" HEAD 2>/dev/null &&
-       count="$(git rev-list --count "v$release..HEAD" 2>/dev/null)" &&
-       (( count > 0 )); then
-    export AURA_VERSION_TAG="${release}-${count}-g${_commit:0:8}"
-  else
-    export AURA_VERSION_TAG="${release}-g${_commit:0:8}"
-  fi
   # Vendor the canonical published Stage 1 binaries verbatim so packaged digests
   # match the signed release manifest and SEP attestation (coih). Keep building
-  # the secure-flavour Stage 1, Stage 2 and tools from the pinned source.
+  # the secure-flavour Stage 1 and tools from the pinned source.
   rm -rf "$srcdir/stage1-release"
   python3 -m zipfile -e "$srcdir/$_stage1_release_zip" "$srcdir/stage1-release"
   install -Dm644 "$srcdir/stage1-release/aura.bin" "$srcdir/stage1/aura-raw.bin"
@@ -87,8 +76,8 @@ build() {
     install -Dm644 build/aura.bin "$srcdir/stage1/aura-secure-raw.bin"
     install -Dm644 build/aura-boot.macho "$srcdir/stage1/aura-secure-boot.macho"
   )
-  make clean
-  make -j"${OMARCHY_BUILD_JOBS:-10}" RELEASE=1 CHAINLOADING=1 ESP_STAGE2=1 USE_CLANG=1 BUILTIN_LOGO=aurora
+  rm -rf "$srcdir/stage2-release"
+  python3 -m zipfile -e "$srcdir/$_stage2_release_zip" "$srcdir/stage2-release"
 }
 package() {
   # Required on the installed system, not to build the bootloader. A Mach-O Mac
@@ -96,7 +85,7 @@ package() {
   # A new aura reaches Stage 2 through the updater's aura-try trial.
   depends=('update-aura>=20261023-21' 'aurora-stage2-ctxr-slot' 'aurora-stage2-trial' 'uboot-aurora' "${_ctxr_kernel[@]}")
   # Building a PR candidate does not assert release/hardware qualification.
-  install -Dm644 aura/build/aura.bin "$pkgdir/usr/lib/aurora-boot/aura.bin"
+  install -Dm644 stage2-release/aura.bin "$pkgdir/usr/lib/aurora-boot/aura.bin"
   # LEGACY-ASAHI(2027-02-28): keep legacy payload paths while updaters migrate.
   install -d "$pkgdir/usr/lib/asahi-boot" "$pkgdir/usr/lib/m1n1-neo"
   ln -s ../aurora-boot/aura.bin "$pkgdir/usr/lib/asahi-boot/m1n1.bin"
@@ -108,8 +97,9 @@ package() {
   install -Dm644 stage1/aura-raw.bin "$pkgdir/usr/share/aura/stage1/aura-raw.bin"
   install -Dm644 stage1/aura-boot.macho "$pkgdir/usr/share/aura/stage1/aura-boot.macho"
   install -Dm644 stage1/aura.macho "$pkgdir/usr/share/aura/stage1/aura.macho"
-  # Fail the package build if any packaged Stage 1 binary differs from the published release.
+  # Fail the package build if any packaged aura binary differs from the published release.
   sha256sum -c - <<EOF
+$_stage2_sha256  $pkgdir/usr/lib/aurora-boot/aura.bin
 $_stage1_raw_sha256  $pkgdir/usr/share/aura/stage1/aura-raw.bin
 $_stage1_macho_sha256  $pkgdir/usr/share/aura/stage1/aura.macho
 $_stage1_boot_macho_sha256  $pkgdir/usr/share/aura/stage1/aura-boot.macho
