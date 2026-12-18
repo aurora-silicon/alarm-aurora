@@ -1,0 +1,55 @@
+# Maintainer: Aurora Silicon <ryan@aurorasilicon.org>
+pkgname=aurora-stub-tools
+pkgver=0.1.0
+pkgrel=1
+_commit=ceffd9e0f3ac4c07498fd773531749d392705839
+_sha256=138bf3b1863b1ee7ff0784f17e573d1835533027404510cd8df4a3a700170017
+_installer_commit=ae7008f020712698a3a392d1b4dbc9d2b36aeecf
+_installer_sha256=5825175ade263c49e5252d734d37a940804c5e667c778144b672265c7b6d3b2a
+pkgdesc='Aurora Silicon APFS and boot-stub upgrade tools'
+arch=('aarch64')
+url='https://github.com/aurora-silicon/apfs'
+license=('MIT' 'GPL-2.0-only')
+depends=('openssl' 'aurora-bless' 'aurora-nvram' 'curl' 'util-linux' 'cryptsetup' 'e2fsprogs' 'python' 'systemd')
+makedepends=('rust' 'cargo' 'make' 'python')
+provides=('aurora-stub' 'apfuse' 'aurora-upgrade')
+source=(
+  "apfs-${_commit}.tar.gz::https://codeload.github.com/aurora-silicon/apfs/tar.gz/${_commit}"
+  "aurora-installer-${_installer_commit}.tar.gz::https://codeload.github.com/aurora-silicon/aurora-installer/tar.gz/${_installer_commit}"
+)
+sha256sums=(
+  "$_sha256"
+  "$_installer_sha256"
+)
+
+build() {
+  cd "$srcdir/apfs-$_commit"
+  cargo build --locked --release -p aurora-stub -p apfuse-cli
+}
+
+check() {
+  cd "$srcdir/apfs-$_commit"
+  cargo test --locked -p apfuse-cli
+  make -C "$srcdir/aurora-installer-$_installer_commit/tools/upgrade" check
+}
+
+package() {
+  cd "$srcdir/apfs-$_commit"
+  make -C crates/aurora-stub install DESTDIR="$pkgdir"
+  install -Dm0755 target/release/apfuse "$pkgdir/usr/bin/apfuse"
+  install -Dm0644 \
+    crates/aurora-stub/data/stage1-metadata/root-ed25519.der \
+    crates/aurora-stub/data/stage1-metadata/root-mldsa87.der \
+    crates/aurora-stub/data/stage1-metadata/root-pins.sha384 \
+    crates/aurora-stub/data/stage1-metadata/beta.pub \
+    crates/aurora-stub/data/stage1-metadata/beta-mldsa65.der \
+    crates/aurora-stub/data/stage1-metadata/beta-subkey-cert.txt \
+    crates/aurora-stub/data/stage1-metadata/beta-subkey-cert.root-ed25519.sig \
+    crates/aurora-stub/data/stage1-metadata/beta-subkey-cert.root-mldsa87.sig \
+    crates/aurora-stub/data/stage1-metadata/revoked-subkeys.txt \
+    crates/aurora-stub/data/stage1-metadata/revoked-subkeys.root-ed25519.sig \
+    crates/aurora-stub/data/stage1-metadata/revoked-subkeys.root-mldsa87.sig \
+    -t "$pkgdir/usr/share/aurora-stub/keys/stage1-metadata"
+  make -C "$srcdir/aurora-installer-$_installer_commit/tools/upgrade" install DESTDIR="$pkgdir" PREFIX=/usr
+  install -Dm0644 LICENSES/MIT.txt "$pkgdir/usr/share/licenses/$pkgname/MIT.txt"
+}
