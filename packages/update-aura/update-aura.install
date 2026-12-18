@@ -41,11 +41,19 @@ fi
 # End legacy migration
 )
 
+_offer_boot_upgrade() {
+  if [ -r /etc/profile.d/aurora-upgrade-offer.sh ]; then
+    # shellcheck disable=SC1091
+    (AURORA_OFFER_FORCE=1 . /etc/profile.d/aurora-upgrade-offer.sh) || :
+  fi
+}
+
 post_install() {
   _migrate_legacy_config
   systemctl stop macsmc-battery-charge-control-end-threshold.path >/dev/null 2>&1 || :
   _remove_obsolete_vendor_firmware
   _preset_stage2_units
+  _offer_boot_upgrade
 }
 
 post_upgrade() {
@@ -56,6 +64,7 @@ post_upgrade() {
   if [ "$(vercmp "$2" 20261023-4)" -lt 0 ]; then
     _preset_stage2_units
   fi
+  _offer_boot_upgrade
 }
 
 pre_upgrade() {
