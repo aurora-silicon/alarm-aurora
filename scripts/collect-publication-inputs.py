@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Assemble a complete set from authenticated, input-identical native builds."""
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 import hashlib
 import json
 from pathlib import Path
@@ -207,7 +208,11 @@ def snapshot_keyring(root, home):
     return home
 
 
-def collect_plan(root, plan, repository, output, base_dir=None, require_attestation=True):
+ATTESTATION_WORKERS = 8
+
+
+def collect_plan(root, plan, repository, output, base_dir=None, require_attestation=True,
+                 *, max_workers=ATTESTATION_WORKERS):
     """Collect exactly the artifacts resolve-build-runs.py chose."""
     if plan.get('schema') != 1 or plan.get('action') != 'publish' or plan.get('missing'):
         raise ValueError('The build plan is not publishable')
@@ -220,8 +225,32 @@ def collect_plan(root, plan, repository, output, base_dir=None, require_attestat
     downloads = Path('publication-downloads')
     downloads.mkdir(exist_ok=True)
     receipt, builds, carried_builds = [], {}, {}
+    eligible_cache, attests_cache, api_cache = {}, {}, {}
     keyring = None
     manifest = {}
+
+    def cached_eligible(metadata, allow_tooling_drift):
+        key = (metadata.get('head_sha'), metadata.get('event'), metadata.get('head_branch'),
+               metadata.get('conclusion'), metadata.get('path'),
+               (metadata.get('head_repository') or {}).get('full_name'), allow_tooling_drift)
+        if key not in eligible_cache:
+            eligible_cache[key] = eligible_recipes(root, metadata, repository,
+                                                   allow_tooling_drift=allow_tooling_drift)
+        return eligible_cache[key]
+
+    def cached_attests(commit):
+        if commit not in attests_cache:
+            attests_cache[commit] = attests(root, commit)
+        return attests_cache[commit]
+
+    def cached_api(route, *, paginate=False):
+        key = (route, paginate)
+        if key not in api_cache:
+            api_cache[key] = pkg_provenance.lib.gh_api(route, paginate=paginate)
+        return api_cache[key]
+
+    staged_entries = []
+    attestation_tasks = []
     for name, item in sorted(plan['recipes'].items()):
         if item.get('base'):
             if base_dir is None:
@@ -232,11 +261,12 @@ def collect_plan(root, plan, repository, output, base_dir=None, require_attestat
             metadata = {'conclusion': 'success', 'head_repository': {'full_name': repository},
                         'path': '.github/workflows/packages.yml', 'event': 'workflow_dispatch',
                         'head_sha': item['head_sha'], 'head_branch': 'main'}
-            if name not in eligible_recipes(root, metadata, repository, allow_tooling_drift=True):
+            if name not in cached_eligible(metadata, allow_tooling_drift=True):
                 raise ValueError(f'{name}: the snapshot build no longer matches the recipe')
             invocations = {}
             carried_gcp = item.get('gcp_provenance')
-            if require_attestation and attests(root, item['head_sha']) and carried_gcp is not None:
+            attested = require_attestation and cached_attests(item['head_sha'])
+            if attested and carried_gcp is not None:
                 run_id = item.get('run')
                 if type(run_id) is not int or run_id <= 0:
                     raise ValueError(f'{name}: carried GCP provenance requires a numeric build run ID')
@@ -244,39 +274,27 @@ def collect_plan(root, plan, repository, output, base_dir=None, require_attestat
                 run_meta = carried_builds.get(run_key) or builds.get(run_key) or gh_json(
                     f'repos/{repository}/actions/runs/{run_key}')
                 carried_builds[run_key] = run_meta
-                if not pkg_provenance.verified_gcp_receipt({**item, 'name': name}, run_meta, repository, manifest):
+                if not pkg_provenance.verified_gcp_receipt(
+                        {**item, 'name': name}, run_meta, repository, manifest, api=cached_api):
                     raise ValueError(f'{name}: carried GCP provenance does not match the recorded build attempt')
-                invocations = pkg_provenance.gcp_build_invocations(run_meta, repository, name)
+                invocations = pkg_provenance.gcp_build_invocations(run_meta, repository, name, api=cached_api)
             packages = []
-            evidence = {}
             for filename in item['packages']:
                 path = base_dir / filename
                 if not PACKAGE.fullmatch(filename):
                     raise ValueError('Unexpected snapshot package name')
                 verify_base_package(path, manifest, keyring)
-                if require_attestation and attests(root, item['head_sha']):
-                    invocation = verify_attestation(path, repository, item['head_sha'], invocations)
-                    if invocation:
-                        if (carried_gcp is not None
-                                and invocation != carried_gcp['packages'][filename]['invocation_uri']):
-                            raise ValueError(f'{name}: carried attestation does not match recorded GCP attempt')
-                        evidence[filename] = {'sha256': manifest[filename]['sha256'],
-                                              'invocation_uri': invocation, 'job_id': invocations[invocation]}
+                if attested:
+                    attestation_tasks.append(('carried', name, filename, path, item['head_sha'],
+                                              invocations, carried_gcp))
                 shutil.copyfile(path, output / filename)
                 packages.append(filename)
-            entry = {'build_run': item.get('run'), 'artifact_id': item.get('artifact'), 'name': name,
-                     'head_sha': item['head_sha'], 'reused_from': item['base'], 'packages': packages}
-            if evidence:
-                if len({record['invocation_uri'] for record in evidence.values()}) != 1:
-                    raise ValueError(f'{name}: packages were attested by different build attempts')
-                entry['gcp_provenance'] = {'schema': 1, 'source_sha': item['head_sha'],
-                                           'run_id': item['run'], 'packages': evidence}
-            receipt.append(entry)
+            staged_entries.append(('carried', name, item, packages, invocations, carried_gcp, None))
             continue
         run = str(item['run'])
         metadata = builds.get(run) or gh_json(f'repos/{repository}/actions/runs/{run}')
         builds[run] = metadata
-        if name not in eligible_recipes(root, metadata, repository):
+        if name not in cached_eligible(metadata, allow_tooling_drift=False):
             raise ValueError(f'{name}: run {run} is not a publishable build of the current recipe')
         artifact = gh_json(f'repos/{repository}/actions/artifacts/{item["artifact"]}')
         if (artifact.get('workflow_run', {}).get('id') != int(run) or artifact['name'] != name
@@ -291,26 +309,69 @@ def collect_plan(root, plan, repository, output, base_dir=None, require_attestat
         packages = collect_archive(archive, artifact, staging)
         if not packages:
             raise ValueError(f'{name}: the artifact holds no package archive')
-        attested = require_attestation and attests(root, metadata['head_sha'])
-        invocations = pkg_provenance.gcp_build_invocations(metadata, repository, name) if attested else {}
-        evidence = {}
+        attested = require_attestation and cached_attests(metadata['head_sha'])
+        invocations = pkg_provenance.gcp_build_invocations(metadata, repository, name, api=cached_api) if attested else {}
         for filename in packages:
             pkg_path = staging / filename
             if attested:
-                invocation = verify_attestation(pkg_path, repository, metadata['head_sha'], invocations)
-                if invocation:
-                    evidence[filename] = {'sha256': file_sha256(pkg_path),
-                                          'invocation_uri': invocation, 'job_id': invocations[invocation]}
+                attestation_tasks.append(('fresh', name, filename, pkg_path, metadata['head_sha'],
+                                          invocations, None))
             shutil.copyfile(pkg_path, output / filename)
         archive.unlink()
-        entry = {'build_run': int(run), 'artifact_id': artifact['id'], 'name': name,
-                 'head_sha': metadata['head_sha'], 'digest': artifact['digest'], 'packages': packages}
-        if evidence:
-            if len(evidence) != len(packages) or len({record['invocation_uri'] for record in evidence.values()}) != 1:
-                raise ValueError(f'{name}: packages were attested by different build attempts')
-            entry['gcp_provenance'] = {'schema': 1, 'source_sha': metadata['head_sha'],
-                                       'run_id': int(run), 'packages': evidence}
-        receipt.append(entry)
+        staged_entries.append(('fresh', name, item, packages, invocations, None, (int(run), artifact, metadata)))
+
+    invocations_by_pkg = {}
+    if attestation_tasks:
+        workers = max(1, min(max_workers, len(attestation_tasks)))
+        if workers == 1:
+            for kind, name, filename, pkg_path, commit, invocations, _ in attestation_tasks:
+                invocations_by_pkg[(name, filename)] = (
+                    verify_attestation(pkg_path, repository, commit, invocations), pkg_path
+                )
+        else:
+            def check_one(task):
+                _, name, filename, pkg_path, commit, invocations, _ = task
+                return (name, filename), (verify_attestation(pkg_path, repository, commit, invocations), pkg_path)
+            with ThreadPoolExecutor(max_workers=workers) as pool:
+                for key, value in pool.map(check_one, attestation_tasks):
+                    invocations_by_pkg[key] = value
+
+    for kind, name, item, packages, invocations, carried_gcp, fresh_meta in staged_entries:
+        evidence = {}
+        if kind == 'carried':
+            for filename in packages:
+                result = invocations_by_pkg.get((name, filename))
+                if result and result[0]:
+                    invocation = result[0]
+                    if (carried_gcp is not None
+                            and invocation != carried_gcp['packages'][filename]['invocation_uri']):
+                        raise ValueError(f'{name}: carried attestation does not match recorded GCP attempt')
+                    evidence[filename] = {'sha256': manifest[filename]['sha256'],
+                                          'invocation_uri': invocation, 'job_id': invocations[invocation]}
+            entry = {'build_run': item.get('run'), 'artifact_id': item.get('artifact'), 'name': name,
+                     'head_sha': item['head_sha'], 'reused_from': item['base'], 'packages': packages}
+            if evidence:
+                if len({record['invocation_uri'] for record in evidence.values()}) != 1:
+                    raise ValueError(f'{name}: packages were attested by different build attempts')
+                entry['gcp_provenance'] = {'schema': 1, 'source_sha': item['head_sha'],
+                                           'run_id': item['run'], 'packages': evidence}
+            receipt.append(entry)
+        else:
+            run_id, artifact, metadata = fresh_meta
+            for filename in packages:
+                result = invocations_by_pkg.get((name, filename))
+                if result and result[0]:
+                    invocation, pkg_path = result
+                    evidence[filename] = {'sha256': file_sha256(pkg_path),
+                                          'invocation_uri': invocation, 'job_id': invocations[invocation]}
+            entry = {'build_run': run_id, 'artifact_id': artifact['id'], 'name': name,
+                     'head_sha': metadata['head_sha'], 'digest': artifact['digest'], 'packages': packages}
+            if evidence:
+                if len(evidence) != len(packages) or len({record['invocation_uri'] for record in evidence.values()}) != 1:
+                    raise ValueError(f'{name}: packages were attested by different build attempts')
+                entry['gcp_provenance'] = {'schema': 1, 'source_sha': metadata['head_sha'],
+                                           'run_id': run_id, 'packages': evidence}
+            receipt.append(entry)
     names = [path.name for path in output.iterdir()]
     if len(names) != len({name for entry in receipt for name in entry['packages']}):
         raise ValueError('Two recipes produced the same package file')

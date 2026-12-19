@@ -357,3 +357,57 @@ class CarriedSnapshotTests(unittest.TestCase):
                                                     text=True).strip()
         with self.assertRaisesRegex(ValueError, 'no longer matches'):
             self.collect()
+
+    def test_parallel_attestation_verifies_every_package_and_propagates_failures(self):
+        gpg = ['gpg', '--homedir', str(self.home), '--batch', '--pinentry-mode', 'loopback', '--passphrase', '']
+        extra_recipe = self.root / 'packages/aura/PKGBUILD'
+        extra_recipe.parent.mkdir(parents=True)
+        extra_recipe.write_text('pkgver=1\n')
+        subprocess.run(['git', '-C', str(self.root), 'add', '.'], check=True)
+        subprocess.run(['git', '-C', str(self.root), '-c', 'user.name=t', '-c', 'user.email=t@example.org',
+                        'commit', '-qm', 'add aura'], check=True)
+        self.head = subprocess.check_output(['git', '-C', str(self.root), 'rev-parse', 'HEAD'], text=True).strip()
+        aura_pkg = self.base / 'aura-1-1-aarch64.pkg.tar.zst'
+        aura_pkg.write_bytes(b'signed aura bytes')
+        subprocess.run(gpg + ['--detach-sign', '--output', str(aura_pkg) + '.sig', str(aura_pkg)], check=True)
+        manifest = json.loads((self.base / 'manifest.json').read_text())
+        manifest['packages'].append({
+            'filename': aura_pkg.name, 'bytes': aura_pkg.stat().st_size,
+            'sha256': hashlib.sha256(aura_pkg.read_bytes()).hexdigest(),
+        })
+        (self.base / 'manifest.json').write_text(json.dumps(manifest))
+        self.plan = {
+            'schema': 1, 'action': 'publish', 'missing': [], 'head': self.head, 'base_release': 'testing-1',
+            'recipes': {
+                'alarm-mesa': {'base': 'testing-1', 'run': 7, 'artifact': 70, 'head_sha': self.head,
+                               'packages': ['mesa-1-1-aarch64.pkg.tar.zst']},
+                'alarm-aura': {'base': 'testing-1', 'run': 8, 'artifact': 80, 'head_sha': self.head,
+                               'packages': [aura_pkg.name]},
+            },
+        }
+        verified = []
+
+        def fake_verify(path, repository, commit, invocations=None):
+            verified.append(path.name)
+            return None
+
+        with patch.object(module, 'attests', return_value=True) as mock_attests, \
+                patch.object(module, 'verify_attestation', side_effect=fake_verify):
+            self.collect()
+        self.assertEqual(sorted(verified), ['aura-1-1-aarch64.pkg.tar.zst', 'mesa-1-1-aarch64.pkg.tar.zst'])
+        mock_attests.assert_called_once_with(self.root, self.head)
+        record = json.loads((Path(self.temp.name) / 'publication-inputs.json').read_text())
+        self.assertEqual([a['name'] for a in record['artifacts']], ['alarm-aura', 'alarm-mesa'])
+
+        def fail_one(path, repository, commit, invocations=None):
+            if path.name == aura_pkg.name:
+                raise ValueError('bad attestation')
+            return None
+
+        fail_dir = Path(self.temp.name) / 'fail-run'
+        fail_dir.mkdir()
+        with chdir(fail_dir), patch.object(module, 'attests', return_value=True), \
+                patch.object(module, 'verify_attestation', side_effect=fail_one):
+            with self.assertRaisesRegex(ValueError, 'bad attestation'):
+                module.collect_plan(self.root, self.plan, 'aurora-silicon/alarm-aurora',
+                                    fail_dir / 'out', self.base)
