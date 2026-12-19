@@ -149,6 +149,8 @@ jobs:
           IMPORT_DIR: ${{ steps.import.outputs.dir }}
         run: |
           set -euo pipefail
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
           say() { echo "$*" | tee -a "$GITHUB_STEP_SUMMARY"; }
           act() { if [[ $LIVE == true ]]; then "$@"; else say "dry run: $*"; fi; }
           if [[ $(git rev-parse HEAD:packages/firefox) == "$IMPORT_TREE" ]]; then
