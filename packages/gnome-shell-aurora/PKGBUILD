@@ -1,5 +1,5 @@
-# Arch's gnome-shell 1:51.1-1 recipe (Jan Alexander Steffens, Fabian Bornschein) with one
-# Aurora patch: a built-in panel neither loads nor saves the shell's per-colour-mode brightness
+# Arch's gnome-shell 1:51.2-1 recipe (Jan Alexander Steffens, Fabian Bornschein) with
+# Aurora patches: a built-in panel neither loads nor saves the shell's per-colour-mode brightness
 # level, so it always starts from the system's backlight level (the one aurora-panel-nits shares
 # with the boot loader). Stock GNOME Shell 51 keeps one saved level per colour mode and re-applies
 # it on every login and colour mode switch; a level saved as 0 (for example while a tool held the
@@ -7,8 +7,8 @@
 # and login. The same patch is in fedora-aurora's gnome-shell package. The API documentation stays
 # in ALARM's gnome-shell-docs.
 pkgname=gnome-shell-aurora
-_tag=51.1
-pkgver=51.1.aurora5
+_tag=51.2
+pkgver=51.2.aurora1
 pkgrel=1
 epoch=1
 pkgdesc="Next generation desktop shell, keeping built-in panels at the system brightness level"
@@ -90,7 +90,7 @@ source=(
   0005-screencastService-Add-V4L2-H.264-hardware-encoder-pi.patch
   0006-status-Leave-capture-icons-to-the-kernel-s-indicator.patch
 )
-b2sums=('3a73c33e084fa093f49cae9c83e784e29d9f4f5536b43edc389401de89d7d6e193dceb78d77c9f42378bd6d3c839d12fb0b2184244c735ce582f4597faec4704'
+b2sums=('8bf4e0a85fd5257ec3b71c59c1ea50e46023cb2bda93bb5ef684de0958e0ad54769999c09df73fe87fbe6be75642e03ed3b78adf4b2be465c9d6ddbfbe520d58'
         'b3ff7babceb21522cbdc8f2d11b00fe7c83a820250629f79831b42c4802613aa116a0df58038c76d9948c452c27cd47eca7a0172f06800df571c90f8671c0b6c'
         'ecbbb9ce5895cc1caed2ddef39c70b4768d78ea0a929ea932d4149f923f92650973cdaefc2aacc9063f2ccf4ec965b57a9698a286f9a6561e39ce2e579ae4522'
         '7b39ef786d0af34f207c36c078fda5410848a5eceb84509b145184be1dbb994aeb3ffa70cb3de363a8460d59c140aafbdee8f74312cf2971a80cc5d485f1b829'
