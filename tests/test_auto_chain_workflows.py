@@ -1,8 +1,14 @@
 import importlib.util
+import json
 from pathlib import Path
+import sys
+import tempfile
 import unittest
+from unittest import mock
 
 import yaml
+
+sys.dont_write_bytecode = True  # scripts/ is scanned with bash -n in CI
 
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPTS = ROOT / 'scripts'
@@ -100,6 +106,86 @@ class AlarmAutoChainTests(unittest.TestCase):
         self.assertIn('image-run', payload['on']['workflow_dispatch']['inputs'])
         self.assertIn("vars.AUTO_BUILD_IMAGES == 'true'", payload['jobs']['resolve']['if'])
         self.assertIn("github.event.workflow_run.head_branch == 'main'", payload['jobs']['resolve']['if'])
+
+    def test_resolve_images_handles_more_than_30_jobs(self):
+        sha = '94798f987720c1341f0b800dff6057c0de3f643e'
+        jobs = [{'name': f'build-pkg-{i}', 'conclusion': 'success'} for i in range(45)]
+        jobs.append({
+            'name': 'release',
+            'conclusion': 'success',
+            'started_at': '2026-12-19T05:16:28Z',
+            'completed_at': '2026-12-19T05:23:16Z',
+        })
+        releases = [{
+            'tag_name': 'testing-20261219.4',
+            'draft': False,
+            'target_commitish': sha,
+            'published_at': '2026-12-19T05:23:10Z',
+        }]
+        result = resolver.resolve_images(jobs, releases, sha)
+        self.assertTrue(result['should_build'])
+        self.assertEqual(result['release_tag'], 'testing-20261219.4')
+
+    def test_main_paginates_jobs_artifacts_and_releases_across_pages(self):
+        sha = '94798f987720c1341f0b800dff6057c0de3f643e'
+        calls = []
+
+        def fake_check_output(cmd, text=True):
+            calls.append(cmd)
+            path = cmd[-1]
+            if '/jobs?' in path:
+                return json.dumps([
+                    {'jobs': [{'name': f'pkg-{i}', 'conclusion': 'success'} for i in range(100)]},
+                    {'jobs': [{
+                        'name': 'release',
+                        'conclusion': 'success',
+                        'started_at': '2026-12-19T05:16:28Z',
+                        'completed_at': '2026-12-19T05:23:16Z',
+                    }]},
+                ])
+            if '/releases?' in path:
+                return json.dumps([
+                    [{'tag_name': f'old-{i}', 'draft': False, 'target_commitish': '0' * 40,
+                      'published_at': '2026-12-01T00:00:00Z'} for i in range(100)],
+                    [{'tag_name': 'testing-20261219.9', 'draft': False, 'target_commitish': sha,
+                      'published_at': '2026-12-19T05:23:12Z'}],
+                ])
+            if '/artifacts?' in path:
+                return json.dumps([
+                    {'artifacts': [{'name': f'log-{i}', 'expired': False} for i in range(100)]},
+                    {'artifacts': [{'name': 'arch-kde-candidate', 'expired': False}]},
+                ])
+            raise AssertionError(f'unexpected gh api call: {cmd}')
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            out_img = Path(tmpdir) / 'img.out'
+            out_pay = Path(tmpdir) / 'pay.out'
+            with mock.patch.object(resolver.subprocess, 'check_output', side_effect=fake_check_output):
+                rc_img = resolver.main([
+                    'images', '--repository', 'aurora-silicon/alarm-aurora',
+                    '--run-id', '12345', '--head-sha', sha, '--github-output', str(out_img),
+                ])
+                rc_pay = resolver.main([
+                    'payload', '--repository', 'aurora-silicon/alarm-aurora',
+                    '--run-id', '67890', '--github-output', str(out_pay),
+                ])
+            self.assertEqual(rc_img, 0)
+            self.assertEqual(rc_pay, 0)
+            img_text = out_img.read_text()
+            self.assertIn('should-build=true\n', img_text)
+            self.assertIn('release-tag=testing-20261219.9\n', img_text)
+            pay_text = out_pay.read_text()
+            self.assertIn('should-publish=true\n', pay_text)
+            self.assertIn('profiles=["arch-kde"]\n', pay_text)
+
+        self.assertEqual(len(calls), 4)
+        for cmd in calls:
+            self.assertIn('--paginate', cmd)
+            self.assertIn('--slurp', cmd)
+            self.assertIn('per_page=100', cmd[-1])
+
+    def test_loading_resolver_leaves_no_scripts_pycache(self):
+        self.assertFalse((SCRIPTS / '__pycache__').exists())
 
 
 if __name__ == '__main__':

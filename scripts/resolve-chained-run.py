@@ -19,6 +19,8 @@ import re
 import subprocess
 import sys
 
+sys.dont_write_bytecode = True
+
 PROFILES = ('arch-kde', 'arch-gnome', 'arch-minimal')
 TAG_RE = re.compile(r'^testing-[A-Za-z0-9._-]+$')
 EDGE_STEP_NAME = 'Authenticate the Edge overlay and base the image installs from'
@@ -30,10 +32,26 @@ def _parse_ts(value):
     return datetime.fromisoformat(value.replace('Z', '+00:00')).astimezone(timezone.utc)
 
 
-def _gh_json(path):
+def _with_per_page(path, per_page=100):
+    if 'per_page=' in path:
+        return path
+    sep = '&' if '?' in path else '?'
+    return f'{path}{sep}per_page={per_page}'
+
+
+def _gh_paginate(path, key=None):
     gh = Path(__file__).resolve().parent / 'gh-retry'
-    cmd = [str(gh) if gh.is_file() else 'gh', 'api', path]
-    return json.loads(subprocess.check_output(cmd, text=True))
+    cmd = [str(gh) if gh.is_file() else 'gh', 'api', '--paginate', '--slurp', _with_per_page(path)]
+    pages = json.loads(subprocess.check_output(cmd, text=True))
+    items = []
+    for page in pages:
+        if key is not None:
+            items.extend(page.get(key) or [])
+        elif isinstance(page, list):
+            items.extend(page)
+        else:
+            items.append(page)
+    return items
 
 
 def resolve_images(jobs, releases, head_sha):
@@ -136,8 +154,8 @@ def main(argv=None):
         parser.error('expected a numeric workflow run ID')
 
     if args.mode == 'images':
-        jobs = _gh_json(f'repos/{args.repository}/actions/runs/{args.run_id}/jobs').get('jobs', [])
-        releases = _gh_json(f'repos/{args.repository}/releases?per_page=30')
+        jobs = _gh_paginate(f'repos/{args.repository}/actions/runs/{args.run_id}/jobs', key='jobs')
+        releases = _gh_paginate(f'repos/{args.repository}/releases')
         result = resolve_images(jobs, releases, args.head_sha)
         _write_outputs(args.github_output, {
             'should-build': 'true' if result['should_build'] else 'false',
@@ -149,8 +167,8 @@ def main(argv=None):
         print(f"Auto-chain images: {result['reason']}")
         return 0
 
-    jobs = _gh_json(f'repos/{args.repository}/actions/runs/{args.run_id}/jobs').get('jobs', [])
-    artifacts = _gh_json(f'repos/{args.repository}/actions/runs/{args.run_id}/artifacts').get('artifacts', [])
+    jobs = _gh_paginate(f'repos/{args.repository}/actions/runs/{args.run_id}/jobs', key='jobs')
+    artifacts = _gh_paginate(f'repos/{args.repository}/actions/runs/{args.run_id}/artifacts', key='artifacts')
     result = resolve_payloads(jobs, artifacts)
     _write_outputs(args.github_output, {
         'should-publish': 'true' if result['should_publish'] else 'false',
