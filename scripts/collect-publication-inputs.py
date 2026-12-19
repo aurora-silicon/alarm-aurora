@@ -329,12 +329,20 @@ def collect_plan(root, plan, repository, output, base_dir=None, require_attestat
                     verify_attestation(pkg_path, repository, commit, invocations), pkg_path
                 )
         else:
-            def check_one(task):
-                _, name, filename, pkg_path, commit, invocations, _ = task
-                return (name, filename), (verify_attestation(pkg_path, repository, commit, invocations), pkg_path)
-            with ThreadPoolExecutor(max_workers=workers) as pool:
-                for key, value in pool.map(check_one, attestation_tasks):
-                    invocations_by_pkg[key] = value
+            # Verify the first package serially on the main thread so gh warms
+            # its Sigstore TUF cache once before worker threads clone it.
+            _, name, filename, pkg_path, commit, invocations, _ = attestation_tasks[0]
+            invocations_by_pkg[(name, filename)] = (
+                verify_attestation(pkg_path, repository, commit, invocations), pkg_path
+            )
+            remaining = attestation_tasks[1:]
+            if remaining:
+                def check_one(task):
+                    _, name, filename, pkg_path, commit, invocations, _ = task
+                    return (name, filename), (verify_attestation(pkg_path, repository, commit, invocations), pkg_path)
+                with ThreadPoolExecutor(max_workers=min(workers, len(remaining))) as pool:
+                    for key, value in pool.map(check_one, remaining):
+                        invocations_by_pkg[key] = value
 
     for kind, name, item, packages, invocations, carried_gcp, fresh_meta in staged_entries:
         evidence = {}
