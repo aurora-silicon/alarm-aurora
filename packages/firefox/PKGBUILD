@@ -1,6 +1,6 @@
 # aurora-builder: heavy
 # Aurora Silicon: Arch Linux ARM's firefox recipe (archlinuxarm/PKGBUILDs
-# extra/firefox at 8ae66f05b981), imported by scripts/import-alarm-firefox.py;
+# extra/firefox at a47fc73c158f), imported by scripts/import-alarm-firefox.py;
 # edit that script, not this file.
 # Maintainer: Jan Alexander Steffens (heftig) <heftig@archlinux.org>
 # Contributor: Ionut Biru <ibiru@archlinux.org>
@@ -16,8 +16,8 @@
 highmem=1
 
 pkgname=firefox
-pkgver=161.0.1
-pkgrel=1.4
+pkgver=162.0.1
+pkgrel=2.4
 pkgdesc="Fast, Private & Safe Web Browser"
 url="https://www.firefox.com/"
 arch=(aarch64)
@@ -68,7 +68,6 @@ makedepends=(
   python
   rust
   unzip
-  xorg-server-xvfb
   yasm
   zip
 )
@@ -100,29 +99,24 @@ source=(
   # Aurora: V4L2 stateless decoders in RDD (Mozilla bug 2080696)
   rdd-v4l2-request.patch
 
-  # Aurora: Wayland SHM video textures are Texture2D (Mozilla bug 2084900 backport)
-  wayland-shm-texture2d.patch
-
   # Aurora: V4L2 M2M hardware H.264/HEVC encoding in RDD
   v4l2m2m-hw-encode.patch
 )
-sha256sums=('6b87d451c34a5d9887ba8943fd422b41178c0ec8e7fe5e06e96a9d7689947967'
+sha256sums=('7fd0dd43adb05edd1bb2b323d5779739fda959b65031ce55d5ddb388a108c76f'
             'cb00ea359d6daf37900102307be4f515f1b7ef9c98825c64cc55bb562449d0d8'
             '2a51d57d98fbda86f094bc991e1ad4dd6e8a9d32fd0836b1183bf70ec4b68915'
             '4e01a62e20026b67466943bad9dfba47874c5e1492375f8293aeb85ecedf2288'
             'a5e7f4f7636bddf797d607e561e4e1fa5427ed9810e2b226009d299d739b5081'
-            'ee646bf43d6ff636e2420da42f177517acea0169eab2908ce3994d7a6589d71d'
+            'e0be7edaca0a3595b6cdfab7299960f529531c09e52dd434bc3c4fd8d7eeb593'
             '8bf37b918f9544c523ed473ffd9626f6f3654b179e537a0846b372833478de8b'
-            '720fe4bfda9395333c03371aca50643eeade74d8e26efe419c46745c0d3e44f0'
             'ade9030237442b240c71ed6090a33071335ec6af0d88e8a495fff629894142ba')
-b2sums=('9fb340251cd2ababc2174c621aff16db113b9f247f072d895f6fe6aa3423c7d38fed222c6076f1cbb0b5962ba3318573194dd4c59ad8b20439d6eb948fdffff2'
+b2sums=('e0e69197b7eddb1196d31a578cffbe688301135240d148e50d938af3148a8019eded91240b189e92284fd12d88f847d53033365f06a1bebb62650bb69b6d4e60'
         'f2a9cfb758692584dd8057ab30d0ed9d22f5356d0021e1c8111a061866ee66d6b2d891351e11064f904fe8c90032e78f9def61ed54ae4208c8be4de6b4226277'
         '63c62c85ee70e22b02e9ea34e69f04f50403b7634b99fb0e996a83c963916dc4224041a0b265e54f6c224bd1777ddfdeb255037e3e30fec288695f3050278b05'
         '607d592b164a88a11a1041002d67339a9a0001469cd979d24d0fda547cec472f602f6299c198f626f2c854df3ff05bd0b1fd84ae47ee52b97a7906575f5a5f36'
         '0328c5b03023ba3b8263aac601c92d817db98e89f81b3984e9fd90cfffcdf12611d2595acaa7232298971e6240135e8eabe0fe09da7562d1b7f5c7d3c222ff38'
-        'ac895999865fcdfcfaabc0292aa40bf711c374e1883121659cc2a080738224ce8130807c7f084ea0e7e151b46a70d36a0824af434e4aa4304c0b050ba9c7572d'
+        'de6a1a09974ada8513b3e0567803c09c02fa02ba2c22cba06f1df724e7a316c8c23ca9cb96b54e55721e129751bb53e6d4d57cc79c517d8fd6636090069d45ca'
         '4212d87c848a1563b0981088499b9fff1776a81f3a3cf66d2ff61887704abd4d5290a25bf499b12b7caaa7c71c65d3019174b9318781d7c787795e80b3ea8ca7'
-        'd6cfc173aa277f507870a7020dfbe754141495e56d9abbb5970ac5521a160cba99b4d54c3f9ef20cfb2ab45e25cff13ab825c909d248a3bd21520d0a7ac20434'
         '303dbee791dafaac5732da5ab55fd7d8ce1514502aefa298630333fc97dd5f5649d2b1322d317409ee1f1a14da53ead4ea83a7e4d8081dd384de557c6f6512b2')
 
 # Google API keys (see https://www.chromium.org/developers/how-tos/api-keys)
@@ -132,8 +126,11 @@ b2sums=('9fb340251cd2ababc2174c621aff16db113b9f247f072d895f6fe6aa3423c7d38fed222
 _google_api_key=
 
 prepare() {
+  # Keep source paths stable for PGO
+  mv firefox-$pkgver firefox
+
   mkdir mozbuild
-  cd firefox-$pkgver
+  cd firefox
 
   local src
   for src in "${source[@]}"; do
@@ -213,7 +210,7 @@ END
 }
 
 build() {
-  cd firefox-$pkgver
+  cd firefox
 
   export MACH_BUILD_PYTHON_NATIVE_PACKAGE_SOURCE=pip
   export MOZBUILD_STATE_PATH="$srcdir/mozbuild"
@@ -231,12 +228,11 @@ build() {
   # LTO needs more open files
   ulimit -n 4096
 
-  echo "Building optimized browser..."
   ./mach build --priority normal
 }
 
 package() {
-  cd firefox-$pkgver
+  cd firefox
   DESTDIR="$pkgdir" ./mach install
 
   local appdir="$pkgdir/usr/lib/$pkgname"
