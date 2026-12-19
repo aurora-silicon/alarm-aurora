@@ -1,16 +1,26 @@
 {
   "channels": {
     "testing": {
-      "actor": "github-actions[bot]",
-      "commit": "243eaf5bc2ece6be2f0ea9744ea0191f5375f24b",
-      "deployed_at": "2026-12-19T18:54:14Z",
+      "actor": "DjDeveloperr",
+      "commit": "3f23a485ec6ebd585761db7bd93c22726cc3fc4f",
+      "deployed_at": "2026-12-19T23:18:01Z",
       "provenance": "verified",
-      "released_at": "2026-12-19T18:39:30Z",
-      "run_id": "50524857391",
-      "tag": "testing-20261219.8"
+      "released_at": "2026-12-19T22:52:47Z",
+      "run_id": "50551596613",
+      "tag": "testing-20261219.9"
     }
   },
   "history": [
+    {
+      "actor": "DjDeveloperr",
+      "channel": "testing",
+      "commit": "3f23a485ec6ebd585761db7bd93c22726cc3fc4f",
+      "deployed_at": "2026-12-19T23:18:01Z",
+      "provenance": "verified",
+      "released_at": "2026-12-19T22:52:47Z",
+      "run_id": "50551596613",
+      "tag": "testing-20261219.9"
+    },
     {
       "actor": "github-actions[bot]",
       "channel": "testing",
