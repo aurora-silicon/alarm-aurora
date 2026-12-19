@@ -294,6 +294,58 @@ class FexSteamTests(unittest.TestCase):
         self.assertEqual(json.loads((d / 'Config.json').read_text()),
                          {'Config': {'RootFS': '/usr/share/fex-emu/RootFS/default.erofs'}})
 
+    def test_fex_emu_steam_packages_vulkan_thunks_at_config_template_paths(self):
+        # aurora-fex-vk --check looks for libvulkan-host.so and libvulkan-guest.so
+        # at the exact ThunkHostLibs and ThunkGuestLibs paths in ConfigTemplate.json,
+        # shipped as real files inside fex-aurora for SteamLinuxRuntime_4.
+        makedepends = field('fex-emu', None, 'makedepends')
+        for dep in ('libxcb', 'libx11', 'libxrandr', 'libxrender', 'xorgproto', 'wayland', 'libglvnd'):
+            self.assertIn(dep, makedepends)
+        pkgbuild = ROOT / 'packages/fex-emu/PKGBUILD'
+        text = pkgbuild.read_text()
+        subprocess.run(['bash', '-n', str(pkgbuild)], check=True)
+        build = text.split('\nbuild() {', 1)[1].split('\n}', 1)[0]
+        self.assertIn('cmake --build guest-thunks --target VDSO-guest --target vulkan-guest', build)
+        self.assertIn('add_compile_definitions(ARCHITECTURE_arm64=1)', build)
+        self.assertIn('cmake --build host-thunks-build --target vulkan-host-64', build)
+        check = text.split('\ncheck() {', 1)[1].split('\n}', 1)[0]
+        for token in (
+            'guest-thunks/libvulkan-guest.so',
+            'host-thunks-build/HostLibs_64/libvulkan-host.so',
+            '(sys.argv[2], 62)',
+            '(sys.argv[3], 183)',
+            r'Library soname: \[libvulkan\.so\.1\]',
+            r'Library soname: \[libvulkan-host\.so\]',
+            'fexthunks_exports_libvulkan',
+            'vkGetInstanceProcAddr',
+            'vkGetDeviceProcAddr',
+        ):
+            self.assertIn(token, check)
+        steam_pkg = text.split('\npackage_fex-emu-steam() {', 1)[1].split('\n}', 1)[0]
+        self.assertIn('local tool="$pkgdir/usr/share/steam/compatibilitytools.d/fex-aurora"', steam_pkg)
+        self.assertIn(
+            'install -Dm755 host-thunks-build/HostLibs_64/libvulkan-host.so \\\n'
+            '    "$tool/usr/lib/aarch64-linux-gnu/fex-emu/HostThunks/libvulkan-host.so"',
+            steam_pkg,
+        )
+        self.assertIn(
+            'install -Dm755 guest-thunks/libvulkan-guest.so \\\n'
+            '    "$tool/usr/share/fex-emu/GuestThunks/libvulkan-guest.so"',
+            steam_pkg,
+        )
+        self.assertNotIn('ln -s /usr/', steam_pkg)
+        host_pkg = text.split('\npackage_fex-emu() {', 1)[1].split('\n}', 1)[0]
+        self.assertIn(
+            'install -Dm755 host-thunks-build/HostLibs_64/libvulkan-host.so \\\n'
+            '    "$pkgdir/usr/lib/fex-emu/HostThunks/libvulkan-host.so"',
+            host_pkg,
+        )
+        self.assertIn(
+            'install -Dm755 guest-thunks/libvulkan-guest.so \\\n'
+            '    "$pkgdir/usr/share/fex-emu/GuestThunks/libvulkan-guest.so"',
+            host_pkg,
+        )
+
     def test_gtk2_is_built_here_for_the_native_client(self):
         # Arch Linux ARM dropped GTK 2; steamui.so needs libgtk-x11-2.0.so.0.
         self.assertEqual(field('gtk2', None, 'arch'), ['aarch64'])
