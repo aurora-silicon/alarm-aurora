@@ -1,25 +1,27 @@
-# Native GE-Proton bundle with ABI-matched ARM64 ntdll and matching Aurora FEX Wine libraries.
+# Native GE-Proton bundle with ABI-matched ARM64 ntdll, matching Aurora FEX Wine libraries and
+# vkd3d-proton built with Aurora's Borealis patches.
 pkgname=aurora-proton
 pkgver=11.9
-pkgrel=5
-pkgdesc='Native ARM64 Proton SVE, audio, and FEX Wine fixes with verified first-launch GE preparation'
+pkgrel=7
+pkgdesc='Native ARM64 Proton SVE, audio, FEX Wine and Borealis vkd3d-proton fixes with verified first-launch GE preparation'
 arch=('aarch64')
 url='https://github.com/GloriousEggroll/proton-ge-custom'
 # Shipped: Wine's ntdll.so, winepulse.so and patches (LGPL-2.1-or-later), Aurora FEX Wine
-# DLLs/Unix libraries (MIT/Apache-2.0/BSL-1.0/BSD-3-Clause/GPL-2.0-only),
+# DLLs/Unix libraries (MIT/Apache-2.0/BSL-1.0/BSD-3-Clause/GPL-2.0-only), vkd3d-proton's
+# d3d12.dll and d3d12core.dll (LGPL-2.1-or-later, with dxil-spirv and dxbc-spirv, MIT),
 # prepare-proton.py, arm64x.py and packaging (MIT). GE's own files are downloaded by each user.
 license=('LGPL-2.1-or-later' 'MIT' 'Apache-2.0' 'BSL-1.0' 'BSD-3-Clause' 'GPL-2.0-only')
 depends=('glibc' 'libpulse' 'systemd-libs' 'alsa-lib' 'python' 'coreutils' 'ca-certificates')
 makedepends=('autoconf' 'bison' 'flex' 'perl' 'python' 'pkgconf' 'clang' 'lld' 'llvm' 'patchelf'
-             'cmake' 'ninja' 'gcc')
+             'cmake' 'ninja' 'gcc' 'meson' 'glslang')
 # Retain the checked library bytes; inherited hardening/LTO must not alter Wine/FEX ABI.
 options=('!strip' '!debug' '!lto' '!buildflags')
 _commit=01bfbf67b35418fdd705f2be09e0bfb43eece24b
 _geversion=11-9
 _wine_commit=981e2f0b9007fd70a6e0ed6119cb18f4164e26f9
 _staging_commit=6cc805ea57132eeaf44764e9213823c9b8d0d300
-_fex_commit=5c4878c282216b257dfb6abf541c895973fe99b8
-_fex_sha256=e650760a18189af443e4a831b1f4875e096362b9528cdd5b2eee37ca5969173b
+_fex_commit=d1e30b9a90442f36cf687978000d1bd865f16bc5
+_fex_sha256=d6ee024122490beeb0eac263a5581b217be00dae71cd13341a680c15d60b4c5e
 _llvm_mingw_ver=20261117
 _llvm_mingw_archive="llvm-mingw-${_llvm_mingw_ver}-ucrt-ubuntu-22.04-aarch64.tar.xz"
 _revision=Aurora-Proton${_geversion}-${pkgrel}.alarm
@@ -34,6 +36,34 @@ _fex_bundled=(
   'unordered_dense martinus/unordered_dense 3234af2c03549bc85656bfd3a86993bf1cd8aef1 External/unordered_dense'
   'fmt fmtlib/fmt c07e2aa4b130b4fd359a1c6455a5201b17af01fa External/fmt'
   'xxHash Cyan4973/xxHash e626a72bc2321cd320e953a0ccf1584cad60f363 External/xxhash'
+)
+# vkd3d-proton at upstream bfdb811c (v3.1-65), the base of Aurora's Borealis patch stack in
+# aurora-steam-native (proton/vkd3d-*.patch, applied in this order). GE-Proton11-9 pins
+# 22307558, so this is 97 upstream commits newer than the vkd3d-proton GE ships. GE's own
+# vkd3d-proton patches (patches/vkd3d-proton/ in the GE source archive above) go on top, as
+# GE applies them. Built ARM64X with the llvm-mingw above; its d3d12.dll and d3d12core.dll
+# replace GE's at first-launch preparation.
+_vkd3d_commit=bfdb811c6d7ccd8c6151f19532654b063a6631f2
+_steam_native_commit=e5b26cafd889a5eb194009a03f7cdcff3719dfcc
+_steam_native_sha256=17ab3a56b4e986b12b962ec00e747a29a4810aa0fd9563a1647fd52443732c16
+_vkd3d_bundled=(
+  'SPIRV-Headers KhronosGroup/SPIRV-Headers f88a2d766840fc825af1fc065977953ba1fa4a91 khronos/SPIRV-Headers'
+  'Vulkan-Headers KhronosGroup/Vulkan-Headers ee2ec5fd83dafce291024683b50dc89219333076 khronos/Vulkan-Headers'
+  'dxil-spirv HansKristian-Work/dxil-spirv a781dce9b5f2dd076f419d7f98dcc2dcf5f011d5 subprojects/dxil-spirv'
+  'SPIRV-Headers KhronosGroup/SPIRV-Headers c63848ecf2200425511319fd8bf2c17b751e501e subprojects/dxil-spirv/third_party/spirv-headers'
+  'dxbc-spirv doitsujin/dxbc-spirv d82d9eaa6cab5c7277a6839f328e1b4d2f146894 subprojects/dxil-spirv/subprojects/dxbc-spirv'
+  'SPIRV-Headers KhronosGroup/SPIRV-Headers c8ad050fcb29e42a2f57d9f59e97488f465c436d subprojects/dxil-spirv/subprojects/dxbc-spirv/submodules/spirv_headers'
+)
+_vkd3d_patches=(
+  borealis-queues mutable-null-types borealis-pass-continuations skip-wbi-markers desc-gather
+  direct-fence-wait fence-worker-skip-observed-wait latency-critical-threads
+  borealis-device-local-suballoc borealis-ssbo-32bit-bab borealis-push-cbv
+  borealis-pass-continuation-subsets borealis-hoist-static-cbv borealis-copy-desc-vtables
+  query-reset-hoist-readonly borealis-general-depth-stencil borealis-readback-transfer-dst
+  rov-sample-interlock
+)
+_ge_vkd3d_patches=(
+  0001-vkd3d-bound-present-waits-during-swapchain-drain.patch
 )
 source=(
   "GE-Proton11-9-aarch64.tar.gz::https://github.com/GloriousEggroll/proton-ge-custom/releases/download/GE-Proton11-9/GE-Proton11-9-aarch64.tar.gz"
@@ -60,6 +90,18 @@ source+=(
   prepare-proton.py
   arm64x.py
 )
+source+=(
+  "vkd3d-proton-$_vkd3d_commit.tar.gz::https://codeload.github.com/HansKristian-Work/vkd3d-proton/tar.gz/$_vkd3d_commit"
+  "aurora-steam-native-$_steam_native_commit.tar.gz::https://codeload.github.com/aurora-silicon/aurora-steam-native/tar.gz/$_steam_native_commit"
+)
+# Vulkan-Headers ee2ec5fd is the same archive FEX pins above; it is listed once.
+_vkd3d_inputs=("vkd3d-proton-$_vkd3d_commit.tar.gz" "aurora-steam-native-$_steam_native_commit.tar.gz")
+for _b in "${_vkd3d_bundled[@]}"; do
+  read -r _n _r _c _p <<<"$_b"
+  [[ " ${_vkd3d_inputs[*]} " == *" $_n-$_c.tar.gz "* ]] && continue
+  [[ " ${source[*]} " == *" $_n-$_c.tar.gz::"* ]] || source+=("$_n-$_c.tar.gz::https://codeload.github.com/$_r/tar.gz/$_c")
+  _vkd3d_inputs+=("$_n-$_c.tar.gz")
+done
 sha256sums=(
   '948957ea8929b8a1b444c8b9278f87b7cba0006ccfee51cd551ab69555c34265'
   'db685c888b6b5859b21a2383903a0c894ad3704068df7be4a1c6c07b2211ea08'
@@ -82,12 +124,19 @@ sha256sums=(
   '34e71c085636fbc1726482996d92719d0a16e6a6097970ecf2990a27b3821162'
   '5fc790f1e6ca1502a2ce41ef2693264b7e371116d77bfc1da8b27e714d06d1d0'
   'd514445e22794261560ef0109710f08449e0a145c92843049f71079c2c1fb6d2'
-  'a79a9c39a530d95132383ec0488f5a257789299ef77546323fece000c83dfd60'
+  '0f7948de68bdec460f17201ca41ff665635e2feb679b2e53b3ef86202f3ba716'
   '618d130c651d2c556c52e2ac8ef2f7215a50c3203f72cff17764553413ccd797'
   '3427e2a3e073f2ad811a22c44875a33cc73345e7d1cbd63bc1d83b0ea56ba0fb'
-  '6eb162889aa6e31cfcc6554a7e98796e8e3634bee52fb2d57f2345fc3f0e4315'
+  '61ac7a08739b0412954f033908d60ef9cb3a050c4836b8b9310a5f8895843fb9'
   'bf17023a1d537ba43f001db3bea578ea6c2912df85050055e2b04411b0520989'
   'aaf3f1026eba09ea96cb951c56d559b4a096745fae8f4e6fd847e4e1c38cccd9'
+  '39aa347e6164a272d64951c181152ac12b5f48d9541f4ec94f89162b75656d33'
+  "$_steam_native_sha256"
+  '028424e4934f2ed8567319939e79d0a87e529ac7c504501b8b406f98598bdadd'
+  '5f46762b50f9012ce9b047cbb6e87adc5c0ec3d061736f92089fddee86b0671a'
+  'e62af3ae847d3dd4b4cf87ee70a3180bd527594c9f18c20f7434224a2ab20139'
+  '3ff8a9c75845a9b9f3dd0f4fdb82fdbe9d8ee24a31cc6f13473ee62945966022'
+  '5b6f38b430f1c68c7395c570053403da14eb4cecc7fcb4040e7a5248c2f63874'
 )
 noextract=(
   'GE-Proton11-9-aarch64.tar.gz'
@@ -100,6 +149,9 @@ noextract=(
 for _b in "${_fex_bundled[@]}"; do
   read -r _n _r _c _p <<<"$_b"
   noextract+=("$_n-$_c.tar.gz")
+done
+for _f in "${_vkd3d_inputs[@]}"; do
+  [[ " ${noextract[*]} " == *" $_f "* ]] || noextract+=("$_f")
 done
 
 prepare() {
@@ -114,6 +166,27 @@ prepare() {
     tar -xzf "$srcdir/$_n-$_c.tar.gz" --strip-components=1 -C "$srcdir/fex-src/$_p"
   done
   tar -xf "$srcdir/$_llvm_mingw_archive" -C "$srcdir/llvm-mingw" --strip-components=1
+
+  rm -rf "$srcdir/vkd3d-src" "$srcdir/steam-native"
+  mkdir -p "$srcdir/vkd3d-src" "$srcdir/steam-native"
+  tar -xzf "$srcdir/vkd3d-proton-$_vkd3d_commit.tar.gz" -C "$srcdir/vkd3d-src" --strip-components=1
+  for _b in "${_vkd3d_bundled[@]}"; do
+    read -r _n _r _c _p <<<"$_b"
+    mkdir -p "$srcdir/vkd3d-src/$_p"
+    tar -xzf "$srcdir/$_n-$_c.tar.gz" --strip-components=1 -C "$srcdir/vkd3d-src/$_p"
+  done
+  tar -xzf "$srcdir/aurora-steam-native-$_steam_native_commit.tar.gz" -C "$srcdir/steam-native" \
+    --strip-components=1
+  local _patch
+  for _patch in "${_vkd3d_patches[@]}"; do
+    patch -d "$srcdir/vkd3d-src" -Np1 -F0 --no-backup-if-mismatch \
+      < "$srcdir/steam-native/proton/vkd3d-$_patch.patch"
+  done
+  for _patch in "${_ge_vkd3d_patches[@]}"; do
+    tar -xzOf "$srcdir/GE-Proton11-9.tar.gz" \
+      "proton-ge-custom-GE-Proton${_geversion}/patches/vkd3d-proton/$_patch" \
+      | patch -d "$srcdir/vkd3d-src" -Np1 -F0 --no-backup-if-mismatch
+  done
 }
 
 build() {
@@ -133,6 +206,17 @@ build() {
     "$srcdir/fex-src" "$_fex_commit" "$srcdir/llvm-mingw"
   PATH="$srcdir/llvm-mingw/bin:$PATH" python "$srcdir/verify-proton.py" --fex-wine \
     "$srcdir/bundle/files/lib/wine" "$srcdir/fex-wine-build/install/usr/lib/wine"
+
+  rm -rf "$srcdir/vkd3d-build" "$srcdir/vkd3d-out"
+  PATH="$srcdir/llvm-mingw/bin:$PATH" meson setup "$srcdir/vkd3d-build" "$srcdir/vkd3d-src" \
+    --cross-file "$srcdir/vkd3d-src/build-arm64x.txt" --buildtype release --strip \
+    -Db_ndebug=true -Denable_tests=false
+  PATH="$srcdir/llvm-mingw/bin:$PATH" ninja -C "$srcdir/vkd3d-build"
+  install -Dm755 "$srcdir/vkd3d-build/libs/d3d12/d3d12.dll" "$srcdir/vkd3d-out/d3d12.dll"
+  install -Dm755 "$srcdir/vkd3d-build/libs/d3d12core/d3d12core.dll" "$srcdir/vkd3d-out/d3d12core.dll"
+  PATH="$srcdir/llvm-mingw/bin:$PATH" python "$srcdir/verify-proton.py" \
+    --vkd3d "$srcdir/bundle/files/lib/wine/aarch64-windows" \
+    "$srcdir/bundle/files/lib/wine/vkd3d-proton/aarch64-windows" "$srcdir/vkd3d-out"
 }
 
 check() {
@@ -142,11 +226,21 @@ check() {
     "$srcdir/ntdll-build/ge/wine/build/dlls/winepulse.drv/winepulse.so"
   PATH="$srcdir/llvm-mingw/bin:$PATH" python "$srcdir/verify-proton.py" --fex-wine \
     "$srcdir/bundle/files/lib/wine" "$srcdir/fex-wine-build/install/usr/lib/wine"
+  PATH="$srcdir/llvm-mingw/bin:$PATH" python "$srcdir/verify-proton.py" \
+    --vkd3d "$srcdir/bundle/files/lib/wine/aarch64-windows" \
+    "$srcdir/bundle/files/lib/wine/vkd3d-proton/aarch64-windows" "$srcdir/vkd3d-out"
+  grep -aq 'Running rasterizer ordered views with sample interlock' "$srcdir/vkd3d-out/d3d12core.dll"
   test -x "$srcdir/bundle/proton"
   test -f "$srcdir/bundle/LICENSE" && test -f "$srcdir/bundle/LICENSE.OFL"
 }
 
 package() {
+  # Borealis up to 64e8a270 (rtb-1) sizes a multisample pass without attachments from its
+  # framebuffer. vkd3d-proton's ROV passes use the largest framebuffer, so the kernel refuses them
+  # (E2BIG on G16, ERANGE on G17P) and the device is lost. The fix is aurora-silicon/mesa#2922, on
+  # rtb-1 as mesa#2930 (26d1e3a6); this floor is that build. A runtime dependency only: the
+  # build needs no Vulkan driver.
+  depends+=('vulkan-aurora>=1:27.0.0_devel.202612170351.26d1e3a6869')
   local destination="$pkgdir/usr/share/aurora-proton/$_revision"
   local library="$srcdir/ntdll-build/ge/wine/build/dlls/ntdll/ntdll.so"
   local pulse_library="$srcdir/ntdll-build/ge/wine/build/dlls/winepulse.drv/winepulse.so"
@@ -162,11 +256,20 @@ package() {
   install -m755 "$fex_wine/aarch64-unix/libwow64fex.so" "$destination/fex/aarch64-unix/libwow64fex.so"
   install -m755 "$fex_wine/aarch64-windows/libarm64ecfex.dll" "$destination/fex/aarch64-windows/libarm64ecfex.dll"
   install -m755 "$fex_wine/aarch64-windows/libwow64fex.dll" "$destination/fex/aarch64-windows/libwow64fex.dll"
+  PATH="$srcdir/llvm-mingw/bin:$PATH" python "$srcdir/verify-proton.py" \
+    --vkd3d "$srcdir/bundle/files/lib/wine/aarch64-windows" \
+    "$srcdir/bundle/files/lib/wine/vkd3d-proton/aarch64-windows" "$srcdir/vkd3d-out"
+  install -dm755 "$destination/vkd3d-proton/aarch64-windows"
+  install -m755 "$srcdir/vkd3d-out/d3d12.dll" "$destination/vkd3d-proton/aarch64-windows/d3d12.dll"
+  install -m755 "$srcdir/vkd3d-out/d3d12core.dll" "$destination/vkd3d-proton/aarch64-windows/d3d12core.dll"
   install -m755 "$srcdir/prepare-proton.py" "$destination/prepare-proton.py"
   install -m644 "$srcdir/arm64x.py" "$destination/arm64x.py"
   python "$srcdir/verify-proton.py" --arm64x "$srcdir/bundle/files/lib/wine/aarch64-windows" "$srcdir/arm64x.json"
+  VKD3D_COMMIT=$_vkd3d_commit STEAM_NATIVE_COMMIT=$_steam_native_commit \
+  VKD3D_PATCHES="${_vkd3d_patches[*]}" VKD3D_INPUTS="${_vkd3d_inputs[*]}" \
+  GE_VKD3D_PATCHES="${_ge_vkd3d_patches[*]}" \
   python - "$destination" "$srcdir/GE-Proton11-9-aarch64.tar.gz" "$_fex_commit" "$_llvm_mingw_archive" "${_fex_bundled[@]}" <<'PY'
-import hashlib, json, pathlib, sys
+import hashlib, json, os, pathlib, sys
 destination = pathlib.Path(sys.argv[1])
 archive = pathlib.Path(sys.argv[2])
 fex_commit = sys.argv[3]
@@ -201,6 +304,11 @@ replacements = {
         "sha256": sha(destination / "fex/aarch64-windows/libwow64fex.dll"),
     },
 }
+for dll in ("d3d12.dll", "d3d12core.dll"):
+    replacements["files/lib/wine/vkd3d-proton/aarch64-windows/" + dll] = {
+        "source": "vkd3d-proton/aarch64-windows/" + dll,
+        "sha256": sha(destination / "vkd3d-proton/aarch64-windows" / dll),
+    }
 manifest = {
     "schema": 2,
     "arm64x": json.loads((archive.parent / "arm64x.json").read_text()),
@@ -209,6 +317,17 @@ manifest = {
     "wine_commit": "981e2f0b9007fd70a6e0ed6119cb18f4164e26f9",
     "staging_commit": "6cc805ea57132eeaf44764e9213823c9b8d0d300",
     "fex_commit": fex_commit,
+    "vkd3d_proton_commit": os.environ["VKD3D_COMMIT"],
+    "vkd3d_patches": {
+        "repository": "https://github.com/aurora-silicon/aurora-steam-native",
+        "commit": os.environ["STEAM_NATIVE_COMMIT"],
+        "order": ["proton/vkd3d-%s.patch" % name for name in os.environ["VKD3D_PATCHES"].split()],
+    },
+    "ge_vkd3d_patches": {
+        "repository": "https://github.com/GloriousEggroll/proton-ge-custom",
+        "commit": "01bfbf67b35418fdd705f2be09e0bfb43eece24b",
+        "order": ["patches/vkd3d-proton/" + name for name in os.environ["GE_VKD3D_PATCHES"].split()],
+    },
     "archive_name": "GE-Proton11-9-aarch64.tar.gz",
     "archive_root": "GE-Proton11-9-aarch64",
     "archive_url": "https://github.com/GloriousEggroll/proton-ge-custom/releases/download/GE-Proton11-9/GE-Proton11-9-aarch64.tar.gz",
@@ -234,6 +353,7 @@ inputs = [
 for row in fex_bundled:
     name, _repo, commit, _path = row.split()
     inputs.append(f"{name}-{commit}.tar.gz")
+inputs += [name for name in os.environ["VKD3D_INPUTS"].split() if name not in inputs]
 manifest["build_inputs"] = {name: sha(archive.parent / name) for name in inputs}
 (destination / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n")
 PY
@@ -243,6 +363,12 @@ PY
   install -m644 "$srcdir/bundle/LICENSE.OFL" "$pkgdir/usr/share/licenses/$pkgname/GE-Proton-LICENSE.OFL"
   install -m644 "$srcdir/ntdll-build/ge/wine/COPYING.LIB" "$pkgdir/usr/share/licenses/$pkgname/LGPL-2.1"
   install -m644 "$srcdir/fex-src/LICENSE" "$pkgdir/usr/share/licenses/$pkgname/FEX-LICENSE"
+  install -m644 "$srcdir/vkd3d-src/LICENSE" "$pkgdir/usr/share/licenses/$pkgname/vkd3d-proton-LICENSE"
+  install -m644 "$srcdir/vkd3d-src/COPYING" "$pkgdir/usr/share/licenses/$pkgname/vkd3d-proton-COPYING"
+  install -m644 "$srcdir/vkd3d-src/subprojects/dxil-spirv/LICENSE.MIT" \
+    "$pkgdir/usr/share/licenses/$pkgname/dxil-spirv-LICENSE.MIT"
+  install -m644 "$srcdir/vkd3d-src/subprojects/dxil-spirv/subprojects/dxbc-spirv/LICENSE" \
+    "$pkgdir/usr/share/licenses/$pkgname/dxbc-spirv-LICENSE"
   install -Dm644 "$srcdir/README.md" "$pkgdir/usr/share/doc/$pkgname/README.md"
   install -Dm644 "$srcdir/wine-sve-guard.patch" "$pkgdir/usr/share/doc/$pkgname/wine-sve-guard.patch"
   install -Dm644 "$srcdir/wine-pulse-cap-8ch.patch" "$pkgdir/usr/share/doc/$pkgname/wine-pulse-cap-8ch.patch"

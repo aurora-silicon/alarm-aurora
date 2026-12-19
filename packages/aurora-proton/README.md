@@ -2,8 +2,10 @@
 
 `aurora-proton` ships rebuilt ARM64 `ntdll.so` and `winepulse.so`, the matching Aurora
 FEX Wine libraries (`libarm64ecfex.{dll,so}` and `libwow64fex.{dll,so}`) built
-purely from the pinned `fex-emu` fork sources, the attributed LGPL SVE/SME
-signal-record guard, licences and pinned GE-Proton11-9 metadata. It rebuilds
+purely from the pinned `fex-emu` fork sources, ARM64X `d3d12.dll` and
+`d3d12core.dll` built from vkd3d-proton with Aurora's Borealis patches, the
+attributed LGPL SVE/SME signal-record guard, licences and pinned GE-Proton11-9
+metadata. It rebuilds
 `ntdll.so` and `winepulse.so` after GE's complete Wine-Staging and Wine patch preparation, and
 builds the FEX Wine DLL + Unix library pairs from the same FEX commit and
 submodule pins as the host `fex-emu` package.
@@ -18,6 +20,10 @@ packaging:
 - `libarm64ecfex.so` and `libwow64fex.so`: verifies exported GLOBAL dynamic
   symbols match GE's originals, refuses new NEEDED libraries or symbol version
   requirements (including GLIBCXX), and retains original RPATH/RUNPATH.
+- `d3d12.dll` and `d3d12core.dll`: verifies the PE machine (ARM64X) and export
+  names match GE's `vkd3d-proton/aarch64-windows` originals and every imported
+  symbol resolves against GE's Wine DLLs (API sets through `ucrtbase.dll` and
+  `kernelbase.dll`).
 
 All source hashes and exact GE, Wine, Wine-Staging and FEX commits are recorded
 in `sources.json` and the installed manifest.
@@ -29,8 +35,8 @@ The package is small: GE's full runtime is downloaded on first use, not included
 in the pacman archive. Before starting Steam or Play, the launcher verifies the
 pinned archive SHA256, extracts safely in a private staging directory, verifies
 every packaged replacement digest against `manifest.json`, replaces `ntdll.so`, `winepulse.so`,
-`libarm64ecfex.{dll,so}`, `libwow64fex.{dll,so}` and the compatibility-tool
-identifier, patches ARM64X import thunks, and atomically publishes a writable
+`libarm64ecfex.{dll,so}`, `libwow64fex.{dll,so}`, vkd3d-proton's `d3d12.dll` and
+`d3d12core.dll` and the compatibility-tool identifier, patches ARM64X import thunks, and atomically publishes a writable
 revision. GE's other release files and bundled licences remain. Preparation
 never writes into the system package tree.
 
@@ -64,6 +70,32 @@ may have older overrides in `~/.local/bin` or a desktop file in
 preserving personal modifications. Normal package installations already use
 the private per-user client prefix and need no launcher migration.
 
+## vkd3d-proton with Borealis patches
+
+This package builds vkd3d-proton at upstream `bfdb811c` (v3.1-65, 2026-11-17),
+the base of the vkd3d-proton patches carried in
+[aurora-steam-native](https://github.com/aurora-silicon/aurora-steam-native/tree/main/proton)
+(`proton/vkd3d-*.patch` at the commit pinned in the recipe, applied in the order
+listed there with `patch -F0`): separate compute and copy queues, render-pass
+continuations, descriptor, CBV and memory paths for Borealis, fence and thread
+latency fixes, and rasterizer ordered views through sample interlock
+(`proton/rov-sample-interlock.md`). GE-Proton11-9 itself pins vkd3d-proton
+`22307558` (2026-10-06), so D3D12 games get 97 upstream commits that GE's build
+does not have. GE's own vkd3d-proton patches (`patches/vkd3d-proton/` in GE's
+source tree, today one that bounds present waits during swapchain teardown) are
+applied after Aurora's, as GE applies them. Rasterizer ordered views need a
+vulkan-aurora build with aurora-silicon/mesa#2922 (on rtb-1 as mesa#2930), and
+the package depends on one: older Borealis builds lose the device on the
+multisample passes without attachments that this path makes. It is an ARM64X build with the
+pinned llvm-mingw, so one `d3d12.dll`/`d3d12core.dll` pair serves native ARM64 and
+x86-64 (ARM64EC) games: Proton copies `vkd3d-proton/aarch64-windows` into each
+prefix's `system32` on every launch. GE's `i386-windows` copy, used by 32-bit
+D3D12 games, stays as GE ships it.
+
+Each patch's documentation in aurora-steam-native describes what it changes.
+Borealis-specific behaviour is gated on the Borealis driver and turned off by
+`VKD3D_CONFIG=skip_driver_workarounds`.
+
 ## ARM64X import thunks
 
 Some games, including Forza Horizon 6, reject a bare indirect jump at an
@@ -81,17 +113,22 @@ and the [DroidDeck-Proton winebuild patch](https://github.com/Droid-Deck/DroidDe
 
 ## Corresponding source
 
-The package ships `ntdll.so` and `winepulse.so` built from Wine (LGPL-2.1-or-later) and
+The package ships `ntdll.so` and `winepulse.so` built from Wine (LGPL-2.1-or-later),
 the matching FEX Wine libraries (`libarm64ecfex.{dll,so}`,
-`libwow64fex.{dll,so}`) built from Aurora's FEX fork and its pinned submodules.
+`libwow64fex.{dll,so}`) built from Aurora's FEX fork and its pinned submodules,
+and `d3d12.dll`/`d3d12core.dll` built from vkd3d-proton (LGPL-2.1-or-later) with
+dxil-spirv and dxbc-spirv (MIT).
 Its complete corresponding source is published next to the package as the
 release asset
-[`aurora-proton-11.9-5-source.tar`](https://github.com/aurora-silicon/alarm-aurora/releases/download/source-cache/aurora-proton-11.9-5-source.tar):
+[`aurora-proton-11.9-7-source.tar`](https://github.com/aurora-silicon/alarm-aurora/releases/download/source-cache/aurora-proton-11.9-7-source.tar):
 this recipe with every file it uses (`build-ntdll.sh`, `build-fex-wine.sh`,
 `verify-proton.py`, `arm64x.py`, `prepare-proton.py`, `wine-sve-guard.patch`,
 `wine-pulse-cap-8ch.patch`, the vendored `e813ca57` reversal) and the exact upstream inputs (Valve Wine 981e2f0b,
 GE-Proton11-9's source tree, Wine-Staging 6cc805ea, Vulkan-Docs v1.4.357
-`vk.xml`/`video.xml`, and Aurora FEX 5c4878c2 plus its ten pinned submodules),
+`vk.xml`/`video.xml`, Aurora FEX d1e30b9a plus its ten pinned submodules, vkd3d-proton bfdb811c with
+its pinned SPIRV-Headers, Vulkan-Headers, dxil-spirv and dxbc-spirv, and the
+aurora-steam-native tree that carries the vkd3d-proton patches; GE's own
+vkd3d-proton patches are in GE's source tree),
 with a `SHA256SUMS` list. `makepkg` in the extracted directory rebuilds the
 package; it fetches only GE's binary release archive (used for ABI and thunk checks and
 downloaded by each user from GE's release page) and the pinned upstream

@@ -309,7 +309,7 @@ jobs:
         run: |
           docker build -t aurora-signer - <<EOF
           FROM $SIGNER_IMAGE
-          RUN dnf install -y pacman bsdtar gnupg2 python3 && dnf clean all
+          RUN dnf --setopt=fastestmirror=1 --setopt=timeout=15 --setopt=minrate=100000 install -y pacman bsdtar gnupg2 python3 && dnf clean all
           EOF
       - name: Sign the package set and pacman databases
         env:
@@ -358,7 +358,7 @@ jobs:
           mkdir candidate && tar -xf candidate.tar -C candidate
           docker build -t aurora-signer - <<EOF
           FROM $SIGNER_IMAGE
-          RUN dnf install -y pacman bsdtar gnupg2 python3 && dnf clean all
+          RUN dnf --setopt=fastestmirror=1 --setopt=timeout=15 --setopt=minrate=100000 install -y pacman bsdtar gnupg2 python3 && dnf clean all
           EOF
       - name: Sign with a throwaway key
         run: |
