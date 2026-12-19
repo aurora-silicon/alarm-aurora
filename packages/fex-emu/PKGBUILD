@@ -3,7 +3,7 @@
 pkgbase=fex-emu
 pkgname=(fex-emu fex-emu-steam)
 pkgver=2610.r202612180327.d1e30b9a904
-pkgrel=1
+pkgrel=2
 pkgdesc='Fast usermode x86 and x86-64 emulator for ARM64 (Aurora build)'
 arch=('aarch64')
 url='https://github.com/aurora-silicon/fex'
@@ -12,7 +12,8 @@ _commit=d1e30b9a90442f36cf687978000d1bd865f16bc5
 _sha256=d6ee024122490beeb0eac263a5581b217be00dae71cd13341a680c15d60b4c5e
 _describe=FEX-${pkgver%%.r*}-aurora-g${_commit::7}
 makedepends=('cmake' 'ninja' 'clang' 'lld' 'llvm' 'openssl' 'patchelf' 'python' 'python-setuptools' 'python-packaging'
-             'fmt' 'xxhash' 'catch2' 'libepoxy' 'sdl2-compat' 'qt6-declarative' 'pkgconf')
+             'fmt' 'xxhash' 'catch2' 'libepoxy' 'sdl2-compat' 'qt6-declarative' 'pkgconf'
+             'libxcb' 'libx11' 'libxrandr' 'libxrender' 'xorgproto' 'wayland' 'libglvnd')
 _bundled=(
   'cpp-optparse Sonicadvance1/cpp-optparse 9f94388a339fcbb0bc95c17768eb786c85988f6e Source/Common/cpp-optparse'
   'drm-headers FEX-Emu/drm-headers 3e49836995c1dcb3df709440ad2f270b569c6a5f External/drm-headers'
@@ -49,7 +50,7 @@ sha256sums=("$_sha256"
             'aa68d77ef88475db710bf647017f5ccb13ceec6f55f3defa37e995b043eb990b'
             'e0099a9035521b29523915fae2e5f1b38229df896191e4a046f7b0d55a45c7d2'
             '34e71c085636fbc1726482996d92719d0a16e6a6097970ecf2990a27b3821162'
-            '04c1fd18e40814c3aabf8454c7aadff2c4cfb509a0acbf7e491d8346203a063b'
+            '70a575bc0e47a8a4800f4332e95918b0415944981ae5bbfb358440c5859f6ada'
             '95d9d6dd1c9540ee57c489151854cf76cfe69342fd46a2424c1caf89c1a78846'
             'a7e4ef3a29aef94678eaf243f7182d0c894ad3c8a67b750fea70c310ecfbc54f'
             '3da12bc8f79013a8df8fc11cd1bd41cd3288a7962940ee2477ed74b3fdcfad29'
@@ -116,13 +117,14 @@ build() {
     -DOVERRIDE_VERSION="$_describe" -DOVERRIDE_HASH="$_commit" \
     -DFMT_MODULE=OFF -DCMAKE_CXX_SCAN_FOR_MODULES=OFF
   cmake --build steam-build
-  # Only the guest vDSO thunk (libVDSO-guest.so): x86_64 code that calls into
-  # FEX itself and needs no host library. Shipping it inside fex-emu's bundle
-  # keeps FEX and its guest vDSO in lockstep across fex-emu updates. thunkgen
-  # runs natively on aarch64; VDSO-guest cross-compiles to x86_64 with clang
-  # and lld (-nostdlib) using a build-local sysroot that exposes the host's
-  # C/C++ headers (plus an empty gnu/stubs-64.h if absent) under the
-  # x86_64-linux-gnu triple so clang and libclang resolve libstdc++ headers.
+  # Build the guest vDSO thunk (libVDSO-guest.so) plus the 64-bit Vulkan host
+  # and guest thunks (libvulkan-host.so and libvulkan-guest.so). thunkgen runs
+  # natively on aarch64; guest thunks cross-compile to x86_64 with clang and
+  # lld using a build-local sysroot that exposes the host's C/C++ headers
+  # (plus an empty gnu/stubs-64.h if absent) and minimal x86_64 CRT/stub
+  # libraries under the x86_64-linux-gnu triple so clang and libclang resolve
+  # libstdc++ headers and cross-link libvulkan-guest.so without a foreign-arch
+  # binary sysroot.
   local fex="$srcdir/fex-$_commit"
   mkdir -p thunkgen
   cat > thunkgen/CMakeLists.txt <<CMAKE
@@ -137,15 +139,36 @@ CMAKE
     -DCMAKE_CXX_SCAN_FOR_MODULES=OFF
   cmake --build thunkgen-build --target thunkgen
 
-  local gcc_dir gcc_ver host_triple sysroot="$srcdir/x86_64-sysroot" _p
+  local gcc_dir gcc_ver host_triple sysroot="$srcdir/x86_64-sysroot" gcc_lib _p _spec _soname _link
   gcc_dir=$(dirname "$(gcc -print-libgcc-file-name)")
   gcc_ver=$(basename "$gcc_dir")
   host_triple=$(basename "$(dirname "$gcc_dir")")
+  gcc_lib="$sysroot/usr/lib/gcc/x86_64-linux-gnu/$gcc_ver"
   rm -rf "$sysroot"
-  mkdir -p "$sysroot/usr/lib/gcc/x86_64-linux-gnu/$gcc_ver" \
+  mkdir -p "$gcc_lib" \
+           "$sysroot/usr/lib" \
            "$sysroot/usr/include/c++/$gcc_ver" \
            "$sysroot/usr/include/gnu"
-  : > "$sysroot/usr/lib/gcc/x86_64-linux-gnu/$gcc_ver/crtbegin.o"
+  ln -sfn lib "$sysroot/usr/lib64"
+  : > "$gcc_lib/crtbegin.o"
+  clang --target=x86_64-linux-gnu -fPIC -O2 -c -x c - -o "$gcc_lib/crtbeginS.o" <<'EOF'
+  extern void __cxa_finalize(void *) __attribute__((weak));
+  void *__dso_handle __attribute__((visibility("hidden"))) = &__dso_handle;
+  static void __attribute__((destructor)) __aurora_fini(void) {
+    if (__cxa_finalize) __cxa_finalize(__dso_handle);
+  }
+EOF
+  clang --target=x86_64-linux-gnu -fPIC -O2 -c -x c /dev/null -o "$gcc_lib/crtendS.o"
+  clang --target=x86_64-linux-gnu -fPIC -O2 -c -x c /dev/null -o "$sysroot/usr/lib/crti.o"
+  clang --target=x86_64-linux-gnu -fPIC -O2 -c -x c /dev/null -o "$sysroot/usr/lib/crtn.o"
+  llvm-ar rcs "$gcc_lib/libgcc.a"
+  for _spec in libc.so.6:libc.so libm.so.6:libm.so libstdc++.so.6:libstdc++.so libgcc_s.so.1:libgcc_s.so; do
+    _soname=${_spec%%:*}
+    _link=${_spec##*:}
+    clang --target=x86_64-linux-gnu -shared -nostdlib -fuse-ld=lld \
+      -Wl,-soname,"$_soname" -x c /dev/null -o "$sysroot/usr/lib/$_soname"
+    ln -sfn "$_soname" "$sysroot/usr/lib/$_link"
+  done
   for _p in /usr/include/*; do
     case "${_p##*/}" in
       c++|gnu) continue ;;
@@ -171,10 +194,34 @@ CMAKE
     -DCMAKE_C_COMPILER_TARGET=x86_64-linux-gnu \
     -DCMAKE_CXX_COMPILER_TARGET=x86_64-linux-gnu \
     -DCMAKE_SYSROOT="$sysroot" -DCMAKE_CXX_SCAN_FOR_MODULES=OFF \
+    -DCMAKE_C_FLAGS="--gcc-toolchain=$sysroot/usr" \
+    -DCMAKE_CXX_FLAGS="--gcc-toolchain=$sysroot/usr" \
     -DENABLE_CLANG_THUNKS=ON -DBITNESS=64 \
     -DFEX_PROJECT_SOURCE_DIR="$fex" -DX86_DEV_ROOTFS="$sysroot" \
     -DGENERATOR_EXE="$srcdir/thunkgen-build/generator/thunkgen"
-  cmake --build guest-thunks --target VDSO-guest
+  cmake --build guest-thunks --target VDSO-guest --target vulkan-guest
+
+  mkdir -p host-thunks
+  cat > host-thunks/CMakeLists.txt <<CMAKE
+cmake_minimum_required(VERSION 3.14)
+project(aurora-host-thunks C CXX)
+set(CMAKE_CXX_STANDARD 20)
+if (CMAKE_SYSTEM_PROCESSOR MATCHES "x86_64")
+  add_compile_definitions(ARCHITECTURE_x86_64=1)
+elseif (CMAKE_SYSTEM_PROCESSOR MATCHES "^aarch64|^arm64")
+  add_compile_definitions(ARCHITECTURE_arm64=1)
+endif()
+set(HOSTLIBS_DATA_DIRECTORY "lib/fex-emu")
+add_executable(thunkgen IMPORTED GLOBAL)
+set_target_properties(thunkgen PROPERTIES IMPORTED_LOCATION "$srcdir/thunkgen-build/generator/thunkgen")
+add_library(FEX INTERFACE)
+add_subdirectory("$fex/ThunkLibs/HostLibs" host-libs)
+CMAKE
+  cmake -S host-thunks -B host-thunks-build -G Ninja -DCMAKE_BUILD_TYPE=Release \
+    -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++ \
+    -DCMAKE_CXX_SCAN_FOR_MODULES=OFF -DENABLE_CLANG_THUNKS=ON \
+    -DFEX_PROJECT_SOURCE_DIR="$fex" -DX86_DEV_ROOTFS="$sysroot"
+  cmake --build host-thunks-build --target vulkan-host-64
 }
 
 check() {
@@ -186,12 +233,22 @@ check() {
   grep -qaF .flatpak- build/Bin/FEX
   grep -qaF .flatpak- build/Bin/FEXServer
   grep -qaF 'Server{}.lock' build/Bin/FEXServer
-  # Verify the cross-compiled guest vDSO thunk is a 64-bit x86-64 ELF.
+  # Verify the cross-compiled guest vDSO thunk and 64-bit Vulkan host/guest thunks.
   python3 -c 'import struct, sys
-h = open(sys.argv[1], "rb").read(20)
-assert len(h) == 20 and h[:6] == b"\x7fELF\x02\x01" and struct.unpack("<H", h[18:20])[0] == 62, h
-' guest-thunks/libVDSO-guest.so
+for path, expected_machine in ((sys.argv[1], 62), (sys.argv[2], 62), (sys.argv[3], 183)):
+    h = open(path, "rb").read(20)
+    assert len(h) == 20 and h[:6] == b"\x7fELF\x02\x01", (path, h)
+    e_type, e_machine = struct.unpack("<HH", h[16:20])
+    assert e_type == 3 and e_machine == expected_machine, (path, e_type, e_machine)
+' guest-thunks/libVDSO-guest.so guest-thunks/libvulkan-guest.so host-thunks-build/HostLibs_64/libvulkan-host.so
   readelf -d guest-thunks/libVDSO-guest.so | grep -qE 'Library soname: \[linux-vdso\.so\.1\]'
+  readelf -d guest-thunks/libvulkan-guest.so | grep -qE 'Library soname: \[libvulkan\.so\.1\]'
+  readelf -d guest-thunks/libvulkan-guest.so | grep -qE 'Shared library: \[libstdc\+\+\.so\.6\]'
+  readelf -d guest-thunks/libvulkan-guest.so | grep -qE 'Shared library: \[libc\.so\.6\]'
+  nm -D --defined-only guest-thunks/libvulkan-guest.so | grep -qE ' vkGetInstanceProcAddr$'
+  nm -D --defined-only guest-thunks/libvulkan-guest.so | grep -qE ' vkGetDeviceProcAddr$'
+  readelf -d host-thunks-build/HostLibs_64/libvulkan-host.so | grep -qE 'Library soname: \[libvulkan-host\.so\]'
+  nm -D --defined-only host-thunks-build/HostLibs_64/libvulkan-host.so | grep -qE ' fexthunks_exports_libvulkan$'
 }
 
 package_fex-emu() {
@@ -226,6 +283,10 @@ package_fex-emu() {
   bash fex-bundle build "$pkgdir/usr/lib/x86_64-linux-gnu/GL/aurora/fex"
   install -Dm644 guest-thunks/libVDSO-guest.so \
     "$pkgdir/usr/lib/x86_64-linux-gnu/GL/aurora/fex/GuestThunks/libVDSO-guest.so"
+  install -Dm755 host-thunks-build/HostLibs_64/libvulkan-host.so \
+    "$pkgdir/usr/lib/fex-emu/HostThunks/libvulkan-host.so"
+  install -Dm755 guest-thunks/libvulkan-guest.so \
+    "$pkgdir/usr/share/fex-emu/GuestThunks/libvulkan-guest.so"
   install -Dm644 FEX-x86.conf "$pkgdir/usr/lib/binfmt.d/FEX-x86.conf"
   install -Dm644 FEX-x86_64.conf "$pkgdir/usr/lib/binfmt.d/FEX-x86_64.conf"
   install -dm755 "$pkgdir/usr/share/fex-emu/RootFS" "$pkgdir/usr/share/fex-emu/overlays"
@@ -251,6 +312,13 @@ package_fex-emu-steam() {
   depends=('glibc' 'gcc-libs')
   local tool="$pkgdir/usr/share/steam/compatibilitytools.d/fex-aurora"
   DESTDIR="$tool" cmake --install steam-build
+  # Real files inside the compat tool (not symlinks outside $tool) so
+  # SteamLinuxRuntime_4's pressure-vessel container sees them self-contained
+  # at the exact paths ConfigTemplate.json configures.
+  install -Dm755 host-thunks-build/HostLibs_64/libvulkan-host.so \
+    "$tool/usr/lib/aarch64-linux-gnu/fex-emu/HostThunks/libvulkan-host.so"
+  install -Dm755 guest-thunks/libvulkan-guest.so \
+    "$tool/usr/share/fex-emu/GuestThunks/libvulkan-guest.so"
   install -Dm644 compatibilitytool.vdf "$tool/compatibilitytool.vdf"
   # toolmanifest.vdf starts /fex-compat-tool in the tool's root.
   ln -s FEXCompatTool "$tool/fex-compat-tool"

@@ -140,8 +140,13 @@ FEXServer or lock file even with `--share=network` and `--filesystem=home`.
 
 ## Thunks
 
-This build has no host library thunks (as the FEX-Emu package it replaces).
-It ships the guest vDSO thunk (`libVDSO-guest.so`), which needs no host
+This build ships the 64-bit Vulkan host and guest thunks (`libvulkan-host.so`
+and `libvulkan-guest.so`) for both `fex-emu` (`/usr/lib/fex-emu/HostThunks/`
+and `/usr/share/fex-emu/GuestThunks/`) and `fex-emu-steam`
+(`/usr/share/steam/compatibilitytools.d/fex-aurora/usr/lib/aarch64-linux-gnu/fex-emu/HostThunks/`
+and `/usr/share/steam/compatibilitytools.d/fex-aurora/usr/share/fex-emu/GuestThunks/`,
+matching `ConfigTemplate.json` for `aurora-fex-vk` inside `SteamLinuxRuntime_4`).
+It also ships the guest vDSO thunk (`libVDSO-guest.so`), which needs no host
 library, under `/usr/lib/x86_64-linux-gnu/GL/aurora/fex/GuestThunks/`.
 `aurora-flatpak-gl` copies the FEX bundle (including `GuestThunks/`) into the
 x86_64 GL.aurora extension so FEX and its vDSO thunk stay in lockstep, and the
