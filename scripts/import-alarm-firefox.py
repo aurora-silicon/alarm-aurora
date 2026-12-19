@@ -72,8 +72,21 @@ def local_sources(text):
     return names
 
 
+def needs_wayland_shm_texture2d(version):
+    """Mozilla bug 2084900 (e1da14d64fab) is upstream starting in Firefox 162."""
+    match = re.match(r'^(\d+)', version)
+    if not match:
+        raise SystemExit(f'PKGBUILD: unexpected pkgver {version}')
+    return int(match[1]) < 162
+
+
 def edit_pkgbuild(text, commit, patches):
     """patches: {file name: bytes}, in OURS order."""
+    ver_match = re.search(r'^pkgver=(\S+)$', text, re.M)
+    if not ver_match:
+        raise SystemExit('PKGBUILD: no pkgver')
+    if not needs_wayland_shm_texture2d(ver_match[1]):
+        patches = {k: v for k, v in patches.items() if k != 'wayland-shm-texture2d.patch'}
     text = once(text, r'^pkgrel=(\d+)$', rf'pkgrel=\g<1>.{SUBREL}', 'pkgrel')
     text = once(text, r'^arch=\(x86_64\)$', 'arch=(aarch64)', 'arch')
     text = once(text, r'^_google_api_key=\S+$', '_google_api_key=', 'Google API key')
@@ -125,11 +138,19 @@ def main():
     parser.add_argument('--check', action='store_true', help='fail if packages/firefox differs instead of writing')
     args = parser.parse_args()
     commit = args.commit or api(f'repos/{UPSTREAM}/commits?path={PATH}&per_page=1')[0]['sha']
-    patches = {name: (PACKAGE / name).read_bytes() for name in OURS}
-    wanted = dict(patches)
     def fetch(name):
         return base64.b64decode(api(f'repos/{UPSTREAM}/contents/{PATH}/{name}?ref={commit}')['content'])
     recipe = fetch('PKGBUILD').decode()
+    ver_match = re.search(r'^pkgver=(\S+)$', recipe, re.M)
+    if not ver_match:
+        raise SystemExit('PKGBUILD: no pkgver')
+    include_texture2d = needs_wayland_shm_texture2d(ver_match[1])
+    patches = {
+        name: (PACKAGE / name).read_bytes()
+        for name in OURS
+        if include_texture2d or name != 'wayland-shm-texture2d.patch'
+    }
+    wanted = dict(patches)
     wanted['PKGBUILD'] = edit_pkgbuild(recipe, commit, patches).encode()
     for name in KEEP[1:] + tuple(n for n in local_sources(recipe) if n not in KEEP):
         if name in OURS:

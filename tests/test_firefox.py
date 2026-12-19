@@ -70,6 +70,17 @@ class FirefoxRecipeTests(unittest.TestCase):
         self.assertRegex(text, r"sha256sums=\('aa'\n\s+'bb'\n\s+'[0-9a-f]{64}'\n\s+'[0-9a-f]{64}'\n\s+'[0-9a-f]{64}'\)")
         self.assertRegex(text, r"b2sums=\('cc'\n\s+'dd'\n\s+'[0-9a-f]{128}'\n\s+'[0-9a-f]{128}'\n\s+'[0-9a-f]{128}'\)")
 
+    def test_pkgbuild_edit_drops_upstreamed_wayland_shm_texture2d_on_162(self):
+        alarm_162 = ALARM.replace('pkgver=161.0', 'pkgver=162.0.1')
+        text = importer.edit_pkgbuild(alarm_162, 'a' * 40, {'rdd-v4l2-request.patch': b'patch',
+                                                             'wayland-shm-texture2d.patch': b'patch2',
+                                                             'v4l2m2m-hw-encode.patch': b'patch3'})
+        self.assertIn('  rdd-v4l2-request.patch\n\n  # Aurora: V4L2 M2M', text)
+        self.assertNotIn('wayland-shm-texture2d.patch', text)
+        self.assertIn('  v4l2m2m-hw-encode.patch\n)', text)
+        self.assertRegex(text, r"sha256sums=\('aa'\n\s+'bb'\n\s+'[0-9a-f]{64}'\n\s+'[0-9a-f]{64}'\)")
+        self.assertRegex(text, r"b2sums=\('cc'\n\s+'dd'\n\s+'[0-9a-f]{128}'\n\s+'[0-9a-f]{128}'\)")
+
     def test_pkgbuild_edit_refuses_an_unknown_recipe(self):
         for old in ('pkgrel=2\n', '_google_api_key=AIzaSyFAKE\n', "            'SKIP'\n"):
             with self.subTest(removed=old), self.assertRaises(SystemExit):
@@ -90,11 +101,16 @@ class FirefoxRecipeTests(unittest.TestCase):
 
     def test_imported_recipe(self):
         text = (PACKAGE / 'PKGBUILD').read_text()
+        version = re.search(r'(?m)^pkgver=(\S+)$', text)[1]
         self.assertTrue(text.startswith('# aurora-builder: heavy\n'))
         self.assertRegex(text, r'(?m)^pkgrel=\d+\.\d+$')
         self.assertRegex(text, r'(?m)^_google_api_key=$')
         self.assertIn('  rdd-v4l2-request.patch\n', text)
-        self.assertIn('  wayland-shm-texture2d.patch\n', text)
+        if importer.needs_wayland_shm_texture2d(version):
+            self.assertIn('  wayland-shm-texture2d.patch\n', text)
+        else:
+            self.assertNotIn('wayland-shm-texture2d.patch', text)
+            self.assertFalse((PACKAGE / 'wayland-shm-texture2d.patch').exists())
         self.assertIn('  v4l2m2m-hw-encode.patch\n', text)
         self.assertIn('pref("media.use-remote-encoder.video.platform", true);\n', text)
         self.assertNotRegex(text, r'AIza')
@@ -110,7 +126,13 @@ class FirefoxRecipeTests(unittest.TestCase):
         self.assertIn('aM2mDevices.Contains(', patch)
 
     def test_wayland_shm_frames_are_texture2d(self):
-        # GLES WebRender never builds TEXTURE_RECT shaders (upstream bug 2084900).
+        # GLES WebRender never builds TEXTURE_RECT shaders (upstream bug 2084900,
+        # merged in Firefox 162).
+        text = (PACKAGE / 'PKGBUILD').read_text()
+        version = re.search(r'(?m)^pkgver=(\S+)$', text)[1]
+        if not importer.needs_wayland_shm_texture2d(version):
+            self.assertFalse((PACKAGE / 'wayland-shm-texture2d.patch').exists())
+            return
         patch = (PACKAGE / 'wayland-shm-texture2d.patch').read_text()
         self.assertIn('+  auto textureType = UseExternalTextures() ? wr::ImageBufferKind::Texture2D\n', patch)
 
