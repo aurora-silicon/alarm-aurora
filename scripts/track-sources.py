@@ -83,16 +83,18 @@ def update_recipe(root, item, today):
     pkgbuild = directory / 'PKGBUILD'
     before = local_sources(directory)
     previous = full_version(pkgbuild.read_text())
-    if key in SINGLE_ARCHIVE_RECIPES + GIT_RECIPES:
+    if key in SINGLE_ARCHIVE_RECIPES + GIT_RECIPES + ('aurora-stub-tools',):
         recipe_files = (pkgbuild,)
     else:
         recipe_files = sorted(p for p in directory.iterdir() if p.is_file())
     for path in recipe_files:
         text = path.read_text()
         # Comments may cite earlier commits; only assignments and data move.
-        # Stage 1 stays separately pinned and never auto-tracks Stage 2 commits.
+        # Stage 1 and aurora-installer stay separately pinned.
         updated = ''.join(
-            line if (line.lstrip().startswith('#') or (key == 'aura' and line.startswith('_stage1_commit=')))
+            line if (line.lstrip().startswith('#')
+                     or (key == 'aura' and line.startswith('_stage1_commit='))
+                     or (key == 'aurora-stub-tools' and line.startswith('_installer_commit=')))
             else tl.replace_commit(line, item['old'], item['new'])
             for line in text.splitlines(keepends=True)
         )
@@ -130,6 +132,11 @@ def update_recipe(root, item, today):
         stamp = ''.join(ch for ch in item['new_date'] if ch.isdigit())[:12]
         text, _, _ = tl.bump_assignment(
             text, 'pkgver', lambda value: f'{value.split(".r")[0]}.r{stamp}.{item["new"][:11]}')
+    elif key == 'aurora-stub-tools':
+        digest = tl.load_pins(root)[key]['sha256']
+        text, matches = re.subn(r'^_sha256=[0-9a-f]{64}$', f'_sha256={digest}', text, flags=re.M)
+        if matches != 1:
+            raise ValueError(f'{key}: expected one _sha256 assignment in PKGBUILD')
     elif key in SINGLE_ARCHIVE_RECIPES:
         digest = tl.load_pins(root)[key]['sha256']
         text, matches = re.subn(r"^sha256sums=\('[0-9a-f]{64}'(?=\s|\))",
