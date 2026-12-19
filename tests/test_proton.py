@@ -36,6 +36,7 @@ class ProtonPreparation(unittest.TestCase):
                                       ('LICENSE', b'GE license text\n', 0o644),
                                       ('LICENSE.OFL', b'OFL license text\n', 0o644),
                                       ('files/lib/wine/aarch64-unix/ntdll.so', b'original fixture', 0o644),
+                                      ('files/lib/wine/aarch64-unix/win32u.so', b'original win32u', 0o644),
                                       ('files/lib/wine/aarch64-unix/libarm64ecfex.so', b'orig ec unix', 0o644),
                                       ('files/lib/wine/aarch64-unix/libwow64fex.so', b'orig wow unix', 0o644),
                                       ('files/lib/wine/aarch64-windows/libarm64ecfex.dll', b'orig ec dll', 0o644),
@@ -72,6 +73,7 @@ class ProtonPreparation(unittest.TestCase):
             (path / 'fex/aarch64-unix').mkdir(parents=True)
             (path / 'fex/aarch64-windows').mkdir(parents=True)
             fex_files = {
+                'files/lib/wine/aarch64-unix/win32u.so': ('win32u.so', b'patched win32u'),
                 'files/lib/wine/aarch64-unix/libarm64ecfex.so': ('fex/aarch64-unix/libarm64ecfex.so', b'patched ec unix'),
                 'files/lib/wine/aarch64-unix/libwow64fex.so': ('fex/aarch64-unix/libwow64fex.so', b'patched wow unix'),
                 'files/lib/wine/aarch64-windows/libarm64ecfex.dll': ('fex/aarch64-windows/libarm64ecfex.dll', b'patched ec dll'),
@@ -108,6 +110,7 @@ class ProtonPreparation(unittest.TestCase):
         self.assertEqual(settings.read_text(), 'user_settings = {"PROTON_LOG": "1"}\n')
         self.assertFalse((self.source / 'user_settings.py').exists())
         self.assertEqual((target / 'files/lib/wine/aarch64-unix/ntdll.so').read_bytes(), b'patched fixture')
+        self.assertEqual((target / 'files/lib/wine/aarch64-unix/win32u.so').read_bytes(), b'patched win32u')
         self.assertEqual((target / 'files/lib/wine/aarch64-unix/libarm64ecfex.so').read_bytes(), b'patched ec unix')
         self.assertEqual((target / 'files/lib/wine/aarch64-unix/libwow64fex.so').read_bytes(), b'patched wow unix')
         self.assertEqual((target / 'files/lib/wine/aarch64-windows/libarm64ecfex.dll').read_bytes(), b'patched ec dll')
