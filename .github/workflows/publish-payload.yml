@@ -13,18 +13,72 @@ on:
         description: Optional authenticated delivery revision (models58, models65 or stage1b23)
         type: string
         default: ''
+  workflow_run:
+    workflows: [Native Aurora Alarm images]
+    types: [completed]
+    branches: [main]
 permissions:
   contents: write
   actions: read
   id-token: write
   attestations: write
 jobs:
+  resolve:
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (vars.AUTO_BUILD_IMAGES == 'true' &&
+       github.event.workflow_run.conclusion == 'success' &&
+       github.event.workflow_run.head_branch == 'main' &&
+       github.event.workflow_run.head_repository.full_name == github.repository)
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      should-publish: ${{ steps.resolve.outputs.should-publish }}
+      profiles: ${{ steps.resolve.outputs.profiles }}
+      image-run: ${{ steps.resolve.outputs.image-run }}
+      delivery-revision: ${{ steps.resolve.outputs.delivery-revision }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - id: resolve
+        name: Resolve payload publication matrix
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT_NAME: ${{ github.event_name }}
+          INPUT_PROFILE: ${{ inputs.profile }}
+          INPUT_IMAGE_RUN: ${{ inputs.image-run }}
+          INPUT_DELIVERY_REVISION: ${{ inputs.delivery-revision || '' }}
+          IMAGE_RUN_ID: ${{ github.event.workflow_run.id }}
+        run: |
+          set -euo pipefail
+          if [[ $EVENT_NAME == workflow_dispatch ]]; then
+            {
+              echo "should-publish=true"
+              printf 'profiles=["%s"]\n' "$INPUT_PROFILE"
+              echo "image-run=$INPUT_IMAGE_RUN"
+              echo "delivery-revision=$INPUT_DELIVERY_REVISION"
+            } >> "$GITHUB_OUTPUT"
+          else
+            python3 scripts/resolve-chained-run.py payload \
+              --repository "$GITHUB_REPOSITORY" \
+              --run-id "$IMAGE_RUN_ID" \
+              --github-output "$GITHUB_OUTPUT" | tee -a "$GITHUB_STEP_SUMMARY"
+          fi
   delivery:
+    needs: resolve
+    if: needs.resolve.outputs.should-publish == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        profile: ${{ fromJson(needs.resolve.outputs.profiles) }}
     uses: aurora-silicon/aurora-distributions/.github/workflows/build-payload.yml@0e7db35f41ea456e599adbf705b95a08f56d5988
     with:
-      profile: ${{ inputs.profile }}
-      image-run: ${{ inputs.image-run }}
-      delivery-revision: ${{ inputs.delivery-revision || '' }}
+      profile: ${{ matrix.profile }}
+      image-run: ${{ needs.resolve.outputs.image-run }}
+      delivery-revision: ${{ needs.resolve.outputs.delivery-revision }}
     # The catalog key comes from this repository's catalog-signing
     # environment, which the reusable workflow's signing job runs in.
     secrets:
