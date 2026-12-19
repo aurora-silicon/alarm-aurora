@@ -135,6 +135,19 @@ class FexSteamTests(unittest.TestCase):
         self.assertIn('aurora-gamemode', field('aurora-steam-native', 'package_steam', 'depends'))
         self.assertIn('AURORA_STEAM_GAMEMODE', (d / 'steam').read_text())
         subprocess.run(['bash', '-n', str(d / 'steam')], check=True)
+        # SLR4 Vulkan thunk wrapper and heterogeneous core pinner are packaged on PATH and tested in check().
+        check_fn = text.split('\ncheck() {', 1)[1].split('\n}', 1)[0]
+        for test_script in ('tests/test-aurora-core-pinner.py', 'tests/test-aurora-fex-vk.py'):
+            self.assertIn(test_script, check_fn)
+        package_fn = text.split('\npackage_aurora-steam-native() {', 1)[1].split('\n}', 1)[0]
+        for expected in (
+            'install -Dm755 bin/aurora-fex-vk "$pkgdir$_lib/bin/aurora-fex-vk"',
+            'install -Dm755 bin/aurora-core-pin "$pkgdir$_lib/bin/aurora-core-pin"',
+            'install -Dm755 libexec/aurora-core-pinner "$pkgdir$_lib/libexec/aurora-core-pinner"',
+            'ln -s ../lib/aurora-steam-native/bin/aurora-fex-vk "$pkgdir/usr/bin/aurora-fex-vk"',
+            'ln -s ../lib/aurora-steam-native/bin/aurora-core-pin "$pkgdir/usr/bin/aurora-core-pin"',
+        ):
+            self.assertIn(expected, package_fn)
 
     def test_steam_registers_each_game_process_with_gamemode(self):
         # The watcher follows the client's logs/gameprocess_log.txt through

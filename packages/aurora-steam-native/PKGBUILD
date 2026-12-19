@@ -4,14 +4,14 @@
 pkgbase=aurora-steam-native
 pkgname=(aurora-steam-native steam)
 epoch=1
-pkgver=0.r202612132157.5f0eff14ef8
+pkgver=0.r202612182215.e5b26cafd88
 pkgrel=1
 pkgdesc="Valve's native ARM64 Steam client in a 4 KiB page process tree"
 arch=('any')
 url='https://github.com/aurora-silicon/aurora-steam-native'
 license=('MIT')
-_commit=5f0eff14ef8038a1807f3fc5814623f54cbe5006
-_sha256=1189d4837b1d16a2c73b0a4b2c86e015555cd1bcd7d598bd3d735728648c7869
+_commit=e5b26cafd889a5eb194009a03f7cdcff3719dfcc
+_sha256=17ab3a56b4e986b12b962ec00e747a29a4810aa0fd9563a1647fd52443732c16
 _lib=/usr/lib/aurora-steam-native
 _proton=/usr/share/aurora-proton/current
 checkdepends=('python' 'desktop-file-utils')
@@ -23,7 +23,7 @@ sha256sums=("$_sha256"
             'e915ae6a222da5161933dda695abc6871a301c6199656579c6e68869af5251ca'
             '7699c37b4441565398ce2ed8e296c7628354d2d25097a347fe1582ed6a67e4b0'
             '059c9a77ceda77ff330377f64e0354b836ef7f4df011a06bec49cde15868ca50'
-            '382eff45020a935eccb7f17fa910a015c0e84da01ac40502e49a3afd1674ba61'
+            '5a35473676b3e4d14db17f88fb8e043d1b576114a5150870c92761c0d0e4e374'
             '218a7274b4c71b03e95c8c95af20cd29a26833292489f7322fef1d775f7c7f89'
             '342ac74e9bf4c3a0d334d42f34156aae29daf356d239faa4034d94bbab88ea50')
 
@@ -49,7 +49,9 @@ check() {
   bash -n "$srcdir/proton-env"
   grep -qx 'userpages=${AURORA_USERPAGES_LAUNCHER:-/usr/bin/userpages}' "$srcdir/steam.aurora"
   local t
-  for t in tests/test-steam-native4k-launch-env.py tests/test-offline-installer.py tests/test-aurora-play-settings.py; do
+  for t in tests/test-steam-native4k-launch-env.py tests/test-offline-installer.py \
+           tests/test-aurora-play-settings.py tests/test-aurora-core-pinner.py \
+           tests/test-aurora-fex-vk.py; do
     python3 -I "$t"
   done
   python3 -I "$srcdir/test-play.py" bin/aurora-play
@@ -71,18 +73,25 @@ package_aurora-steam-native() {
   install -Dm755 install-steam-arm64.py "$pkgdir$_lib/install-steam-arm64.py"
   install -Dm755 bin/steam-native4k "$pkgdir$_lib/bin/steam-native4k"
   install -Dm755 bin/aurora-play "$pkgdir$_lib/bin/aurora-play"
+  install -Dm755 bin/aurora-fex-vk "$pkgdir$_lib/bin/aurora-fex-vk"
+  install -Dm755 bin/aurora-core-pin "$pkgdir$_lib/bin/aurora-core-pin"
   install -Dm755 libexec/steam-native4k-launch-loop.sh "$pkgdir$_lib/libexec/steam-native4k-launch-loop.sh"
+  install -Dm755 libexec/aurora-core-pinner "$pkgdir$_lib/libexec/aurora-core-pinner"
   install -Dm644 share/applications/steam-native-arm64.desktop "$pkgdir$_lib/share/applications/steam-native-arm64.desktop"
   install -Dm644 share/applications/org.aurorasilicon.Play.desktop "$pkgdir$_lib/share/applications/org.aurorasilicon.Play.desktop"
   install -Dm644 share/icons/hicolor/scalable/apps/org.aurorasilicon.Play.svg "$pkgdir$_lib/share/icons/hicolor/scalable/apps/org.aurorasilicon.Play.svg"
   install -dm755 "$pkgdir/usr/bin"
   install -Dm755 "$srcdir/aurora-play.aurora" "$pkgdir/usr/bin/aurora-play"
+  ln -s ../lib/aurora-steam-native/bin/aurora-fex-vk "$pkgdir/usr/bin/aurora-fex-vk"
+  ln -s ../lib/aurora-steam-native/bin/aurora-core-pin "$pkgdir/usr/bin/aurora-core-pin"
   install -Dm755 "$srcdir/prepare-proton.aurora" "$pkgdir$_lib/prepare-proton"
   install -Dm644 "$srcdir/proton-env" "$pkgdir$_lib/proton-env"
   install -Dm644 share/applications/org.aurorasilicon.Play.desktop "$pkgdir/usr/share/applications/org.aurorasilicon.Play.desktop"
   install -Dm644 share/icons/hicolor/scalable/apps/org.aurorasilicon.Play.svg "$pkgdir/usr/share/icons/hicolor/scalable/apps/org.aurorasilicon.Play.svg"
   install -Dm644 LICENSES/MIT.txt "$pkgdir/usr/share/licenses/$pkgname/MIT.txt"
   install -Dm644 README.md "$pkgdir/usr/share/doc/$pkgname/README.md"
+  install -Dm644 docs/fex-vulkan-thunks.md "$pkgdir/usr/share/doc/$pkgname/fex-vulkan-thunks.md"
+  install -Dm644 docs/heterogeneous-core-pinner.md "$pkgdir/usr/share/doc/$pkgname/heterogeneous-core-pinner.md"
 }
 
 package_steam() {

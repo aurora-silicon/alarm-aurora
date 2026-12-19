@@ -2,7 +2,7 @@
 # vkd3d-proton built with Aurora's Borealis patches.
 pkgname=aurora-proton
 pkgver=11.9
-pkgrel=6
+pkgrel=7
 pkgdesc='Native ARM64 Proton SVE, audio, FEX Wine and Borealis vkd3d-proton fixes with verified first-launch GE preparation'
 arch=('aarch64')
 url='https://github.com/GloriousEggroll/proton-ge-custom'
@@ -20,8 +20,8 @@ _commit=01bfbf67b35418fdd705f2be09e0bfb43eece24b
 _geversion=11-9
 _wine_commit=981e2f0b9007fd70a6e0ed6119cb18f4164e26f9
 _staging_commit=6cc805ea57132eeaf44764e9213823c9b8d0d300
-_fex_commit=5c4878c282216b257dfb6abf541c895973fe99b8
-_fex_sha256=e650760a18189af443e4a831b1f4875e096362b9528cdd5b2eee37ca5969173b
+_fex_commit=d1e30b9a90442f36cf687978000d1bd865f16bc5
+_fex_sha256=d6ee024122490beeb0eac263a5581b217be00dae71cd13341a680c15d60b4c5e
 _llvm_mingw_ver=20261117
 _llvm_mingw_archive="llvm-mingw-${_llvm_mingw_ver}-ucrt-ubuntu-22.04-aarch64.tar.xz"
 _revision=Aurora-Proton${_geversion}-${pkgrel}.alarm
@@ -44,7 +44,8 @@ _fex_bundled=(
 # GE applies them. Built ARM64X with the llvm-mingw above; its d3d12.dll and d3d12core.dll
 # replace GE's at first-launch preparation.
 _vkd3d_commit=bfdb811c6d7ccd8c6151f19532654b063a6631f2
-_steam_native_commit=8c4164b1e19eed7ba9e27b8cf3eaeb88152046d8
+_steam_native_commit=e5b26cafd889a5eb194009a03f7cdcff3719dfcc
+_steam_native_sha256=17ab3a56b4e986b12b962ec00e747a29a4810aa0fd9563a1647fd52443732c16
 _vkd3d_bundled=(
   'SPIRV-Headers KhronosGroup/SPIRV-Headers f88a2d766840fc825af1fc065977953ba1fa4a91 khronos/SPIRV-Headers'
   'Vulkan-Headers KhronosGroup/Vulkan-Headers ee2ec5fd83dafce291024683b50dc89219333076 khronos/Vulkan-Headers'
@@ -126,11 +127,11 @@ sha256sums=(
   '0f7948de68bdec460f17201ca41ff665635e2feb679b2e53b3ef86202f3ba716'
   '618d130c651d2c556c52e2ac8ef2f7215a50c3203f72cff17764553413ccd797'
   '3427e2a3e073f2ad811a22c44875a33cc73345e7d1cbd63bc1d83b0ea56ba0fb'
-  '92a39e2cc68a1e6b57de71824a4f1443a399e6f7f647d13c9298a244558a81a6'
+  '61ac7a08739b0412954f033908d60ef9cb3a050c4836b8b9310a5f8895843fb9'
   'bf17023a1d537ba43f001db3bea578ea6c2912df85050055e2b04411b0520989'
   'aaf3f1026eba09ea96cb951c56d559b4a096745fae8f4e6fd847e4e1c38cccd9'
   '39aa347e6164a272d64951c181152ac12b5f48d9541f4ec94f89162b75656d33'
-  '6c557a7f65bdf429185e4b69977aeae79f883afafc6fc70df4077e220cdca657'
+  "$_steam_native_sha256"
   '028424e4934f2ed8567319939e79d0a87e529ac7c504501b8b406f98598bdadd'
   '5f46762b50f9012ce9b047cbb6e87adc5c0ec3d061736f92089fddee86b0671a'
   'e62af3ae847d3dd4b4cf87ee70a3180bd527594c9f18c20f7434224a2ab20139'

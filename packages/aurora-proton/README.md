@@ -120,12 +120,12 @@ and `d3d12.dll`/`d3d12core.dll` built from vkd3d-proton (LGPL-2.1-or-later) with
 dxil-spirv and dxbc-spirv (MIT).
 Its complete corresponding source is published next to the package as the
 release asset
-[`aurora-proton-11.9-6-source.tar`](https://github.com/aurora-silicon/alarm-aurora/releases/download/source-cache/aurora-proton-11.9-6-source.tar):
+[`aurora-proton-11.9-7-source.tar`](https://github.com/aurora-silicon/alarm-aurora/releases/download/source-cache/aurora-proton-11.9-7-source.tar):
 this recipe with every file it uses (`build-ntdll.sh`, `build-fex-wine.sh`,
 `verify-proton.py`, `arm64x.py`, `prepare-proton.py`, `wine-sve-guard.patch`,
 `wine-pulse-cap-8ch.patch`, the vendored `e813ca57` reversal) and the exact upstream inputs (Valve Wine 981e2f0b,
 GE-Proton11-9's source tree, Wine-Staging 6cc805ea, Vulkan-Docs v1.4.357
-`vk.xml`/`video.xml`, Aurora FEX 5c4878c2 plus its ten pinned submodules, vkd3d-proton bfdb811c with
+`vk.xml`/`video.xml`, Aurora FEX d1e30b9a plus its ten pinned submodules, vkd3d-proton bfdb811c with
 its pinned SPIRV-Headers, Vulkan-Headers, dxil-spirv and dxbc-spirv, and the
 aurora-steam-native tree that carries the vkd3d-proton patches; GE's own
 vkd3d-proton patches are in GE's source tree),
