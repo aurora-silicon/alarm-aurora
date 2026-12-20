@@ -1,6 +1,6 @@
 pkgname=aurora-boot
 pkgver=20261018
-pkgrel=41
+pkgrel=42
 pkgdesc='Aurora Alarm boot integration'
 arch=('any')
 license=('MIT')
@@ -9,7 +9,7 @@ source=('90-aurora.conf' 'initialize-keyring' 'aurora-alarm-keyring.service' 'au
 sha256sums=('bef184d58f54e728a75ea857854543a960b802705d68bf9eaf1d7afdec2e2f34'
             '6acabc8e3aceb74725a82d4488ec81382bf77fe4baa86cb407a4014985837b66'
             'd1abff109369303df4e5ead2977d2642e0c13ce8a43a8841b97f9625aed6b59c'
-            'b5882e90f035cf13f810645aab29280e875c3af86aa0caa04cb9a0efcd533106'
+            '688defe44569a6f6a1da85bb8ee0db46d5dcd6cd663f5aca483cca30db65bfb4'
             '92eddf89ceab1c399a7601d16571d6b22f515b6a7148fd25300dcdb9f4ea6ec2'
             '22b547890bf68a7ba4b553fe2fd4b618eb7057157a4d1e7585b032d8d2901501'
             'e87dcac042be7d99e7f06fc010be73ff8fc4dcd0a68948f192c924d4f9948a46'
