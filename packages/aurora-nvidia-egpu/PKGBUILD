@@ -1,6 +1,6 @@
 pkgname=aurora-nvidia-egpu
 pkgver=0.1.14
-pkgrel=4
+pkgrel=5
 pkgdesc='Opt-in Thunderbolt/USB4 NVIDIA eGPU bring-up and desktop session integration'
 arch=('any')
 license=('MIT')
@@ -11,9 +11,9 @@ optdepends=(
 )
 checkdepends=('python')
 install=aurora-nvidia-egpu.install
-_commit=ae5bbbdc7c3c4a43c67ee13f724c567976139e85
+_commit=8f0cabe3247bfe3f106fc3404fcf783b8de7af51
 source=("$pkgname-$_commit.tar.gz::https://codeload.github.com/aurora-silicon/aurora-platform/tar.gz/$_commit")
-sha256sums=('ad1236b1c9995657caa866bcb641d2f855f62dc7fb44681ff29f3c03e442e67b')
+sha256sums=('bbc6a40419fe9f0fbb40c04e009025dee4789c488c6cbba8fd172562c943cca3')
 
 check() {
   cd "aurora-platform-$_commit"
