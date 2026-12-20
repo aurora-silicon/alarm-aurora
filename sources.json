@@ -71,11 +71,11 @@
   },
   "speakerguardd-v2": {
     "repository": "https://github.com/aurora-silicon/speakerguardd",
-    "commit": "c6a228dbda0bf34fb8344f11307c01bd80c0f31c",
+    "commit": "92a20075735ce4d74a54af2d5d3cdc54eb91d4ad",
     "version": "1.0.0-alpha.2",
-    "source_url": "https://codeload.github.com/aurora-silicon/speakerguardd/tar.gz/c6a228dbda0bf34fb8344f11307c01bd80c0f31c",
-    "archive_root": "speakerguardd-c6a228dbda0bf34fb8344f11307c01bd80c0f31c",
-    "sha256": "494a244c922f0896f3a7695e0364c630fa14f6bd78062d5a8b1d77dda78b5642"
+    "source_url": "https://codeload.github.com/aurora-silicon/speakerguardd/tar.gz/92a20075735ce4d74a54af2d5d3cdc54eb91d4ad",
+    "archive_root": "speakerguardd-92a20075735ce4d74a54af2d5d3cdc54eb91d4ad",
+    "sha256": "0ac164f0558d27e9abfa999aedfba4f23a5b2e9071b93e8f2fdbe5c6d4362e94"
   },
   "aurora-camera-denoise": {
     "repository": "https://github.com/aurora-silicon/camera-denoise",
@@ -378,11 +378,11 @@
   },
   "aurora-speaker-upgrade": {
     "repository": "https://github.com/aurora-silicon/speakerguardd",
-    "commit": "c6a228dbda0bf34fb8344f11307c01bd80c0f31c",
+    "commit": "92a20075735ce4d74a54af2d5d3cdc54eb91d4ad",
     "version": "0.1",
-    "source_url": "https://codeload.github.com/aurora-silicon/speakerguardd/tar.gz/c6a228dbda0bf34fb8344f11307c01bd80c0f31c",
-    "archive_root": "speakerguardd-c6a228dbda0bf34fb8344f11307c01bd80c0f31c",
-    "sha256": "494a244c922f0896f3a7695e0364c630fa14f6bd78062d5a8b1d77dda78b5642"
+    "source_url": "https://codeload.github.com/aurora-silicon/speakerguardd/tar.gz/92a20075735ce4d74a54af2d5d3cdc54eb91d4ad",
+    "archive_root": "speakerguardd-92a20075735ce4d74a54af2d5d3cdc54eb91d4ad",
+    "sha256": "0ac164f0558d27e9abfa999aedfba4f23a5b2e9071b93e8f2fdbe5c6d4362e94"
   },
   "aurora-sep-luks": {
     "repository": "https://github.com/aurora-silicon/aurora-sep-userspace",
@@ -402,11 +402,11 @@
   },
   "aurora-wifi-firmware": {
     "repository": "https://github.com/aurora-silicon/aurora-installer",
-    "commit": "de421065cb69ba666317bbc92561da4b453a636e",
+    "commit": "0f75fbea9d035a34605fb130460a51488ebbfe4a",
     "version": "0.3",
-    "source_url": "https://codeload.github.com/aurora-silicon/aurora-installer/tar.gz/de421065cb69ba666317bbc92561da4b453a636e",
-    "archive_root": "aurora-installer-de421065cb69ba666317bbc92561da4b453a636e",
-    "sha256": "df9940c6f968790a99a2b72f1ff3656f94729e2d5999b4834234b7404c8bb2a0"
+    "source_url": "https://codeload.github.com/aurora-silicon/aurora-installer/tar.gz/0f75fbea9d035a34605fb130460a51488ebbfe4a",
+    "archive_root": "aurora-installer-0f75fbea9d035a34605fb130460a51488ebbfe4a",
+    "sha256": "49b6932f24b3eb7993532b7485458bc4dbbda103c16145cbf5b4b381fe52cadb"
   },
   "aurora-sep-host-state": {
     "repository": "https://github.com/aurora-silicon/aurora-sep-userspace",
