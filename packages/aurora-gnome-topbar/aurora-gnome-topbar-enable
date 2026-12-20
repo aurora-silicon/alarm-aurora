@@ -32,15 +32,20 @@ def format_gsettings_strv(items: list[str]) -> str:
     return '[' + ', '.join(repr(x) for x in items) + ']'
 
 
-def gsettings_get(key: str) -> list[str] | None:
+def get_setting(key: str) -> str | None:
     res = subprocess.run(
         ['gsettings', 'get', SCHEMA, key],
         capture_output=True, text=True, check=False,
     )
-    if res.returncode != 0:
+    return res.stdout.strip() if res.returncode == 0 else None
+
+
+def get_extensions(key: str) -> list[str] | None:
+    raw = get_setting(key)
+    if not raw:
         return None
     try:
-        return parse_gsettings_strv(res.stdout)
+        return parse_gsettings_strv(raw)
     except (SyntaxError, ValueError):
         return None
 
@@ -52,22 +57,23 @@ def main() -> int:
     if stamp.exists():
         return 0
 
-    enabled = gsettings_get('enabled-extensions')
-    disabled = gsettings_get('disabled-extensions')
+    enabled = get_extensions('enabled-extensions')
+    disabled = get_extensions('disabled-extensions')
     if enabled is None or disabled is None:
         return 0
 
     if UUID not in disabled:
-        res_dis = subprocess.run(
-            ['gsettings', 'get', SCHEMA, 'disable-user-extensions'],
-            capture_output=True, text=True, check=False,
-        )
-        if res_dis.returncode == 0 and res_dis.stdout.strip() == 'true':
+        # A successful gsettings exit does not guarantee dconf committed
+        # the write. Read it back before suppressing future login attempts.
+        blocked = get_setting('disable-user-extensions')
+        if blocked not in ('true', 'false'):
+            return 0
+        if blocked == 'true':
             res_set = subprocess.run(
                 ['gsettings', 'set', SCHEMA, 'disable-user-extensions', 'false'],
                 capture_output=True, text=True, check=False,
             )
-            if res_set.returncode != 0:
+            if res_set.returncode != 0 or get_setting('disable-user-extensions') != 'false':
                 return 0
 
     if UUID not in disabled and UUID not in enabled:
@@ -76,7 +82,7 @@ def main() -> int:
             ['gsettings', 'set', SCHEMA, 'enabled-extensions', format_gsettings_strv(updated)],
             capture_output=True, text=True, check=False,
         )
-        if res.returncode != 0:
+        if res.returncode != 0 or get_extensions('enabled-extensions') != updated:
             return 0
 
     try:
