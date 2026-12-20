@@ -1,4 +1,4 @@
-"""Verify kernel ccache, stable source dir, and nproc parallelism wiring."""
+"""Verify compiler cache (kernel + Mesa) and nproc parallelism wiring."""
 import os
 from pathlib import Path
 import re
@@ -127,25 +127,24 @@ class KernelBuildCacheTests(unittest.TestCase):
         text = WORKFLOW.read_text()
         self.assertIn(f'actions/cache/restore@{CACHE_SHA}', text)
         self.assertIn(f'actions/cache/save@{CACHE_SHA}', text)
-        key = "alarm-kernel-ccache-v1-${{ runner.arch }}-${{ hashFiles('packages/linux-aurora/config', 'images/base.json') }}-${{ github.run_id }}"
+        key = "alarm-ccache-v1-${{ matrix.package }}-${{ runner.arch }}-${{ hashFiles(format('packages/{0}/**', matrix.package), 'images/base.json') }}"
         self.assertEqual(text.count(f'key: {key}'), 2)
-        self.assertIn("alarm-kernel-ccache-v1-${{ runner.arch }}-${{ hashFiles('packages/linux-aurora/config', 'images/base.json') }}-", text)
-        self.assertIn('alarm-kernel-ccache-v1-${{ runner.arch }}-', text)
-        self.assertIn("if: matrix.package == 'linux-aurora'", text)
-        self.assertIn(
-            "if: success() && matrix.package == 'linux-aurora' && github.ref == 'refs/heads/main' && github.event_name != 'pull_request'",
-            text,
-        )
+        self.assertIn('alarm-ccache-v1-${{ matrix.package }}-${{ runner.arch }}-\n', text)
+        self.assertIn("if: matrix.package == 'linux-aurora' || matrix.package == 'mesa-aurora'", text)
+        self.assertIn("steps.ccache.outputs.cache-hit != 'true'", text)
+        self.assertIn("github.ref == 'refs/heads/main' && github.event_name != 'pull_request'", text)
+        self.assertIn('linux-aurora) ccache_size=5G ;;', text)
+        self.assertIn('mesa-aurora) ccache_size=2G ;;', text)
         self.assertIn('-e OMARCHY_BUILD_JOBS="$jobs"', text)
         self.assertIn('Runner parallelism: nproc=$(nproc) OMARCHY_BUILD_JOBS=$jobs', text)
         for env_flag in (
             '-e CCACHE_DIR=/src/cache/ccache',
-            '-e CCACHE_MAXSIZE=5G',
+            '-e CCACHE_MAXSIZE="$ccache_size"',
             '-e CCACHE_COMPRESSION=true',
             '-e CCACHE_COMPRESSIONLEVEL=6',
             '-e CCACHE_COMPILERCHECK=content',
             '-e CCACHE_NOHASHDIR=true',
-            '-e CCACHE_SLOPPINESS=time_macros,include_file_mtime,include_file_ctime,random_seed',
+            '-e "CCACHE_SLOPPINESS=time_macros,include_file_mtime,include_file_ctime,random_seed"',
         ):
             self.assertIn(env_flag, text)
 
@@ -157,8 +156,8 @@ class KernelBuildCacheTests(unittest.TestCase):
         data = yaml.safe_load(WORKFLOW.read_text())
         self.assertIn('kernel', data['jobs'])
         step_names = [s.get('name') for s in data['jobs']['kernel']['steps']]
-        self.assertIn('Restore kernel ccache', step_names)
-        self.assertIn('Save kernel ccache', step_names)
+        self.assertIn('Restore compiler cache', step_names)
+        self.assertIn('Save compiler cache', step_names)
 
 
 if __name__ == '__main__':
