@@ -41,6 +41,20 @@ class AuroraLibGuardTests(unittest.TestCase):
         subprocess.run(['sh', '-n', str(BOOT / 'aurora-lib-guard.hook')], check=True)
         subprocess.run(['bash', '-n', str(BOOT / 'aurora-install-modules')], check=True)
 
+    def test_unit_finishes_before_initrd_cleanup_isolates(self):
+        # initrd.target wants the guard; with DefaultDependencies=no it must order
+        # itself before initrd.target and initrd-cleanup.service, or the isolate to
+        # initrd-switch-root.target SIGTERMs it mid-run on fast machines.
+        unit = (BOOT / 'aurora-lib-guard.service').read_text()
+        self.assertIn('DefaultDependencies=no', unit)
+        before = set()
+        for line in unit.splitlines():
+            if line.startswith('Before='):
+                before.update(line.split('=', 1)[1].split())
+        self.assertLessEqual({'initrd.target', 'initrd-cleanup.service', 'initrd-switch-root.target'}, before)
+        install = (BOOT / 'aurora-lib-guard.install').read_text()
+        self.assertIn('initrd.target.wants/aurora-lib-guard.service', install)
+
     def test_repairs_clobbered_lib_directory(self):
         with tempfile.TemporaryDirectory() as td:
             root = pathlib.Path(td)
