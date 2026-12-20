@@ -1,9 +1,12 @@
-# Apply the shipped preset, as Fedora's systemd_post does. A unit already
-# enabled or disabled stays as it is.
 post_install() {
   systemctl --preset-mode=enable-only preset aurora-kbd-light.service >/dev/null 2>&1 || :
   systemctl --global --preset-mode=enable-only preset aurora-display-light.service >/dev/null 2>&1 || :
-  systemctl try-restart aurora-kbd-light.service >/dev/null 2>&1 || :
+  # The LED and sensor may already be present. Reloading the udev rules
+  # won't replay the add events that start the service for late devices.
+  if systemd-notify --booted && ! systemd-detect-virt -q --chroot &&
+     systemctl -q is-enabled aurora-kbd-light.service 2>/dev/null; then
+    systemctl --no-block start aurora-kbd-light.service >/dev/null 2>&1 || :
+  fi
 }
 
 post_upgrade() {

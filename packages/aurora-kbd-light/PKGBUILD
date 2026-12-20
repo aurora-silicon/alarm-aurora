@@ -1,6 +1,6 @@
 pkgname=aurora-kbd-light
 pkgver=0.1.0
-pkgrel=9
+pkgrel=10
 pkgdesc='Keyboard backlight and display brightness that follow the ambient light sensor on Apple silicon MacBooks'
 arch=('aarch64')
 groups=('aurora-platform-apple-silicon')
