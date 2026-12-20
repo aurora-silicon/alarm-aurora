@@ -2,11 +2,11 @@
 # DXVK and vkd3d-proton built with Aurora's patches.
 pkgname=aurora-proton
 pkgver=11.9
-pkgrel=10
+pkgrel=9
 pkgdesc='Native ARM64 Proton SVE, audio, win32u Vulkan VR, FEX Wine, DXVK and Borealis vkd3d-proton fixes with verified first-launch GE preparation'
 arch=('aarch64')
 url='https://github.com/GloriousEggroll/proton-ge-custom'
-# Shipped: Wine's ntdll.so, ntdll.dll, winepulse.so, win32u.so and patches (LGPL-2.1-or-later), Aurora FEX Wine
+# Shipped: Wine's ntdll.so, winepulse.so, win32u.so and patches (LGPL-2.1-or-later), Aurora FEX Wine
 # DLLs/Unix libraries (MIT/Apache-2.0/BSL-1.0/BSD-3-Clause/GPL-2.0-only), vkd3d-proton's
 # d3d12.dll and d3d12core.dll (LGPL-2.1-or-later, with dxil-spirv and dxbc-spirv, MIT),
 # DXVK (Zlib, with libdisplay-info and dxbc-spirv, MIT),
@@ -46,19 +46,8 @@ _fex_bundled=(
 # GE applies them. Built ARM64X with the llvm-mingw above; its d3d12.dll and d3d12core.dll
 # replace GE's at first-launch preparation.
 _vkd3d_commit=bfdb811c6d7ccd8c6151f19532654b063a6631f2
-_steam_native_commit=44e93652cd067c9ba32f9c7c5479eaf88146ebf5
-_steam_native_sha256=b51e41e139c76912426773cbd3f3cf3a32c241556bbc043d9d25b4caa413977a
-# Apply to the same GE tree for both ntdll binaries. Adaptive spin needs alert-futex.
-_ntdll_patches=(
-  wine-arm64-alert-futex.patch
-  wine-arm64-alert-adaptive-spin.patch
-  wine-arm64-slim-syscall-dispatcher.patch
-  wine-ntdll-virtual-query-seqlock.patch
-  wine-uninterrupted-section-abort.patch
-  wine-arm64-el0-qpc.patch
-  ge-proton11-9/wine-arm64-futex-queue-fast-wake.patch
-  wine-ntdll-unwind-seqlock-cache.patch
-)
+_steam_native_commit=88e471cfc831c27dc06ca9f73c0de86962de9392
+_steam_native_sha256=8e3a2fbf52516ce564e11e4d392a293e2f35d5d2f76113633da737a26051aee3
 _vkd3d_bundled=(
   'SPIRV-Headers KhronosGroup/SPIRV-Headers f88a2d766840fc825af1fc065977953ba1fa4a91 khronos/SPIRV-Headers'
   'Vulkan-Headers KhronosGroup/Vulkan-Headers ee2ec5fd83dafce291024683b50dc89219333076 khronos/Vulkan-Headers'
@@ -168,12 +157,12 @@ sha256sums=(
   'aa68d77ef88475db710bf647017f5ccb13ceec6f55f3defa37e995b043eb990b'
   'e0099a9035521b29523915fae2e5f1b38229df896191e4a046f7b0d55a45c7d2'
   '34e71c085636fbc1726482996d92719d0a16e6a6097970ecf2990a27b3821162'
-  'd818cbb0c8ba3bb26bb4434f85930d3c7db1769dcdf2269da0ba8da60bd7a86c'
+  '44cbaaa34be3d05fee1dab498d6466d4738a5701a14ca0a61ee7e15a493a4d76'
   'd514445e22794261560ef0109710f08449e0a145c92843049f71079c2c1fb6d2'
-  '79254e425be89d23505b208568b29373cff22fb8c8cc8abe9b00b19f810fde55'
+  'c42d62066648be83a1fe209f22c8c71c59498e6684d8272a3037fd773eb80894'
   '618d130c651d2c556c52e2ac8ef2f7215a50c3203f72cff17764553413ccd797'
   '3427e2a3e073f2ad811a22c44875a33cc73345e7d1cbd63bc1d83b0ea56ba0fb'
-  '1673c1b8f4a5f6954580bc9396f2e7e36fcad751fc7d401192de1265d66d2ca0'
+  '929e7e7a26b3dcde5fdd31ef51f6c06e0c38bd495a5b4277915f7e162018ea69'
   'bf17023a1d537ba43f001db3bea578ea6c2912df85050055e2b04411b0520989'
   'aaf3f1026eba09ea96cb951c56d559b4a096745fae8f4e6fd847e4e1c38cccd9'
   '39aa347e6164a272d64951c181152ac12b5f48d9541f4ec94f89162b75656d33'
@@ -269,23 +258,17 @@ _verify_dxvk() {
     "$srcdir/bundle/files/lib/wine/dxvk/aarch64-windows" "$srcdir/dxvk-out"
 }
 
-_verify_ntdll() {
-  local ge="$srcdir/bundle/files/lib/wine" built="$srcdir/ntdll-build/ge/wine/build/dlls/ntdll"
-  python "$srcdir/verify-proton.py" "$ge/aarch64-unix/ntdll.so" "$built/ntdll.so"
-  PATH="$srcdir/llvm-mingw/bin:$PATH" python "$srcdir/steam-native/proton/ge-proton11-9/verify-ntdll.py" \
-    "$ge/aarch64-windows/ntdll.dll" "$built/aarch64-windows/ntdll.dll"
-}
-
 build() {
   rm -rf "$srcdir/ntdll-build" "$srcdir/fex-wine-build"
-  PATH="$srcdir/llvm-mingw/bin:$PATH" bash "$srcdir/build-ntdll.sh" "$srcdir/ntdll-build" \
+  bash "$srcdir/build-ntdll.sh" "$srcdir/ntdll-build" \
     "$srcdir/$_wine_commit.tar.gz" "$srcdir/GE-Proton11-9.tar.gz" \
     "$srcdir/$_staging_commit.tar.gz" "$srcdir/e813ca5771658b00875924ab88d525322e50d39f.patch" \
     "$srcdir/vk.xml" "$srcdir/video.xml" "$srcdir/wine-sve-guard.patch" \
     "$srcdir/wine-pulse-cap-8ch.patch" \
-    "$srcdir/steam-native/proton" "${_ntdll_patches[@]}"
+    "$srcdir/steam-native/proton/wine-win32u-vulkan-vr-ext-null-guard.patch"
   # Required even for makepkg --nocheck: refuse an incompatible replacement.
-  _verify_ntdll
+  python "$srcdir/verify-proton.py" "$srcdir/bundle/files/lib/wine/aarch64-unix/ntdll.so" \
+    "$srcdir/ntdll-build/ge/wine/build/dlls/ntdll/ntdll.so"
   python "$srcdir/verify-proton.py" "$srcdir/bundle/files/lib/wine/aarch64-unix/winepulse.so" \
     "$srcdir/ntdll-build/ge/wine/build/dlls/winepulse.drv/winepulse.so"
   python "$srcdir/verify-proton.py" "$srcdir/bundle/files/lib/wine/aarch64-unix/win32u.so" \
@@ -322,7 +305,8 @@ build() {
 check() {
   _verify_dxvk
   grep -aFq 'Failed to allocate buffer storage' "$srcdir/dxvk-out/d3d11.dll"
-  _verify_ntdll
+  python "$srcdir/verify-proton.py" "$srcdir/bundle/files/lib/wine/aarch64-unix/ntdll.so" \
+    "$srcdir/ntdll-build/ge/wine/build/dlls/ntdll/ntdll.so"
   python "$srcdir/verify-proton.py" "$srcdir/bundle/files/lib/wine/aarch64-unix/winepulse.so" \
     "$srcdir/ntdll-build/ge/wine/build/dlls/winepulse.drv/winepulse.so"
   python "$srcdir/verify-proton.py" "$srcdir/bundle/files/lib/wine/aarch64-unix/win32u.so" \
@@ -353,7 +337,7 @@ package() {
   local pulse_library="$srcdir/ntdll-build/ge/wine/build/dlls/winepulse.drv/winepulse.so"
   local win32u_library="$srcdir/ntdll-build/ge/wine/build/dlls/win32u/win32u.so"
   local fex_wine="$srcdir/fex-wine-build/install/usr/lib/wine"
-  _verify_ntdll
+  python "$srcdir/verify-proton.py" "$srcdir/bundle/files/lib/wine/aarch64-unix/ntdll.so" "$library"
   python "$srcdir/verify-proton.py" "$srcdir/bundle/files/lib/wine/aarch64-unix/winepulse.so" "$pulse_library"
   python "$srcdir/verify-proton.py" "$srcdir/bundle/files/lib/wine/aarch64-unix/win32u.so" "$win32u_library"
   local _soname
@@ -364,7 +348,6 @@ package() {
     "$srcdir/bundle/files/lib/wine" "$fex_wine"
   install -dm755 "$destination" "$destination/fex/aarch64-unix" "$destination/fex/aarch64-windows"
   install -m755 "$library" "$destination/ntdll.so"
-  install -m755 "$srcdir/ntdll-build/ge/wine/build/dlls/ntdll/aarch64-windows/ntdll.dll" "$destination/ntdll.dll"
   install -m755 "$pulse_library" "$destination/winepulse.so"
   install -m755 "$win32u_library" "$destination/win32u.so"
   install -m755 "$fex_wine/aarch64-unix/libarm64ecfex.so" "$destination/fex/aarch64-unix/libarm64ecfex.so"
@@ -384,9 +367,7 @@ package() {
   done
   install -m755 "$srcdir/prepare-proton.py" "$destination/prepare-proton.py"
   install -m644 "$srcdir/arm64x.py" "$destination/arm64x.py"
-  python "$srcdir/verify-proton.py" --arm64x --ntdll "$destination/ntdll.dll" \
-    "$srcdir/bundle/files/lib/wine/aarch64-windows" "$srcdir/arm64x.json"
-  NTDLL_PATCHES="${_ntdll_patches[*]}" \
+  python "$srcdir/verify-proton.py" --arm64x "$srcdir/bundle/files/lib/wine/aarch64-windows" "$srcdir/arm64x.json"
   DXVK_COMMIT=$_dxvk_commit DXVK_DLLS="${_dxvk_dlls[*]}" DXVK_INPUTS="${_dxvk_inputs[*]}" \
   DXVK_PATCHES="${_dxvk_patches[*]}" GE_DXVK_PATCHES="${_ge_dxvk_patches[*]}" \
   VKD3D_COMMIT=$_vkd3d_commit STEAM_NATIVE_COMMIT=$_steam_native_commit \
@@ -406,7 +387,6 @@ def sha(path):
 
 ntdll_sha = sha(destination / "ntdll.so")
 replacements = {
-    "files/lib/wine/aarch64-windows/ntdll.dll": {"source": "ntdll.dll", "sha256": sha(destination / "ntdll.dll")},
     "files/lib/wine/aarch64-unix/ntdll.so": {"source": "ntdll.so", "sha256": ntdll_sha},
     "files/lib/wine/aarch64-unix/winepulse.so": {
         "source": "winepulse.so",
@@ -476,11 +456,6 @@ manifest = {
     "archive_url": "https://github.com/GloriousEggroll/proton-ge-custom/releases/download/GE-Proton11-9/GE-Proton11-9-aarch64.tar.gz",
     "archive_sha256": "948957ea8929b8a1b444c8b9278f87b7cba0006ccfee51cd551ab69555c34265",
     "archive_bytes": archive.stat().st_size,
-    "ntdll_patches": {
-        "repository": "https://github.com/aurora-silicon/aurora-steam-native",
-        "commit": os.environ["STEAM_NATIVE_COMMIT"],
-        "order": ["proton/" + name for name in os.environ["NTDLL_PATCHES"].split()],
-    },
     "ntdll_sha256": ntdll_sha,
     "replacements": replacements,
     "original_tool": "GE-Proton11-9-aarch64",

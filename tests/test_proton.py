@@ -37,7 +37,6 @@ class ProtonPreparation(unittest.TestCase):
                                       ('LICENSE.OFL', b'OFL license text\n', 0o644),
                                       ('files/lib/wine/dxvk/aarch64-windows/d3d11.dll', b'original arm', 0o644),
                                       ('files/lib/wine/dxvk/i386-windows/d3d11.dll', b'original x86', 0o644),
-                                      ('files/lib/wine/aarch64-windows/ntdll.dll', b'original pe', 0o644),
                                       ('files/lib/wine/aarch64-unix/ntdll.so', b'original fixture', 0o644),
                                       ('files/lib/wine/aarch64-unix/win32u.so', b'original win32u', 0o644),
                                       ('files/lib/wine/aarch64-unix/libarm64ecfex.so', b'orig ec unix', 0o644),
@@ -76,7 +75,6 @@ class ProtonPreparation(unittest.TestCase):
             (path / 'fex/aarch64-unix').mkdir(parents=True)
             (path / 'fex/aarch64-windows').mkdir(parents=True)
             fex_files = {
-                'files/lib/wine/aarch64-windows/ntdll.dll': ('ntdll.dll', b'patched pe'),
                 'files/lib/wine/aarch64-unix/win32u.so': ('win32u.so', b'patched win32u'),
                 'files/lib/wine/aarch64-unix/libarm64ecfex.so': ('fex/aarch64-unix/libarm64ecfex.so', b'patched ec unix'),
                 'files/lib/wine/aarch64-unix/libwow64fex.so': ('fex/aarch64-unix/libwow64fex.so', b'patched wow unix'),
@@ -114,7 +112,6 @@ class ProtonPreparation(unittest.TestCase):
         self.assertEqual(settings.read_text(), 'user_settings = {"PROTON_LOG": "1"}\n')
         self.assertFalse((self.source / 'user_settings.py').exists())
         self.assertEqual((target / 'files/lib/wine/aarch64-unix/ntdll.so').read_bytes(), b'patched fixture')
-        self.assertEqual((target / 'files/lib/wine/aarch64-windows/ntdll.dll').read_bytes(), b'patched pe')
         self.assertEqual((target / 'files/lib/wine/aarch64-unix/win32u.so').read_bytes(), b'patched win32u')
         self.assertEqual((target / 'files/lib/wine/aarch64-unix/libarm64ecfex.so').read_bytes(), b'patched ec unix')
         self.assertEqual((target / 'files/lib/wine/aarch64-unix/libwow64fex.so').read_bytes(), b'patched wow unix')
@@ -139,14 +136,6 @@ class ProtonPreparation(unittest.TestCase):
         self.assertEqual((wine / rel).read_bytes(), b'patched arm')
         self.assertEqual((wine / 'dxvk/i386-windows/d3d11.dll').read_bytes(), b'original x86')
 
-    def test_tampered_ntdll_dll_prevents_publishing_either_half(self):
-        (self.source / 'ntdll.dll').write_bytes(b'tampered')
-        with mock.patch.object(bootstrap, 'extract') as extract:
-            with self.assertRaisesRegex(ValueError, 'ntdll.dll'):
-                bootstrap.prepare(self.source, self.home / 'data', self.home / 'cache', self.archive)
-            extract.assert_not_called()
-        self.assertFalse((self.home / 'data/aurora-proton' / self.source.name).exists())
-
     def test_tampered_packaged_fex_dll_is_rejected_before_extraction(self):
         (self.source / 'fex/aarch64-windows/libarm64ecfex.dll').write_bytes(b'tampered dll')
         with mock.patch.object(bootstrap, 'extract') as extract:
@@ -163,7 +152,6 @@ class ProtonPreparation(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         target = Path(result.stdout.strip())
         self.assertEqual((target / 'files/lib/wine/aarch64-unix/ntdll.so').read_bytes(), b'patched fixture')
-        self.assertEqual((target / 'files/lib/wine/aarch64-windows/ntdll.dll').read_bytes(), b'original pe')
         self.assertEqual((target / 'files/lib/wine/aarch64-windows/libarm64ecfex.dll').read_bytes(), b'orig ec dll')
 
     def test_distro_revision_change_keeps_old_copy_and_uses_new_payload(self):
