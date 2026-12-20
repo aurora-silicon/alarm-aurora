@@ -1,0 +1,124 @@
+# Maintainer: Felix Yan <felixonmars@archlinux.org>
+# Maintainer: Antonio Rojas <arojas@archlinux.org>
+# Contributor: Andrea Scarpino <andrea@archlinux.org>
+
+pkgname=plasma-desktop
+pkgver=6.8.4
+_dirver=$(echo $pkgver | cut -d. -f1-3)
+pkgrel=2
+pkgdesc='KDE Plasma Desktop'
+arch=(aarch64)
+url='https://kde.org/plasma-desktop/'
+license=(LGPL-2.0-or-later GPL-2.0-only)
+depends=(attica
+         baloo
+         emoji-font # for clock and language KCMs
+         glibc
+         kbookmarks
+         kcmutils
+         kcodecs
+         kcompletion
+         kconfig
+         kconfigwidgets
+         kcoreaddons
+         kcrash
+         kdbusaddons
+         kdeclarative
+         kglobalaccel
+         kguiaddons
+         ki18n
+         kiconthemes
+         kio
+         kirigami
+         kirigami-addons
+         kitemmodels
+         kjobwidgets
+         kmenuedit
+         knewstuff
+         knotifications
+         knotifyconfig
+         kpackage
+         kpipewire
+         krunner
+         kscreenlocker
+         kservice
+         ksvg
+         kwidgetsaddons
+         kwindowsystem
+         kxmlgui
+         libcanberra
+         libksysguard
+         libstdc++
+         libwacom
+         libx11
+         libxcb
+         libxkbcommon
+         libxkbfile
+         libplasma
+         plasma-activities
+         plasma-activities-stats
+         plasma-workspace
+         plasma5support
+         polkit
+         polkit-kde-agent
+         python-dbus
+         powerdevil
+         qt6-5compat
+         qt6-base
+         qt6-declarative
+         sdl2
+         solid
+         sonnet
+         systemd-libs
+         systemsettings
+         wayland
+         xcb-util-keysyms
+         xdg-user-dirs)
+optdepends=('bluedevil: Bluetooth applet'
+            'glib2: kimpanel IBUS support'
+            'ibus: kimpanel IBUS support'
+            'kaccounts-integration: OpenDesktop integration plugin'
+            'kscreen: screen management'
+            'libaccounts-qt: OpenDesktop integration plugin'
+            'plasma-nm: Network manager applet'
+            'plasma-pa: Audio volume applet'
+            'scim: kimpanel SCIM support')
+makedepends=(extra-cmake-modules
+             intltool
+             kaccounts-integration
+             kdoctools
+             libibus
+             scim
+             wayland-protocols)
+groups=(plasma)
+checkdepends=(python-gobject dbus)
+source=(https://download.kde.org/stable/plasma/$_dirver/$pkgname-$pkgver.tar.xz
+        0001-touchpad-force-touch.patch
+        0002-touchpad-click-helper.patch)
+sha256sums=('b97fd9e0d7dc188b3f1f52bc09ac2896d07c0f69dfe445789fae29ffce83b910'
+            'acbac33057e5575985bda03e06c6bcc96b6c6b277b5492b5b37ab4b669d84e06'
+            '56ffeb1763f18882539793e1b9c10a51de61346886ecee784ac36de2bc1427b7')
+
+prepare() {
+  cd "$pkgname-$pkgver"
+  patch -Np1 -F0 -i ../0001-touchpad-force-touch.patch
+  patch -Np1 -F0 -i ../0002-touchpad-click-helper.patch
+}
+
+build() {
+  cmake -B build  -S $pkgname-$pkgver \
+    -DKDE_INSTALL_LIBEXECDIR=lib \
+    -DBUILD_TESTING=OFF
+  cmake --build build
+}
+
+check() {
+  cd "$pkgname-$pkgver/kcms/touchpad/aurora"
+  python -B -m unittest discover -s tests
+  dbus-run-session -- python -B tests/shortcuts.py
+}
+
+package() {
+  DESTDIR="$pkgdir" cmake --install build
+  sh "$pkgname-$pkgver/kcms/touchpad/aurora/install.sh" "$pkgdir"
+}

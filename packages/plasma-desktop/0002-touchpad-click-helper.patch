@@ -1,0 +1,643 @@
+Use the preset implementation from aurora-silicon/aurora-platform
+4814bff71842679f32e72a0dbe576a9dc3a5e5aa unchanged as trackpad.py.
+Keep the Plasma adapter and polkit action separate from GNOME, sharing
+the state directory and its lock. Based on nixos-aurora 3abdef668d38.
+
+--- /dev/null
++++ b/kcms/touchpad/aurora/trackpad.py
+@@ -0,0 +1,160 @@
++#!/usr/bin/python3 -I
++# SPDX-License-Identifier: GPL-2.0-only
++"""Machine-wide host click settings. Keep Fedora's preset CLI and state format."""
++
++from contextlib import contextmanager
++import fcntl
++import os
++from pathlib import Path
++import stat
++import sys
++import tempfile
++
++DRIVERS = Path('/sys/bus/hid/drivers')
++PARAMS = Path('/sys/module/hid_magicmouse/parameters')
++STATE = Path('/var/lib/aurora-trackpad')
++OPTIONS = Path('/etc/modprobe.d/90-aurora-trackpad.conf')
++LEVELS = ('light', 'medium', 'firm')
++# Linux input-event-codes.h. Never accept arbitrary keys or module options.
++KEYS = {'none': '0', 'info': '358', 'f13': '183'}
++
++
++def has_bit(path, bit):
++    # Input bitmaps are printed most significant native word first on arm64.
++    words = path.read_text().split()
++    index, offset = divmod(bit, 64)
++    return len(words) > index and int(words[-1-index], 16) & (1 << offset)
++
++
++def current():
++    if (PARAMS / 'haptic_press').read_text().strip() != 'Y':
++        raise OSError('Firmware controls clicks')
++    level = (PARAMS / 'haptic_click_level').read_text().strip()
++    if level not in LEVELS:
++        raise OSError('Unknown click level')
++
++    # As in fedora-aurora #730, require a sibling actuator, pressure and
++    # FF_HAPTIC on the same pad. Mice also load hid_magicmouse.
++    parents = {link.resolve(strict=True).parent for link in
++               (DRIVERS / 'hid-apple-mtp-haptic').glob('*:*')}
++    for pad in (DRIVERS / 'magicmouse').glob('*:*'):
++        if pad.resolve(strict=True).parent not in parents:
++            continue
++        for caps in pad.glob('input/input*/capabilities'):
++            if has_bit(caps / 'abs', 0x3a) and has_bit(caps / 'ff', 0x4f):
++                return level
++    raise OSError('No host-controlled Force Touch trackpad')
++
++
++def option(action):
++    return ('# Managed by aurora-trackpad-click\n'
++            f'options hid_magicmouse haptic_deep_keycode={KEYS[action]}\n')
++
++
++def force():
++    current()
++    # Built-in drivers never consume modprobe.d options.
++    if (PARAMS.parent / "initstate").read_text().strip() != "live":
++        raise OSError("Trackpad driver is not a live module")
++    if not int((PARAMS / 'haptic_deep_threshold').read_text()):
++        raise OSError('Deep clicks disabled')
++    code = (PARAMS / 'haptic_deep_keycode').read_text().strip()
++    live = next((name for name, value in KEYS.items() if value == code), None)
++    if live is None:
++        raise OSError('Custom Force Click key')
++    try:
++        if not stat.S_ISREG(OPTIONS.lstat().st_mode):
++            raise OSError('Unexpected modprobe file type')
++        saved = OPTIONS.read_text()
++    except FileNotFoundError:
++        return live, live
++    for action in KEYS:
++        if saved == option(action):
++            return live, action
++    raise OSError('Unrecognized modprobe configuration')
++
++
++@contextmanager
++def staged(path, contents, mode):
++    with tempfile.NamedTemporaryFile(mode='w', dir=path.parent, delete=False) as tmp:
++        try:
++            tmp.write(contents)
++            tmp.flush()
++            os.fchmod(tmp.fileno(), mode)
++            os.fsync(tmp.fileno())
++            tmp.close()
++            yield Path(tmp.name)
++        finally:
++            Path(tmp.name).unlink(missing_ok=True)
++
++
++def set_level(level, pending=None):
++    old = current()
++    path = PARAMS / 'haptic_click_level'
++    path.write_text(level + '\n')
++    try:
++        if current() != level:
++            raise OSError('Click level readback failed')
++        if pending is not None:
++            os.replace(pending, STATE / 'level')
++    except (OSError, ValueError):
++        path.write_text(old + '\n')
++        raise
++
++
++def restore():
++    try:
++        saved = (STATE / 'level').read_text()
++    except FileNotFoundError:
++        return
++    for level in LEVELS:
++        if saved == f'.AURORA_CLICK_LEVEL={level}\n':
++            return set_level(level)
++    raise ValueError('Invalid saved click level')
++
++
++def change(command):
++    if command not in LEVELS and command != '--restore' and command not in {
++            'force-' + name for name in KEYS}:
++        raise ValueError('Invalid trackpad setting')
++
++    # The package owns the lock directory. Serialize user changes with
++    # boot and rebind so replay cannot overwrite a newer preference.
++    fd = os.open(STATE, os.O_DIRECTORY | os.O_NOFOLLOW)
++    try:
++        directory = os.fstat(fd)
++        if directory.st_uid != os.geteuid() or directory.st_mode & 0o022:
++            raise OSError('Unsafe trackpad state directory')
++        fcntl.flock(fd, fcntl.LOCK_EX)
++        if command == '--restore':
++            restore()
++        elif command in LEVELS:
++            contents = f'.AURORA_CLICK_LEVEL={command}\n'
++            with staged(STATE / 'level', contents, 0o600) as pending:
++                set_level(command, pending)
++        else:
++            # The kernel registers the key at probe. Never unload an input
++            # driver or try to write its read-only parameter.
++            force()
++            with staged(OPTIONS, option(command[6:]), 0o644) as pending:
++                os.replace(pending, OPTIONS)
++    finally:
++        os.close(fd)
++
++
++def main(args):
++    if not args:
++        print(current())
++    elif args == ['--force']:
++        print(*force())
++    elif len(args) == 1:
++        change(args[0])
++    else:
++        raise ValueError('Expected one setting')
++
++
++if __name__ == '__main__':
++    try:
++        main(sys.argv[1:])
++    except (OSError, ValueError) as exc:
++        sys.exit(str(exc))
+--- /dev/null
++++ b/kcms/touchpad/aurora/aurora-trackpad-click
+@@ -0,0 +1,97 @@
++#!/usr/bin/python3 -I
++# SPDX-License-Identifier: GPL-2.0-only
++"""Adapt the shared host-click helper for Plasma and optional silent feedback."""
++
++import fcntl
++import json
++import os
++from pathlib import Path
++import sys
++
++# The package installs both files together in its root-owned helper directory.
++sys.path.insert(0, str(Path(__file__).resolve().parent))
++import trackpad
++
++
++def probe():
++    level = trackpad.current()
++    parents = {link.resolve(strict=True).parent for link in
++               (trackpad.DRIVERS / 'hid-apple-mtp-haptic').glob('*:*')}
++    for pad in (trackpad.DRIVERS / 'magicmouse').glob('*:*'):
++        if pad.resolve(strict=True).parent not in parents:
++            continue
++        inputs = list(pad.glob('input/input*'))
++        for node in inputs:
++            caps = node / 'capabilities'
++            if not (trackpad.has_bit(caps / 'abs', 0x3a) and trackpad.has_bit(caps / 'ff', 0x4f)):
++                continue  # ABS_MT_PRESSURE and FF_HAPTIC on the selected event node
++            result = {'devices': [event.name for event in node.glob('event*')], 'level': level}
++            silent = trackpad.PARAMS / 'haptic_silent'
++            if silent.exists() and (value := silent.read_text().strip()) in ('Y', 'N'):
++                result['silent'] = value
++            # The key is read-only and registered on a separate input at probe.
++            key = trackpad.PARAMS / 'haptic_deep_keycode'
++            threshold = trackpad.PARAMS / 'haptic_deep_threshold'
++            if key.exists() and threshold.exists() and int(threshold.read_text()) > 0:
++                code = int(key.read_text())
++                if 0 < code <= 0x2ff and any(
++                        other != node and (other / 'name').read_text().strip().endswith(' Force Click')
++                        and trackpad.has_bit(other / 'capabilities/key', code) for other in inputs):
++                    result['keycode'] = code
++            return result
++    raise OSError('No host-controlled Force Touch trackpad')
++
++
++def silent(value=None):
++    # Use the same directory lock as preset changes, including during replay.
++    state = trackpad.STATE / 'silent'
++    param = trackpad.PARAMS / 'haptic_silent'
++    fd = os.open(trackpad.STATE, os.O_DIRECTORY | os.O_NOFOLLOW)
++    try:
++        directory = os.fstat(fd)
++        if directory.st_uid != os.geteuid() or directory.st_mode & 0o022:
++            raise OSError('Unsafe trackpad state directory')
++        fcntl.flock(fd, fcntl.LOCK_EX)
++        replay = value is None
++        if replay:
++            if not state.exists() or not param.exists():
++                return
++            value = state.read_text().removesuffix('\n')
++        if value not in ('Y', 'N'):
++            raise ValueError('Invalid silent preference')
++        old = probe().get('silent')
++        if old is None:
++            raise OSError('Silent Click unavailable')
++        param.write_text(value + '\n')
++        try:
++            if probe().get('silent') != value:
++                raise OSError('Silent Click readback failed')
++            if not replay:
++                with trackpad.staged(state, value + '\n', 0o600) as pending:
++                    os.replace(pending, state)
++        except (OSError, ValueError):
++            param.write_text(old + '\n')
++            raise
++    finally:
++        os.close(fd)
++
++
++def main(args):
++    if args == ['--probe']:
++        print(json.dumps(probe()))
++    elif args == ['--restore']:
++        trackpad.change('--restore')
++        silent()
++    elif args in (['silent-Y'], ['silent-N']):
++        silent(args[0][-1])
++    elif not args or (len(args) == 1 and args[0] in trackpad.LEVELS):
++        trackpad.main(args)
++    else:
++        raise ValueError('Invalid click preference')
++
++
++if __name__ == '__main__':
++    try:
++        main(sys.argv[1:])
++    except (OSError, ValueError) as exc:
++        sys.exit(str(exc))
+--- /dev/null
++++ b/kcms/touchpad/aurora/desktop.py
+@@ -0,0 +1,74 @@
++#!/usr/bin/python3 -I
++# SPDX-License-Identifier: GPL-2.0-only
++"""Unprivileged KCM bridge. Only explicit hardware writes use pkexec."""
++
++import json
++import subprocess
++import sys
++
++import dbus
++
++HELPER = '/usr/lib/aurora-plasma-trackpad/aurora-trackpad-click'
++PKEXEC = '/usr/bin/pkexec'
++# Linux input-event-codes.h -> Qt::Key. Use only the shared helper's keys.
++KEY_INFO, KEY_F13 = 0x166, 183
++INFO = ([0x0100011b, 0, 0, 0],)  # Qt::Key_Info in KGlobalAccel's (ai) format
++F13 = ([0x0100003c, 0, 0, 0],)
++OVERVIEW = ['kwin', 'Overview', '', '']
++
++
++def shortcut(bus, selection=None, key=INFO):
++    # Keep every other shortcut, including multi-key sequences. Do not take
++    # a key assigned to another action in System Settings > Shortcuts.
++    keys = list(bus.shortcutKeys(OVERVIEW))
++    bound = key in keys
++    if not bound and not bus.globalShortcutAvailable(key, ''):
++        return 'custom'
++    if selection is not None and bound != (selection == 'overview'):
++        if selection == 'overview':
++            keys.append(key)
++        else:
++            keys.remove(key)
++        bus.setForeignShortcutKeys(OVERVIEW, keys)
++        if (key in bus.shortcutKeys(OVERVIEW)) != (selection == 'overview'):
++            raise ValueError('Shortcut was not applied')
++        bound = selection == 'overview'
++    return 'overview' if bound else 'disabled'
++
++
++def read(device):
++    state = json.loads(subprocess.check_output([HELPER, '--probe']))
++    if device not in state.pop('devices'):
++        return {}
++    return state
++
++
++def update(device, setting=None, value=None):
++    state = read(device)
++    if not state:
++        return {}
++    if setting in ('level', 'silent') and setting in state:
++        command = value if setting == 'level' else 'silent-' + value
++        try:
++            status = subprocess.run([PKEXEC, '--disable-internal-agent', HELPER, command]).returncode
++        except OSError:
++            status = 127  # The administrator may disable the pkexec wrapper.
++        state = read(device)
++        if status or state.get(setting) != value:
++            state['error'] = 'permission' if status in (126, 127) else 'write'
++    if state.get('keycode') in (KEY_INFO, KEY_F13):
++        try:
++            accel = dbus.SessionBus().get_object('org.kde.kglobalaccel', '/kglobalaccel')
++            bus = dbus.Interface(accel, 'org.kde.KGlobalAccel')
++            action = value if setting == 'force' and value in ('disabled', 'overview') else None
++            state['force'] = shortcut(bus, action, INFO if state['keycode'] == KEY_INFO else F13)
++        except (dbus.DBusException, ValueError):
++            state.setdefault('error', 'shortcut')
++    return state
++
++
++if __name__ == '__main__':
++    try:
++        print(json.dumps(update(*sys.argv[1:])))
++    except (OSError, subprocess.CalledProcessError, ValueError):
++        print('{}')
+--- /dev/null
++++ b/kcms/touchpad/aurora/org.aurorasilicon.plasma.trackpad.policy
+@@ -0,0 +1,13 @@
++<?xml version="1.0" encoding="UTF-8"?>
++<policyconfig>
++  <action id="org.aurorasilicon.plasma.trackpad.set-click">
++    <description>Change the built-in trackpad click level or feedback</description>
++    <message>Authentication is required to adjust trackpad clicks</message>
++    <defaults>
++      <allow_any>no</allow_any>
++      <allow_inactive>no</allow_inactive>
++      <allow_active>yes</allow_active>
++    </defaults>
++    <annotate key="org.freedesktop.policykit.exec.path">/usr/lib/aurora-plasma-trackpad/aurora-trackpad-click</annotate>
++  </action>
++</policyconfig>
+--- /dev/null
++++ b/kcms/touchpad/aurora/66-aurora-plasma-trackpad.rules
+@@ -0,0 +1,4 @@
++# A late actuator bind can complete a pad that was not ready on first add.
++ACTION=="add|bind", SUBSYSTEM=="hid", DRIVER=="magicmouse|hid-apple-mtp-haptic", TEST=="../of_node/actuator", \
++  ATTR{[module/hid_magicmouse]parameters/haptic_press}=="Y", \
++  TEST=="/var/lib/aurora-trackpad", RUN+="/usr/lib/aurora-plasma-trackpad/aurora-trackpad-click --restore"
+--- /dev/null
++++ b/kcms/touchpad/aurora/aurora-plasma-trackpad.conf
+@@ -0,0 +1 @@
++d /var/lib/aurora-trackpad 0755 root root -
+--- /dev/null
++++ b/kcms/touchpad/aurora/aurora-plasma-trackpad.service
+@@ -0,0 +1,10 @@
++[Unit]
++Description=Restore built-in trackpad clicks after local mounts
++After=local-fs.target systemd-tmpfiles-setup.service
++ConditionPathExists=|/var/lib/aurora-trackpad/level
++ConditionPathExists=|/var/lib/aurora-trackpad/silent
++
++[Service]
++Type=oneshot
++ExecCondition=/usr/lib/aurora-plasma-trackpad/aurora-trackpad-click
++ExecStart=/usr/lib/aurora-plasma-trackpad/aurora-trackpad-click --restore
+--- /dev/null
++++ b/kcms/touchpad/aurora/install.sh
+@@ -0,0 +1,16 @@
++#!/bin/sh
++# SPDX-License-Identifier: GPL-2.0-only
++set -eu
++cd "$(dirname "$0")"
++root=${1:?absolute staging directory}
++helpers="$root/usr/lib/aurora-plasma-trackpad"
++install -Dm755 -t "$helpers" aurora-trackpad-click desktop.py
++install -m644 trackpad.py "$helpers/"
++install -Dm644 -t "$root/usr/share/polkit-1/actions" org.aurorasilicon.plasma.trackpad.policy
++install -Dm644 -t "$root/usr/lib/udev/rules.d" 66-aurora-plasma-trackpad.rules
++install -Dm644 -t "$root/usr/lib/tmpfiles.d" aurora-plasma-trackpad.conf
++# The device may have bound in the initrd before the state directory was mounted.
++units="$root/usr/lib/systemd/system"
++install -Dm644 -t "$units" aurora-plasma-trackpad.service
++install -d "$units/multi-user.target.wants"
++ln -s ../aurora-plasma-trackpad.service "$units/multi-user.target.wants/"
+--- /dev/null
++++ b/kcms/touchpad/aurora/tests/test_click.py
+@@ -0,0 +1,172 @@
++# SPDX-License-Identifier: GPL-2.0-only
++import importlib.machinery
++import importlib.util
++import os
++from pathlib import Path
++import subprocess
++import sys
++import tempfile
++import unittest
++from unittest import mock
++from xml.etree import ElementTree
++
++ROOT = Path(__file__).resolve().parents[1]
++sys.path.insert(0, str(ROOT))
++import desktop
++
++loader = importlib.machinery.SourceFileLoader('click', str(ROOT / 'aurora-trackpad-click'))
++click = importlib.util.module_from_spec(importlib.util.spec_from_loader('click', loader))
++loader.exec_module(click)
++shared = click.trackpad
++
++
++class Hardware(unittest.TestCase):
++    def setUp(self):
++        tmp = tempfile.TemporaryDirectory()
++        self.addCleanup(tmp.cleanup)
++        self.root = Path(tmp.name)
++        shared.PARAMS = self.root / 'parameters'
++        shared.STATE = self.root / 'state'
++        shared.DRIVERS = self.root / 'drivers'
++        shared.STATE.mkdir()
++        shared.PARAMS.mkdir()
++        for key, val in dict(haptic_press='Y', haptic_click_level='medium', haptic_silent='N',
++                             haptic_deep_threshold='500', haptic_deep_keycode='358').items():
++            (shared.PARAMS / key).write_text(val + '\n')
++        for driver, name in [('magicmouse', 'pad'), ('hid-apple-mtp-haptic', 'actuator')]:
++            (shared.DRIVERS / driver).mkdir(parents=True)
++            (self.root / name).mkdir()
++            (shared.DRIVERS / driver / '1:2').symlink_to(self.root / name)
++        node = self.root / 'pad/input/input4'
++        self.caps = node / 'capabilities'
++        self.caps.mkdir(parents=True)
++        (node / 'event7').mkdir()
++        (self.caps / 'abs').write_text('400000000000000')
++        (self.caps / 'ff').write_text('8000 0')
++        self.force = self.root / 'pad/input/input5'
++        (self.force / 'capabilities').mkdir(parents=True)
++        (self.force / 'name').write_text('Apple MTP multi-touch Force Click\n')
++        # The key device can enumerate first. Like sysfs it has no ABS or FF bits.
++        for bitmap in ('abs', 'ff'):
++            (self.force / 'capabilities' / bitmap).write_text('0')
++        (self.force / 'capabilities/key').write_text('4000000000 0 0 0 0 0')
++
++    def test_presets_and_silent_are_independent(self):
++        self.assertEqual(click.probe(), dict(devices=['event7'], keycode=358,
++                                              level='medium', silent='N'))
++        self.assertFalse(list(shared.STATE.iterdir()))
++        for level in shared.LEVELS:
++            shared.change(level)
++            self.assertEqual((shared.STATE / 'level').read_text(), f'.AURORA_CLICK_LEVEL={level}\n')
++            for silent in ['Y', 'N']:
++                click.silent(silent)
++                self.assertEqual(click.probe()['silent'], silent)
++                self.assertEqual(click.probe()['level'], level)
++                self.assertEqual((shared.STATE / 'silent').read_text(), f'{silent}\n')
++                self.assertEqual((shared.PARAMS / 'haptic_press').read_text(), 'Y\n')
++                self.assertEqual((shared.PARAMS / 'haptic_deep_keycode').read_text(), '358\n')
++
++    def test_missing_optional_capabilities(self):
++        (shared.PARAMS / 'haptic_silent').unlink()
++        (self.force / 'capabilities/key').write_text('0')
++        self.assertEqual(click.probe(), dict(devices=['event7'], level='medium'))
++        with self.assertRaises(OSError):
++            click.silent('Y')
++        shared.change('firm')
++
++    def test_invalid_input_and_unsupported_devices(self):
++        for key, value in [('silent', 'yes'), ('level', '0'), ('level', 'firm\n'),
++                           ('../level', 'firm'), ('keycode', '358'), ('silent', 'N\nX=1')]:
++            with self.assertRaises(ValueError):
++                click.main([key, value])
++        for path, value in [(shared.PARAMS / 'haptic_press', 'N'), (self.caps / 'ff', '0'),
++                            (self.caps / 'abs', '0'), (shared.PARAMS / 'haptic_click_level', '0')]:
++            old = path.read_text()
++            path.write_text(value)
++            with self.assertRaises(OSError):
++                shared.change('light')
++            path.write_text(old)
++        (shared.DRIVERS / 'hid-apple-mtp-haptic/1:2').unlink()
++        with self.assertRaises(OSError):
++            click.probe()
++        self.assertFalse(list(shared.STATE.iterdir()))
++
++    def test_failure_restores_driver_and_previous_file(self):
++        shared.change('firm')
++        with mock.patch.object(os, 'replace', side_effect=PermissionError):
++            with self.assertRaises(PermissionError):
++                shared.change('light')
++        self.assertEqual(click.probe()['level'], 'firm')
++        self.assertEqual((shared.STATE / 'level').read_text(), '.AURORA_CLICK_LEVEL=firm\n')
++        self.assertEqual(list(shared.STATE.iterdir()), [shared.STATE / 'level'])
++        with mock.patch.object(click, 'probe', side_effect=[click.probe(), {'silent': 'N'}]):
++            with self.assertRaises(OSError):
++                click.silent('Y')
++        self.assertEqual(click.probe()['silent'], 'N')
++        self.assertFalse((shared.STATE / 'silent').exists())
++
++    def test_replay_contract(self):
++        rules = (ROOT / '66-aurora-plasma-trackpad.rules').read_text()
++        self.assertIn('ACTION=="add|bind"', rules)
++        self.assertIn('TEST=="../of_node/actuator"', rules)
++        self.assertIn('parameters/haptic_press}=="Y"', rules)
++        self.assertIn('RUN+="/usr/lib/aurora-plasma-trackpad/aurora-trackpad-click --restore"', rules)
++        click.main(['--restore'])
++        click.main(['light'])
++        click.main(['silent-Y'])
++        (shared.PARAMS / 'haptic_silent').write_text('N')
++        (shared.PARAMS / 'haptic_click_level').write_text('medium')
++        click.main(['--restore'])
++        self.assertEqual(click.probe()['silent'], 'Y')
++        self.assertEqual(click.probe()['level'], 'light')
++        (shared.STATE / 'silent').write_text('N\nY\n')
++        with self.assertRaises(ValueError):
++            click.main(['--restore'])
++        self.assertEqual(click.probe()['silent'], 'Y')
++        (shared.PARAMS / 'haptic_silent').unlink()
++        click.main(['--restore'])
++        for arg in ('silent-yes', 'force-info', 'force-f13', 'haptic_press', '../firm', '0'):
++            with self.assertRaises(ValueError):
++                click.main([arg])
++        policy = ElementTree.parse(ROOT / 'org.aurorasilicon.plasma.trackpad.policy')
++        self.assertEqual(policy.findtext('.//allow_inactive'), 'no')
++        self.assertEqual(policy.findtext('.//allow_any'), 'no')
++        self.assertEqual(policy.findtext('.//allow_active'), 'yes')
++
++
++class Desktop(unittest.TestCase):
++    def test_device_selection_and_denial(self):
++        with mock.patch.object(subprocess, 'check_output', return_value=b'{"level":"firm","devices":["event7"]}'), \
++                mock.patch.object(subprocess, 'run', return_value=subprocess.CompletedProcess([], 126)) as run:
++            self.assertEqual(desktop.update('event3', 'level', 'light'), {})
++            self.assertEqual(desktop.update('event7'), dict(level='firm'))
++            run.assert_not_called()
++            self.assertEqual(desktop.update('event7', 'level', 'light'), dict(level='firm', error='permission'))
++            run.assert_called_once_with([desktop.PKEXEC, '--disable-internal-agent', desktop.HELPER, 'light'])
++
++    def test_preserves_other_shortcuts(self):
++        bus = mock.Mock()
++        keys = [([0x10000057, 0, 0, 0],), ([65, 66, 0, 0],)]
++        bus.shortcutKeys.side_effect = lambda action: list(keys)
++        bus.setForeignShortcutKeys.side_effect = lambda action, new: keys.__setitem__(slice(None), new)
++        before = list(keys)
++        self.assertEqual(desktop.shortcut(bus, 'overview'), 'overview')
++        self.assertEqual(keys, before + [desktop.INFO])
++        self.assertEqual(desktop.shortcut(bus, 'disabled'), 'disabled')
++        self.assertEqual(keys, before)
++        bus.globalShortcutAvailable.return_value = False
++        self.assertEqual(desktop.shortcut(bus, 'overview'), 'custom')
++        self.assertEqual(bus.setForeignShortcutKeys.call_count, 2)
++
++    def test_shared_f13_key(self):
++        bus = mock.Mock()
++        bus.shortcutKeys.return_value = [desktop.F13]
++        self.assertEqual(desktop.shortcut(bus, key=desktop.F13), 'overview')
++        self.assertEqual(desktop.shortcut(bus, key=desktop.INFO), 'disabled')
++        bus.setForeignShortcutKeys.assert_not_called()
++
++    def test_missing_overview_action(self):
++        bus = mock.Mock()
++        bus.shortcutKeys.return_value = []
++        with self.assertRaises(ValueError):
++            desktop.shortcut(bus, 'overview')
+--- /dev/null
++++ b/kcms/touchpad/aurora/tests/shortcuts.py
+@@ -0,0 +1,61 @@
++# SPDX-License-Identifier: GPL-2.0-only
++"""Run with dbus-run-session to check the KGlobalAccel v2 wire format."""
++
++import subprocess
++import sys
++from pathlib import Path
++
++import dbus
++import dbus.service
++from dbus.mainloop.glib import DBusGMainLoop
++from gi.repository import GLib
++
++sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
++import desktop
++
++INTERFACE = 'org.kde.KGlobalAccel'
++NAME = 'org.kde.kglobalaccel'
++PATH = '/kglobalaccel'
++
++
++class Accel(dbus.service.Object):
++    keys = [([0x10000057, 0, 0, 0],)]  # Meta+W
++
++    @dbus.service.method(INTERFACE, in_signature='as', out_signature='a(ai)')
++    def shortcutKeys(self, action):
++        assert action == desktop.OVERVIEW
++        return self.keys
++
++    @dbus.service.method(INTERFACE, in_signature='(ai)s', out_signature='b')
++    def globalShortcutAvailable(self, key, component):
++        assert key == desktop.INFO
++        return key not in self.keys
++
++    @dbus.service.method(INTERFACE, in_signature='asa(ai)', out_signature='')
++    def setForeignShortcutKeys(self, action, keys):
++        assert action == desktop.OVERVIEW
++        self.keys = keys
++
++
++if __name__ == '__main__':
++    if len(sys.argv) == 2:
++        DBusGMainLoop(set_as_default=True)
++        name = dbus.service.BusName(NAME, bus=dbus.SessionBus(), do_not_queue=True)
++        accel = Accel(name, PATH)
++        print('ready', flush=True)
++        GLib.MainLoop().run()
++    else:
++        bus = dbus.SessionBus()
++        assert not bus.name_has_owner(NAME), 'Use a private dbus-run-session'
++        with subprocess.Popen([sys.executable, '-B', __file__, 'server'],
++                              stdout=subprocess.PIPE, text=True) as proc:
++            try:
++                assert proc.stdout.readline().strip() == 'ready'
++                proxy = dbus.Interface(bus.get_object(NAME, PATH), INTERFACE)
++                assert desktop.shortcut(proxy) == 'disabled'
++                assert desktop.shortcut(proxy, 'overview') == 'overview'
++                assert desktop.shortcut(proxy) == 'overview'
++                assert desktop.shortcut(proxy, 'disabled') == 'disabled'
++                assert proxy.shortcutKeys(desktop.OVERVIEW) == Accel.keys
++            finally:
++                proc.terminate()
