@@ -387,6 +387,19 @@ class WorkflowGcpWiringTests(unittest.TestCase):
             self.assertFalse(verify(amd64_pkg, jobs=[amd64_job | {'labels': ['namespace-profile-linux-arm64-8x16']}]))
             self.assertFalse(verify(amd64_pkg, jobs=[_gcp_job(amd64_pkg)]))
 
+        # Ubicloud arm64 jobs: Default group, exactly one size label, runner id name.
+        self.assertIn("vars.AURORA_UBICLOUD_ARM64 == 'on'", workflow)
+        ubicloud = managed | {'runner_name': 'gr' + 'a1' * 12, 'labels': ['ubicloud-standard-30-arm']}
+        self.assertTrue(verify(jobs=[ubicloud]))
+        self.assertTrue(verify('aurora-cec', jobs=[ubicloud | {'name': 'build (aurora-cec)',
+                                                              'labels': ['ubicloud-standard-16-arm']}]))
+        for delta in ({'labels': ['ubicloud-standard-30-arm', 'self-hosted']}, {'labels': ['ubicloud-standard-30']},
+                      {'runner_group_id': 2}, {'runner_group_name': 'other'}, {'runner_name': 'gr' + 'a1' * 11},
+                      {'runner_name': 'GR' + 'A1' * 12}, {'runner_name': 'nsc-runner-example'},
+                      {'runner_name': None}, {'conclusion': 'failure'}):
+            self.assertFalse(verify(jobs=[ubicloud | delta]))
+        self.assertFalse(verify('mesa-aurora-fex-guest', jobs=[ubicloud | {'name': 'build (mesa-aurora-fex-guest)'}]))
+
 
 if __name__ == '__main__':
     unittest.main()
