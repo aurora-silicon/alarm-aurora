@@ -41,7 +41,7 @@ pkgname=(
   pulse-native-provider
 )
 pkgver=1.6.12
-pkgrel=1.1
+pkgrel=1.2
 epoch=1
 pkgdesc="Low-latency audio/video router and processor"
 url="https://pipewire.org"
@@ -165,6 +165,8 @@ source=(
   # cycle's buffer, which may be freed: pipewire crashed in the speaker
   # graph's LV2 run() reading a freed capture buffer. aurora-silicon/pipewire#5.
   1017-filter-graph-connect-a-NULL-process-buffer-like-an-u.patch
+  # Wake waiting screencast pipelines on incompatible GStreamer caps.
+  1018-gst-report-incompatible-source-caps.patch
 )
 b2sums=('2763249fa5180ea2deb65959586733abfd19b3f36c0d7e17f5f686dd9331c45f10cf9252c72dc1ed4d51d14f5476be61d2a598a6200a82f1c996f39ea417c081'
         'ea19c2cd60b7b9773b48b2a044c764fbec260ec356d4a0f66a31737015dad5f1509145bf97094988fc2ea55282e98d52df4448a80e46b9e3c2fef57345b87846'
@@ -185,7 +187,8 @@ b2sums=('2763249fa5180ea2deb65959586733abfd19b3f36c0d7e17f5f686dd9331c45f10cf925
         '3dcc3597782e7c3a759f0eaae1a41820b69a3ceba290706596a8f78c4ec9e556e44c56adfc6816afea407297451215ef49fc4bf4d6aa6a843bab2c29a7dbf7f3'
         '104f9af29ee43f8e5ecba5dde481d87d21f8828c8023e8dc30bd3830e3d2de6b6aaa98188681b55f584448f59bbac9f7034448cfbb6f793a338b0bc0e1c07c76'
         '6dc68b8c4190522e3b78fe302426b679894b7b6f5d992855388237f40f167a2b4fc8ce0ba31f3d0b92bbfaa6d310897cf15c8e149d7cc3d57f329d700a8d0ac3'
-        '6c7959626103928c98228104a986f754c9a1612f17b93e67850fb6191b7f5ba71075d3145be334e60e7888fb8fc808ef433eba15586333b6d5d9de68fcbe6907')
+        '6c7959626103928c98228104a986f754c9a1612f17b93e67850fb6191b7f5ba71075d3145be334e60e7888fb8fc808ef433eba15586333b6d5d9de68fcbe6907'
+        '088fb661e57ceb66b77e15db88fbab222ebe8eb3054e218c12c1106fe7350c3bd9e6b3f00251de47c38717583f73c1e8ef84177b907edccb597b206fbb9d319c')
 
 prepare() {
   cd pipewire
