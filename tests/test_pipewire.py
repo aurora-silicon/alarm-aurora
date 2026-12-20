@@ -28,6 +28,7 @@ PATCHES = [
     '1015-filter-graph-let-a-volume-control-carry-the-mute-sof.patch',
     '1016-impl-node-preserve-async-slot-parity-on-driver-change.patch',
     '1017-filter-graph-connect-a-NULL-process-buffer-like-an-u.patch',
+    '1018-gst-report-incompatible-source-caps.patch',
 ]
 
 
