@@ -1,11 +1,11 @@
 pkgname=aurora-diag
 pkgver=0.6.0
-pkgrel=4
+pkgrel=5
 pkgdesc='Bring-up diagnostics and regression checks for Apple silicon Macs (development only)'
 arch=('any')
 url='https://github.com/aurora-silicon/aurora-diag'
 license=('MIT')
-_commit=865530f74b409f0a2c9bdc60ba37f883fc8a1401
+_commit=7dee4265eca18850583681e0d9275438c3ad00ef
 depends=('python')
 optdepends=('python-textual: the dashboard'
             'alsa-utils: ALSA control readout'
@@ -23,7 +23,7 @@ optdepends=('python-textual: the dashboard'
             'gst-plugin-pipewire: privacy demo main microphone')
 makedepends=('make')
 source=("$pkgname-$_commit.tar.gz::https://codeload.github.com/aurora-silicon/aurora-diag/tar.gz/$_commit")
-sha256sums=('ab356c6cbd76d7b6d9bae66390648204fff1aa0a9961ccb415b98dff7f37adb7')
+sha256sums=('ac5dc0ec01455c13ca4df0837a20390f2c7c2fe1971e9e1232fcd163c980f8ba')
 
 check() {
   make -C "aurora-diag-$_commit" check
