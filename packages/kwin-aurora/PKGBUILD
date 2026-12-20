@@ -6,6 +6,7 @@
 # as in fedora-aurora's kwin.
 # Also stops repeating wl_surface.frame callback timestamps while a previous
 # page flip is still pending, avoiding dropped vsyncs in Firefox.
+# Keep fractional-scale viewport sizes stable and adjacent windows off the output edge.
 # Maintainer: Felix Yan <felixonmars@archlinux.org>
 # Maintainer: Antonio Rojas <arojas@archlinux.org>
 # Contributor: Andrea Scarpino <andrea@archlinux.org>
@@ -15,7 +16,7 @@ _pkgname=kwin
 _tag=6.8.4
 pkgver=6.8.4.aurora1
 _dirver=$(echo $_tag | cut -d. -f1-3)
-pkgrel=2
+pkgrel=3
 pkgdesc='An easy to use, but flexible, Wayland compositor, with an ambient white point'
 arch=(aarch64)
 url='https://kde.org/plasma-desktop/'
@@ -111,13 +112,17 @@ source=(
   0002-overview-mission-control-key.patch
   0003-scene-stop-repeating-frame-callback-times.patch
   0004-kwin-drm-adaptive-async-commit-safety-margin.patch
+  0005-output-viewport.patch
+  0006-output-boundary.patch
 )
 sha256sums=('f5aab060c861f0961b747585da631d7bd781052d5096335af2afbec535daad2b'
             '82e522e47e8eb316a6a4c75c602c32226687678d21267889bf6066900022c8f2'
             'a85c1919226961b04572360eb313c71d3fc1658947d0b9edb0f22891113b2f36'
             '178aea45ccda1afad5b4ddd1b2de0eb9d7744f82f920c7b8022942e77ad8fe96'
             'c67b8bddc65f37088406578c516041be4f289fd016bbbd8fb8a96706e9ba0cec'
-            '3d280af5f5cc48a940be0a7788382ff4aa48853838db42dd6a82273c28a5f53f')
+            '3d280af5f5cc48a940be0a7788382ff4aa48853838db42dd6a82273c28a5f53f'
+            '535375c4b3bb7cefcac4698fe2329cb21bea87ee51be32d663bc24241853d644'
+            '8c7551b917b6b76162251b267a6207da28a5fa2c03999a07b6934eabd64e8422')
 prepare() {
   cd $_pkgname-$_tag
   patch -Np1 -i ../610e4f3b0fa4c97838f28c981321e8ec2068aef2.patch
@@ -125,6 +130,8 @@ prepare() {
   patch -Np1 -i ../0002-overview-mission-control-key.patch
   patch -Np1 -i ../0003-scene-stop-repeating-frame-callback-times.patch
   patch -Np1 -i ../0004-kwin-drm-adaptive-async-commit-safety-margin.patch
+  patch -Np1 -F0 -i ../0005-output-viewport.patch
+  patch -Np1 -F0 -i ../0006-output-boundary.patch
 }
 
 build() {
