@@ -21,6 +21,10 @@ GCP_PACKAGES = frozenset({'aura', 'linux-aurora', 'mesa-aurora'})
 NAMESPACE_ARM64_LABEL = 'namespace-profile-linux-arm64-8x16'
 NAMESPACE_AMD64_LABEL = 'namespace-profile-linux-amd64-build'
 NAMESPACE_AMD64_PACKAGES = frozenset({'mesa-aurora-fex-guest', 'aurora-flatpak-gl-x86_64'})
+# Ubicloud registers one just-in-time runner per job in the repository's
+# Default group, named after its runner id and labelled with the requested size.
+UBICLOUD_ARM64_LABELS = frozenset({'ubicloud-standard-16-arm', 'ubicloud-standard-30-arm'})
+UBICLOUD_RUNNER = re.compile(r'gr[0-9a-z]{24}')
 
 _THREAD_CACHE = threading.local()
 _CACHE_LOCK = threading.Lock()
@@ -124,7 +128,11 @@ def gcp_build_invocations(metadata, repository, package, *, jobs=None, api=None,
              or (not staging
                  and job.get('runner_group_name') == 'Default' and job.get('runner_group_id') == 1
                  and job.get('labels') == [expected_ns_label]
-                 and (job.get('runner_name') or '').startswith('nsc-runner-')))
+                 and (job.get('runner_name') or '').startswith('nsc-runner-'))
+             or (not staging and pkg not in NAMESPACE_AMD64_PACKAGES
+                 and job.get('runner_group_name') == 'Default' and job.get('runner_group_id') == 1
+                 and len(job.get('labels') or ()) == 1 and job['labels'][0] in UBICLOUD_ARM64_LABELS
+                 and UBICLOUD_RUNNER.fullmatch(job.get('runner_name') or '') is not None))
         and type(job.get('run_attempt')) is int and job['run_attempt'] > 0
         and type(job.get('id')) is int and job['id'] > 0
     }
