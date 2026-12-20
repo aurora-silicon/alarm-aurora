@@ -224,6 +224,18 @@ jobs:
         with:
           path: cache/base
           key: alarm-base-v1-${{ hashFiles('images/base.json', 'keys/archlinuxarm-build-system.asc') }}
+      # Compiler cache for the two long C/C++ builds. The key changes only when
+      # the recipe (and so the source pin) or the build root changes; PRs and
+      # main restore the newest entry, and only main saves.
+      - name: Restore compiler cache
+        id: ccache
+        if: matrix.package == 'linux-aurora' || matrix.package == 'mesa-aurora'
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: cache/ccache
+          key: alarm-ccache-v1-${{ matrix.package }}-${{ runner.arch }}-${{ hashFiles(format('packages/{0}/**', matrix.package), 'images/base.json') }}
+          restore-keys: |
+            alarm-ccache-v1-${{ matrix.package }}-${{ runner.arch }}-
       - name: Prepare build capacity for Firefox
         if: matrix.package == 'firefox'
         run: |
@@ -237,7 +249,30 @@ jobs:
         if: matrix.package != 'mesa-aurora-fex-guest' && matrix.package != 'aurora-flatpak-gl' && matrix.package != 'aurora-flatpak-gl-x86_64'
         run: |
           set -euo pipefail
-          docker run --rm --privileged -v "$PWD:/src" -w /src \
+          jobs="$(nproc)"
+          echo "Runner parallelism: nproc=$(nproc) OMARCHY_BUILD_JOBS=$jobs"
+          ccache_args=()
+          ccache_size=
+          case '${{ matrix.package }}' in
+            linux-aurora) ccache_size=5G ;;
+            mesa-aurora) ccache_size=2G ;;
+          esac
+          if [[ -n $ccache_size ]]; then
+            mkdir -p cache/ccache
+            ccache_args=(
+              -e CCACHE_DIR=/src/cache/ccache
+              -e CCACHE_MAXSIZE="$ccache_size"
+              -e CCACHE_COMPRESSION=true
+              -e CCACHE_COMPRESSIONLEVEL=6
+              -e CCACHE_COMPILERCHECK=content
+              -e CCACHE_NOHASHDIR=true
+              -e "CCACHE_SLOPPINESS=time_macros,include_file_mtime,include_file_ctime,random_seed"
+            )
+          fi
+          docker run --rm --privileged \
+            -e OMARCHY_BUILD_JOBS="$jobs" \
+            "${ccache_args[@]}" \
+            -v "$PWD:/src" -w /src \
             registry.fedoraproject.org/fedora:44 bash -euo pipefail -c '
               dnf install -y python3 gnupg2 tar gzip util-linux coreutils
               if [[ $1 == plymouth-theme-aurora ]]; then
@@ -307,6 +342,15 @@ jobs:
             out/gnome-settings-daemon-upgrade/
           include-hidden-files: true
           retention-days: 30
+      - name: Save compiler cache
+        if: >-
+          success() && (matrix.package == 'linux-aurora' || matrix.package == 'mesa-aurora') &&
+          steps.ccache.outputs.cache-hit != 'true' &&
+          github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: cache/ccache
+          key: alarm-ccache-v1-${{ matrix.package }}-${{ runner.arch }}-${{ hashFiles(format('packages/{0}/**', matrix.package), 'images/base.json') }}
       # A failed attempt keeps its log under a name publication never reads.
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: failure()
