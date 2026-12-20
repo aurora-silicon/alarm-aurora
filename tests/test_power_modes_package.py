@@ -61,7 +61,8 @@ class PowerModesPackageTests(unittest.TestCase):
                 self.assertEqual(line.split('disable', 1)[1].replace('--now', '').split('>')[0].split(), preset(name))
 
     def test_upgrades_never_restart_first_boot_setup(self):
-        self.assertNotIn('post_upgrade', functions((PACKAGE / 'aurora-firstboot.install').read_text()))
+        upgrade = functions((PACKAGE / 'aurora-firstboot.install').read_text())['post_upgrade']
+        self.assertNotIn('systemctl', upgrade)
         self.assertNotIn('restart', (PACKAGE / 'aurora-firstboot.install').read_text().replace('restarts', ''))
 
     def test_upgrade_presets_power_modes_once_and_only_beside_an_enabled_budget(self):

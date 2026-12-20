@@ -245,22 +245,10 @@ if [[ $profile == arch-kde ]]; then
   fi
 fi
 if [[ $profile == arch-kde ]]; then
-  # GDM replaces plymouth-quit.service and quits the splash itself; Plasma
-  # Login does neither. Give it GDM's role so the splash lasts until the
-  # greeter on every boot. The quit is time-bounded, and a failed greeter
-  # still runs plymouth-quit.service, so the splash can never stay up.
-  install -d -m 0755 "$mountroot/etc/systemd/system/plasmalogin.service.d"
-  cat > "$mountroot/etc/systemd/system/plasmalogin.service.d/10-aurora-plymouth.conf" <<'EOF'
-[Unit]
-# The splash stays up until the greeter starts, as with GDM; if Plasma Login
-# fails, plymouth-quit.service still removes it.
-Conflicts=plymouth-quit.service
-After=plymouth-start.service
-OnFailure=plymouth-quit.service
-
-[Service]
-ExecStartPre=-/usr/bin/timeout --kill-after=2 20 /usr/bin/plymouth quit
-EOF
+  # aurora-firstboot holds plymouth-quit until GPU and owner setup finish.
+  # Plasma Login must wait for that handoff, never replace the quit job.
+  [[ -f $mountroot/usr/lib/systemd/system/plasmalogin.service.d/aurora-gpu-ready.conf ]]
+  [[ -f $mountroot/usr/lib/systemd/system/plymouth-quit.service.d/aurora-firstboot.conf ]]
 fi
 if [[ $profile != arch-minimal ]]; then
   # The splash theme and hook are set before the initramfs is generated below.
