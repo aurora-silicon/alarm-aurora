@@ -1,8 +1,7 @@
 # Arch's gnome-control-center 51.2.1-1 recipe with Aurora patches: an ambient
 # white point switch on the Night Light page, a Scroll Speed slider on the
 # Touchpad page for the touchpad scroll-speed key (which mutter-aurora applies),
-# and per-device security reporting. The same patches are in fedora-aurora's
-# gnome-control-center package.
+# Click Level and Force Click Key rows, and per-device security reporting.
 # gnome-keybindings, the other package of Arch's split recipe, is unchanged
 # and comes from the stock repository.
 # Maintainer: Fabian Bornschein <fabiscafe@archlinux.org>
@@ -13,10 +12,10 @@ pkgname=gnome-control-center-aurora
 _pkgname=gnome-control-center
 _tag=51.2.1
 pkgver=51.2.1.aurora1
-pkgrel=1
+pkgrel=2
 pkgdesc="GNOME's main interface to configure various aspects of the desktop"
 url="https://apps.gnome.org/Settings/"
-license=(GPL-2.0-or-later)
+license=(GPL-2.0-or-later GPL-2.0-only)
 arch=(aarch64)
 depends=(
   accountsservice
@@ -70,6 +69,7 @@ depends=(
   libxml2
   pango
   polkit
+  python
   smbclient
   sound-theme-freedesktop
   tecla
@@ -90,6 +90,7 @@ checkdepends=(
   python-gobject
   xorg-server-xvfb
 )
+_platform=4814bff71842679f32e72a0dbe576a9dc3a5e5aa
 source=(
   "git+https://gitlab.gnome.org/GNOME/gnome-control-center.git#tag=$_tag"
   "git+https://gitlab.gnome.org/GNOME/libgnome-volume-control.git"
@@ -97,13 +98,19 @@ source=(
   0001-display-ambient-white-point-switch.patch
   0002-mouse-Add-a-touchpad-scroll-speed-slider.patch
   device-security.patch
+  0003-mouse-trackpad-click-settings.patch
+  cc-trackpad-click.h
+  "aurora-platform-$_platform.tar.gz::https://codeload.github.com/aurora-silicon/aurora-platform/tar.gz/$_platform"
 )
 b2sums=('48f409099db964bf13b2793b269918250e2074f265a4ff5026e97c294cf3bd5c3461e981c3db88a6db80dc51768429e12d61366f342e4e31478f6c03c9f23ba5'
         'SKIP'
         'f5bd238c316a55784f97b1b7c8b498d3dfa727375cf8a1bf61f4771e306232b36752df8f61edb8d8c5da7c5e1a7acd8c0e85a53725af56e9b18b8dd1a6f284e0'
         'e42f51b9b67bbf8450aae8a1627a9ecc10b98df4b48dfdeb7f978a43f4df772e8abfac9c1c6bab76c1314ba29ee8c7a7334321dd10fc07ca70bdcb4ed0f1674c'
         'a782d21e5af2173b7414fc757ef4e195e12c356cfcd4e1fd8d5c0eeb0d0653cc06b3c718194cee977c4f78c78feb41fc33be5e03d6f16d285eae3a72ed9e26e1'
-        '29102da1b7deff76c5ff13665e4e9c630dfaa8690deb248d7ce068c0f04325164bf3b7026a047d13d558a2d4951deb3ef5c6189f0ca4627a13ec3194c801ea1d')
+        '29102da1b7deff76c5ff13665e4e9c630dfaa8690deb248d7ce068c0f04325164bf3b7026a047d13d558a2d4951deb3ef5c6189f0ca4627a13ec3194c801ea1d'
+        'd847c9e1c3d8afbbe3c92d0e961ae5d625932efa7b649ad534d6cfe61ee17a25a2887aa1d1c05229fa450ec176a4fe9b9c38d69f60ab0ef3c5cf4d5f28aea8c9'
+        '05f5ffa2cc156b1b79e964a2a8c393b1514771a7f524bc2deeb4a213ad757ccf3a44e23c921a60fe4ebadd45772d6893eaaa57adf4e00fc1a14e5d976db23542'
+        '689a0468cd870c0037a01c27e1b6f7bb6429903fc3c1a275de720e89b3b2edbd9808569479ae73af286f782e924e7f79db821df66fcec56a367eda53024fdcd1')
 provides=("gnome-control-center=$_tag")
 conflicts=('gnome-control-center')
 replaces=(gnome-control-center)
@@ -114,6 +121,8 @@ prepare() {
   git apply -v ../0001-display-ambient-white-point-switch.patch
   git apply -v ../0002-mouse-Add-a-touchpad-scroll-speed-slider.patch
   git apply -v ../device-security.patch
+  git apply -v ../0003-mouse-trackpad-click-settings.patch
+  install -m644 ../cc-trackpad-click.h panels/mouse/
 
   git submodule init
   git submodule set-url subprojects/gvc "$srcdir/libgnome-volume-control"
@@ -136,6 +145,7 @@ build() {
 }
 
 check() {
+  (cd "aurora-platform-$_platform" && python -m unittest discover -s tests -p test_trackpad.py)
   GTK_A11Y=none dbus-run-session xvfb-run -s '-nolisten local +iglx -noreset' \
     meson test -C build --print-errorlogs
 }
@@ -153,6 +163,8 @@ package() {
   )
 
   meson install -C build --no-rebuild --destdir "$pkgdir"
+
+  make -C "aurora-platform-$_platform/trackpad" install DESTDIR="$pkgdir"
 
   # These belong to the stock gnome-keybindings package.
   cd "$pkgdir"
