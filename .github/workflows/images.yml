@@ -17,6 +17,9 @@ on:
       edge-snapshot:
         description: For edge, the signed [aurora-edge] overlay (edge-YYYYMMDD.N) the image installs ahead of release-tag
         default: ''
+  schedule:
+    # Nightly channel: one build a day (02:30 AEDT) from the newest Testing snapshot.
+    - cron: '30 15 * * *'
   workflow_run:
     workflows: [Publish signed ALARM testing snapshot]
     types: [completed]
@@ -30,6 +33,7 @@ jobs:
   resolve:
     if: >-
       github.event_name == 'workflow_dispatch' ||
+      (github.event_name == 'schedule' && github.ref == 'refs/heads/main') ||
       (vars.AUTO_BUILD_IMAGES == 'true' &&
        github.event.workflow_run.conclusion == 'success' &&
        github.event.workflow_run.head_branch == 'main' &&
@@ -69,6 +73,10 @@ jobs:
               echo "channel=$INPUT_CHANNEL"
               echo "edge-snapshot=$INPUT_EDGE_SNAPSHOT"
             } >> "$GITHUB_OUTPUT"
+          elif [[ $EVENT_NAME == schedule ]]; then
+            python3 scripts/resolve-chained-run.py nightly \
+              --repository "$GITHUB_REPOSITORY" \
+              --github-output "$GITHUB_OUTPUT" | tee -a "$GITHUB_STEP_SUMMARY"
           else
             python3 scripts/resolve-chained-run.py images \
               --repository "$GITHUB_REPOSITORY" \
