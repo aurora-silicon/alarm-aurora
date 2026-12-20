@@ -1,11 +1,11 @@
 {
   "repository": "https://github.com/aurora-silicon/fedora-aurora",
-  "commit": "750a1d93edcb481843351ac48ca1392bde053b70",
+  "commit": "ce8d9e2ab6fa8e0d32e2d16f54b368115cf4213e",
   "source_directory": "packages/update-aura",
   "copy_directory": "packages/update-aura",
   "upstream_files_sha256": {
-    "bootchain.py": "4a049c781d22aa9039ff5cbc2691a99aa91b4042fa718e843023ba85786b50eb",
-    "test_bootchain.py": "f30e7e5ddd6aa72fac0770fa4d7d68fda45ed72901a134f60c4415395a5b1886"
+    "bootchain.py": "02997b81d952543642d2acb1198a2e19f6fcff96e2fe8de027ff7e12cc5f145e",
+    "test_bootchain.py": "45fc99884dc06e57eaf5361347d01598c86d208fbeb75393d95f1b6fbf2d8c37"
   },
-  "adaptations": "None in these files: change them in fedora-aurora first and copy them here. bootchain_arch.py gives them Arch's paths. Vendored from fedora-aurora 750a1d93edcb (fedora-aurora#911), guarding Stage 2 arming and direct updates against a missing, stale, or saved-only SEP OS identity mirror on the Stage 1 ESP (verified by read-back)."
+  "adaptations": "None in these files. Arch-specific paths are handled in bootchain_arch.py."
 }

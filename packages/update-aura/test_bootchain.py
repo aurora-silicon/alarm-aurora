@@ -477,14 +477,41 @@ class BootchainTests(unittest.TestCase):
             self.apply()
         self.unchanged()
 
-    def test_rescue_copy_uses_original_tree_but_unknown_rescue_refuses(self):
+    def test_rescue_copy_uses_original_tree_and_unknown_rescue_uses_generation(self):
         self.kernel('7.3')
         self.put('/usr/lib/modules/0-rescue-test/dtb-abi', b'1\n')
         rescue = self.put('/boot/vmlinuz-0-rescue-test', b'7.3')
         self.apply()
+        # dracut's rescue copy outlives the kernel it copied.
         rescue.write_bytes(b'unknown old kernel')
-        with self.assertRaisesRegex(bootchain.Refused, 'no provable DTB source'):
+        with contextlib.redirect_stderr(io.StringIO()) as err:
             self.apply()
+        self.assertIn('rescue kernel 0-rescue-test matches no installed kernel', err.getvalue())
+        self.assertEqual(os.readlink(self.link), 'dtb-7.3')
+
+    def test_stale_rescue_cannot_supply_custom_dtbs(self):
+        self.kernel('7.3')
+        self.put('/boot/vmlinuz-0-rescue-test', b'unknown old kernel')
+        self.put('/custom/apple/t8112-j413.dtb', self.dtb('j413', 2))
+        self.env['DTBS'] = '/custom'
+        with self.assertRaisesRegex(bootchain.Refused, 'no installed DT ABI source'):
+            self.apply()
+        self.unchanged()
+
+    def test_invalid_rescue_generation_still_refuses(self):
+        self.kernel('7.3')
+        self.put('/boot/vmlinuz-0-rescue-test', b'unknown old kernel')
+        self.put('/usr/lib/modules/0-rescue-test/dtb-abi', b'bad')
+        with self.assertRaisesRegex(bootchain.Refused, 'invalid DT ABI generation'):
+            self.apply()
+        self.unchanged()
+
+    def test_unknown_rescue_still_refuses_a_later_generation(self):
+        self.kernel('7.3', generation=2)
+        self.put('/boot/vmlinuz-0-rescue-test', b'unknown old kernel')
+        with self.assertRaisesRegex(bootchain.Refused, r'0-rescue-test \(generation 1\)'):
+            self.apply()
+        self.unchanged()
 
     def test_remove_last_kernel_preserves_stage2(self):
         self.kernel('7.3')
