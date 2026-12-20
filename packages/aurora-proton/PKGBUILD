@@ -1,16 +1,17 @@
 # Native GE-Proton bundle with ABI-matched ARM64 ntdll, matching Aurora FEX Wine libraries and
-# vkd3d-proton built with Aurora's Borealis patches.
+# DXVK and vkd3d-proton built with Aurora's patches.
 pkgname=aurora-proton
 pkgver=11.9
-pkgrel=8
-pkgdesc='Native ARM64 Proton SVE, audio, win32u Vulkan VR, FEX Wine and Borealis vkd3d-proton fixes with verified first-launch GE preparation'
+pkgrel=9
+pkgdesc='Native ARM64 Proton SVE, audio, win32u Vulkan VR, FEX Wine, DXVK and Borealis vkd3d-proton fixes with verified first-launch GE preparation'
 arch=('aarch64')
 url='https://github.com/GloriousEggroll/proton-ge-custom'
 # Shipped: Wine's ntdll.so, winepulse.so, win32u.so and patches (LGPL-2.1-or-later), Aurora FEX Wine
 # DLLs/Unix libraries (MIT/Apache-2.0/BSL-1.0/BSD-3-Clause/GPL-2.0-only), vkd3d-proton's
 # d3d12.dll and d3d12core.dll (LGPL-2.1-or-later, with dxil-spirv and dxbc-spirv, MIT),
+# DXVK (Zlib, with libdisplay-info and dxbc-spirv, MIT),
 # prepare-proton.py, arm64x.py and packaging (MIT). GE's own files are downloaded by each user.
-license=('LGPL-2.1-or-later' 'MIT' 'Apache-2.0' 'BSL-1.0' 'BSD-3-Clause' 'GPL-2.0-only')
+license=('Zlib' 'LGPL-2.1-or-later' 'MIT' 'Apache-2.0' 'BSL-1.0' 'BSD-3-Clause' 'GPL-2.0-only')
 depends=('glibc' 'libpulse' 'systemd-libs' 'alsa-lib' 'python' 'coreutils' 'ca-certificates')
 makedepends=('autoconf' 'bison' 'flex' 'perl' 'python' 'pkgconf' 'clang' 'lld' 'llvm' 'patchelf'
              'cmake' 'ninja' 'gcc' 'meson' 'glslang'
@@ -66,6 +67,31 @@ _vkd3d_patches=(
 _ge_vkd3d_patches=(
   0001-vkd3d-bound-present-waits-during-swapchain-drain.patch
 )
+# GE-Proton11-9's DXVK gitlink and Windows build dependencies. Its dxbc-spirv
+# shares the SPIRV-Headers archive already pinned for vkd3d-proton.
+_dxvk_commit=71ec7b5be6c517db39bcca4d38f38a63f6ddbc56
+_dxvk_bundled=(
+  'Vulkan-Headers KhronosGroup/Vulkan-Headers 6802bb4733b63ed5efd3adb308a6c885ef180ea1 include/vulkan'
+  'SPIRV-Headers KhronosGroup/SPIRV-Headers 04f10f650d514df88b76d25e83db360142c7b174 include/spirv'
+  'libdisplay-info doitsujin/libdisplay-info 275e6459c7ab1ddd4b125f28d0440716e4888078 subprojects/libdisplay-info'
+  'dxbc-spirv doitsujin/dxbc-spirv ecb8308fe03fcad695a6ebdacbef6e7f61e77484 subprojects/dxbc-spirv'
+  'SPIRV-Headers KhronosGroup/SPIRV-Headers c8ad050fcb29e42a2f57d9f59e97488f465c436d subprojects/dxbc-spirv/submodules/spirv_headers'
+)
+# In patches/protonprep-valve-staging.sh order.
+_ge_dxvk_patches=(
+  layered-overlay-dxvk.patch
+  dxvk-preserve-swapchain-on-acquire-backpressure.patch
+  dxgi-defer-initial-fullscreen-for-probe-swapchains.patch
+  dxgi-follow-d3d12-fullscreen-client-resizes.patch
+  dxgi-keep-fullscreen-on-focus-loss.patch
+  black-desert-keep-fullscreen-on-focus-loss.patch
+  assassins-creed-keep-fullscreen-on-focus-loss.patch
+  dxgi-respect-output-hdr-state.patch
+  dxgi-auto-detect-hdr.patch
+  starcraft2-disable-constant-buffer-streaming.patch
+)
+_dxvk_patches=(event-query-routing storage-oom)
+_dxvk_dlls=(d3d8.dll d3d9.dll d3d10core.dll d3d11.dll dxgi.dll)
 source=(
   "GE-Proton11-9-aarch64.tar.gz::https://github.com/GloriousEggroll/proton-ge-custom/releases/download/GE-Proton11-9/GE-Proton11-9-aarch64.tar.gz"
   "981e2f0b9007fd70a6e0ed6119cb18f4164e26f9.tar.gz::https://github.com/ValveSoftware/wine/archive/981e2f0b9007fd70a6e0ed6119cb18f4164e26f9.tar.gz"
@@ -103,6 +129,14 @@ for _b in "${_vkd3d_bundled[@]}"; do
   [[ " ${source[*]} " == *" $_n-$_c.tar.gz::"* ]] || source+=("$_n-$_c.tar.gz::https://codeload.github.com/$_r/tar.gz/$_c")
   _vkd3d_inputs+=("$_n-$_c.tar.gz")
 done
+_dxvk_inputs=("dxvk-$_dxvk_commit.tar.gz")
+source+=("dxvk-$_dxvk_commit.tar.gz::https://codeload.github.com/doitsujin/dxvk/tar.gz/$_dxvk_commit")
+for _b in "${_dxvk_bundled[@]}"; do
+  read -r _n _r _c _p <<<"$_b"
+  [[ " ${source[*]} " == *" $_n-$_c.tar.gz::"* ]] && continue
+  source+=("$_n-$_c.tar.gz::https://codeload.github.com/$_r/tar.gz/$_c")
+  _dxvk_inputs+=("$_n-$_c.tar.gz")
+done
 sha256sums=(
   '948957ea8929b8a1b444c8b9278f87b7cba0006ccfee51cd551ab69555c34265'
   'db685c888b6b5859b21a2383903a0c894ad3704068df7be4a1c6c07b2211ea08'
@@ -125,10 +159,10 @@ sha256sums=(
   '34e71c085636fbc1726482996d92719d0a16e6a6097970ecf2990a27b3821162'
   '44cbaaa34be3d05fee1dab498d6466d4738a5701a14ca0a61ee7e15a493a4d76'
   'd514445e22794261560ef0109710f08449e0a145c92843049f71079c2c1fb6d2'
-  '0f7948de68bdec460f17201ca41ff665635e2feb679b2e53b3ef86202f3ba716'
+  'c42d62066648be83a1fe209f22c8c71c59498e6684d8272a3037fd773eb80894'
   '618d130c651d2c556c52e2ac8ef2f7215a50c3203f72cff17764553413ccd797'
   '3427e2a3e073f2ad811a22c44875a33cc73345e7d1cbd63bc1d83b0ea56ba0fb'
-  '1719055c452a712e65125f61224897718a680aaab8936aa913a382cc946a4db9'
+  '929e7e7a26b3dcde5fdd31ef51f6c06e0c38bd495a5b4277915f7e162018ea69'
   'bf17023a1d537ba43f001db3bea578ea6c2912df85050055e2b04411b0520989'
   'aaf3f1026eba09ea96cb951c56d559b4a096745fae8f4e6fd847e4e1c38cccd9'
   '39aa347e6164a272d64951c181152ac12b5f48d9541f4ec94f89162b75656d33'
@@ -138,6 +172,11 @@ sha256sums=(
   'e62af3ae847d3dd4b4cf87ee70a3180bd527594c9f18c20f7434224a2ab20139'
   '3ff8a9c75845a9b9f3dd0f4fdb82fdbe9d8ee24a31cc6f13473ee62945966022'
   '5b6f38b430f1c68c7395c570053403da14eb4cecc7fcb4040e7a5248c2f63874'
+  '0fda31a927fbb52679c20051ff20b4c2d73c20ffa823e23408acf81c394e0059'
+  '9044fbb356160e43201dc2094acb44c8a906722a63a35f48fc0f051579db9bb6'
+  '1b220e3eec1714f0451b0e3652979bd280edf10893f617837b88e6359a804ded'
+  'c83c3e600f90a3ac98932e9259de62ad8ad3a65dd5efb1d2abcb1e4d1c8f494a'
+  'a0a4f5f6d20abe8e76f15b97631315160b050930c0a04865684c6ebc51c3d20c'
 )
 noextract=(
   'GE-Proton11-9-aarch64.tar.gz'
@@ -151,7 +190,7 @@ for _b in "${_fex_bundled[@]}"; do
   read -r _n _r _c _p <<<"$_b"
   noextract+=("$_n-$_c.tar.gz")
 done
-for _f in "${_vkd3d_inputs[@]}"; do
+for _f in "${_vkd3d_inputs[@]}" "${_dxvk_inputs[@]}"; do
   [[ " ${noextract[*]} " == *" $_f "* ]] || noextract+=("$_f")
 done
 
@@ -188,6 +227,35 @@ prepare() {
       "proton-ge-custom-GE-Proton${_geversion}/patches/vkd3d-proton/$_patch" \
       | patch -d "$srcdir/vkd3d-src" -Np1 -F0 --no-backup-if-mismatch
   done
+  _prepare_dxvk
+}
+
+_prepare_dxvk() {
+  local _b _n _r _c _p _patch
+  rm -rf "$srcdir/dxvk-src" "$srcdir/ge-dxvk-patches"
+  mkdir -p "$srcdir/dxvk-src" "$srcdir/ge-dxvk-patches"
+  tar -xzf "$srcdir/dxvk-$_dxvk_commit.tar.gz" -C "$srcdir/dxvk-src" --strip-components=1
+  for _b in "${_dxvk_bundled[@]}"; do
+    read -r _n _r _c _p <<<"$_b"
+    mkdir -p "$srcdir/dxvk-src/$_p"
+    tar -xzf "$srcdir/$_n-$_c.tar.gz" --strip-components=1 -C "$srcdir/dxvk-src/$_p"
+  done
+  tar -xzf "$srcdir/GE-Proton11-9.tar.gz" -C "$srcdir/ge-dxvk-patches" --strip-components=3 \
+    "proton-ge-custom-GE-Proton${_geversion}/patches/dxvk"
+  for _patch in "${_ge_dxvk_patches[@]}"; do
+    patch -d "$srcdir/dxvk-src" -Np1 -F0 --no-backup-if-mismatch < "$srcdir/ge-dxvk-patches/$_patch"
+  done
+  for _patch in "${_dxvk_patches[@]}"; do
+    patch -d "$srcdir/dxvk-src" -Np1 -F0 --no-backup-if-mismatch \
+      < "$srcdir/steam-native/proton/dxvk-$_patch.patch"
+  done
+  sed -i "s/@VCS_TAG@/${_dxvk_commit:0:15}-aurora/" "$srcdir/dxvk-src/version.h.in"
+}
+
+_verify_dxvk() {
+  PATH="$srcdir/llvm-mingw/bin:$PATH" python "$srcdir/verify-proton.py" \
+    --dxvk "$srcdir/bundle/files/lib/wine/aarch64-windows" \
+    "$srcdir/bundle/files/lib/wine/dxvk/aarch64-windows" "$srcdir/dxvk-out"
 }
 
 build() {
@@ -225,9 +293,18 @@ build() {
   PATH="$srcdir/llvm-mingw/bin:$PATH" python "$srcdir/verify-proton.py" \
     --vkd3d "$srcdir/bundle/files/lib/wine/aarch64-windows" \
     "$srcdir/bundle/files/lib/wine/vkd3d-proton/aarch64-windows" "$srcdir/vkd3d-out"
+
+  rm -rf "$srcdir/dxvk-build" "$srcdir/dxvk-out"
+  PATH="$srcdir/llvm-mingw/bin:$PATH" meson setup "$srcdir/dxvk-build" "$srcdir/dxvk-src" \
+    --cross-file "$srcdir/steam-native/tests/dxvk-arm64x.txt" --buildtype release \
+    --wrap-mode=nodownload -Db_ndebug=true --strip --prefix="$srcdir/dxvk-out" --bindir=.
+  PATH="$srcdir/llvm-mingw/bin:$PATH" meson install -C "$srcdir/dxvk-build"
+  _verify_dxvk
 }
 
 check() {
+  _verify_dxvk
+  grep -aFq 'Failed to allocate buffer storage' "$srcdir/dxvk-out/d3d11.dll"
   python "$srcdir/verify-proton.py" "$srcdir/bundle/files/lib/wine/aarch64-unix/ntdll.so" \
     "$srcdir/ntdll-build/ge/wine/build/dlls/ntdll/ntdll.so"
   python "$srcdir/verify-proton.py" "$srcdir/bundle/files/lib/wine/aarch64-unix/winepulse.so" \
@@ -283,9 +360,16 @@ package() {
   install -dm755 "$destination/vkd3d-proton/aarch64-windows"
   install -m755 "$srcdir/vkd3d-out/d3d12.dll" "$destination/vkd3d-proton/aarch64-windows/d3d12.dll"
   install -m755 "$srcdir/vkd3d-out/d3d12core.dll" "$destination/vkd3d-proton/aarch64-windows/d3d12core.dll"
+  _verify_dxvk
+  local _dll
+  for _dll in "${_dxvk_dlls[@]}"; do
+    install -Dm755 "$srcdir/dxvk-out/$_dll" "$destination/dxvk/aarch64-windows/$_dll"
+  done
   install -m755 "$srcdir/prepare-proton.py" "$destination/prepare-proton.py"
   install -m644 "$srcdir/arm64x.py" "$destination/arm64x.py"
   python "$srcdir/verify-proton.py" --arm64x "$srcdir/bundle/files/lib/wine/aarch64-windows" "$srcdir/arm64x.json"
+  DXVK_COMMIT=$_dxvk_commit DXVK_DLLS="${_dxvk_dlls[*]}" DXVK_INPUTS="${_dxvk_inputs[*]}" \
+  DXVK_PATCHES="${_dxvk_patches[*]}" GE_DXVK_PATCHES="${_ge_dxvk_patches[*]}" \
   VKD3D_COMMIT=$_vkd3d_commit STEAM_NATIVE_COMMIT=$_steam_native_commit \
   VKD3D_PATCHES="${_vkd3d_patches[*]}" VKD3D_INPUTS="${_vkd3d_inputs[*]}" \
   GE_VKD3D_PATCHES="${_ge_vkd3d_patches[*]}" \
@@ -334,6 +418,9 @@ for dll in ("d3d12.dll", "d3d12core.dll"):
         "source": "vkd3d-proton/aarch64-windows/" + dll,
         "sha256": sha(destination / "vkd3d-proton/aarch64-windows" / dll),
     }
+for dll in os.environ["DXVK_DLLS"].split():
+    rel = "dxvk/aarch64-windows/" + dll
+    replacements["files/lib/wine/" + rel] = {"source": rel, "sha256": sha(destination / rel)}
 manifest = {
     "schema": 2,
     "arm64x": json.loads((archive.parent / "arm64x.json").read_text()),
@@ -342,6 +429,17 @@ manifest = {
     "wine_commit": "981e2f0b9007fd70a6e0ed6119cb18f4164e26f9",
     "staging_commit": "6cc805ea57132eeaf44764e9213823c9b8d0d300",
     "fex_commit": fex_commit,
+    "dxvk_commit": os.environ["DXVK_COMMIT"],
+    "ge_dxvk_patches": {
+        "repository": "https://github.com/GloriousEggroll/proton-ge-custom",
+        "commit": "01bfbf67b35418fdd705f2be09e0bfb43eece24b",
+        "order": ["patches/dxvk/" + name for name in os.environ["GE_DXVK_PATCHES"].split()],
+    },
+    "dxvk_patches": {
+        "repository": "https://github.com/aurora-silicon/aurora-steam-native",
+        "commit": os.environ["STEAM_NATIVE_COMMIT"],
+        "order": ["proton/dxvk-%s.patch" % name for name in os.environ["DXVK_PATCHES"].split()],
+    },
     "vkd3d_proton_commit": os.environ["VKD3D_COMMIT"],
     "vkd3d_patches": {
         "repository": "https://github.com/aurora-silicon/aurora-steam-native",
@@ -379,6 +477,7 @@ for row in fex_bundled:
     name, _repo, commit, _path = row.split()
     inputs.append(f"{name}-{commit}.tar.gz")
 inputs += [name for name in os.environ["VKD3D_INPUTS"].split() if name not in inputs]
+inputs += os.environ["DXVK_INPUTS"].split()
 manifest["build_inputs"] = {name: sha(archive.parent / name) for name in inputs}
 (destination / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n")
 PY
@@ -388,6 +487,11 @@ PY
   install -m644 "$srcdir/bundle/LICENSE.OFL" "$pkgdir/usr/share/licenses/$pkgname/GE-Proton-LICENSE.OFL"
   install -m644 "$srcdir/ntdll-build/ge/wine/COPYING.LIB" "$pkgdir/usr/share/licenses/$pkgname/LGPL-2.1"
   install -m644 "$srcdir/fex-src/LICENSE" "$pkgdir/usr/share/licenses/$pkgname/FEX-LICENSE"
+  install -m644 "$srcdir/dxvk-src/LICENSE" "$pkgdir/usr/share/licenses/$pkgname/DXVK-LICENSE"
+  install -m644 "$srcdir/dxvk-src/subprojects/libdisplay-info/LICENSE" \
+    "$pkgdir/usr/share/licenses/$pkgname/libdisplay-info-LICENSE"
+  install -m644 "$srcdir/dxvk-src/subprojects/dxbc-spirv/LICENSE" \
+    "$pkgdir/usr/share/licenses/$pkgname/dxvk-dxbc-spirv-LICENSE"
   install -m644 "$srcdir/vkd3d-src/LICENSE" "$pkgdir/usr/share/licenses/$pkgname/vkd3d-proton-LICENSE"
   install -m644 "$srcdir/vkd3d-src/COPYING" "$pkgdir/usr/share/licenses/$pkgname/vkd3d-proton-COPYING"
   install -m644 "$srcdir/vkd3d-src/subprojects/dxil-spirv/LICENSE.MIT" \

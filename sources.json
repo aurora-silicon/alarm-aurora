@@ -509,13 +509,43 @@
         "archive_file": "aurora-steam-native-88e471cfc831c27dc06ca9f73c0de86962de9392.tar.gz",
         "sha256": "8e3a2fbf52516ce564e11e4d392a293e2f35d5d2f76113633da737a26051aee3",
         "commit": "88e471cfc831c27dc06ca9f73c0de86962de9392"
+      },
+      "dxvk": {
+        "source_url": "https://codeload.github.com/doitsujin/dxvk/tar.gz/71ec7b5be6c517db39bcca4d38f38a63f6ddbc56",
+        "archive_file": "dxvk-71ec7b5be6c517db39bcca4d38f38a63f6ddbc56.tar.gz",
+        "sha256": "0fda31a927fbb52679c20051ff20b4c2d73c20ffa823e23408acf81c394e0059",
+        "commit": "71ec7b5be6c517db39bcca4d38f38a63f6ddbc56"
+      },
+      "dxvk-vulkan-headers": {
+        "source_url": "https://codeload.github.com/KhronosGroup/Vulkan-Headers/tar.gz/6802bb4733b63ed5efd3adb308a6c885ef180ea1",
+        "archive_file": "Vulkan-Headers-6802bb4733b63ed5efd3adb308a6c885ef180ea1.tar.gz",
+        "sha256": "9044fbb356160e43201dc2094acb44c8a906722a63a35f48fc0f051579db9bb6",
+        "commit": "6802bb4733b63ed5efd3adb308a6c885ef180ea1"
+      },
+      "dxvk-spirv-headers": {
+        "source_url": "https://codeload.github.com/KhronosGroup/SPIRV-Headers/tar.gz/04f10f650d514df88b76d25e83db360142c7b174",
+        "archive_file": "SPIRV-Headers-04f10f650d514df88b76d25e83db360142c7b174.tar.gz",
+        "sha256": "1b220e3eec1714f0451b0e3652979bd280edf10893f617837b88e6359a804ded",
+        "commit": "04f10f650d514df88b76d25e83db360142c7b174"
+      },
+      "dxvk-libdisplay-info": {
+        "source_url": "https://codeload.github.com/doitsujin/libdisplay-info/tar.gz/275e6459c7ab1ddd4b125f28d0440716e4888078",
+        "archive_file": "libdisplay-info-275e6459c7ab1ddd4b125f28d0440716e4888078.tar.gz",
+        "sha256": "c83c3e600f90a3ac98932e9259de62ad8ad3a65dd5efb1d2abcb1e4d1c8f494a",
+        "commit": "275e6459c7ab1ddd4b125f28d0440716e4888078"
+      },
+      "dxvk-dxbc-spirv": {
+        "source_url": "https://codeload.github.com/doitsujin/dxbc-spirv/tar.gz/ecb8308fe03fcad695a6ebdacbef6e7f61e77484",
+        "archive_file": "dxbc-spirv-ecb8308fe03fcad695a6ebdacbef6e7f61e77484.tar.gz",
+        "sha256": "a0a4f5f6d20abe8e76f15b97631315160b050930c0a04865684c6ebc51c3d20c",
+        "commit": "ecb8308fe03fcad695a6ebdacbef6e7f61e77484"
       }
     },
     "redistribute_source": false,
     "corresponding_source": {
-      "archive_file": "aurora-proton-11.9-8-source.tar",
-      "source_url": "https://github.com/aurora-silicon/alarm-aurora/releases/download/source-cache/aurora-proton-11.9-8-source.tar",
-      "sha256": "b51e16d13b696f50b12768a7144184c89d5623d096bf0018f6aeafe026f69c56"
+      "archive_file": "aurora-proton-11.9-9-source.tar",
+      "source_url": "https://github.com/aurora-silicon/alarm-aurora/releases/download/source-cache/aurora-proton-11.9-9-source.tar",
+      "sha256": "d3085c2b09b9b719a34adcc386d6ab8b17c5499d6bb3bd99c95a209eba5db66a"
     }
   },
   "nvidia-open-aurora-dkms": {
