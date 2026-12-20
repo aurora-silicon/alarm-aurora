@@ -115,6 +115,20 @@ class FexSteamTests(unittest.TestCase):
                 self.assertNotIn(name.lower(), names, f'{name} and {names.get(name.lower())}')
                 names[name.lower()] = name
 
+    def test_remote_play_dependencies_and_install_path(self):
+        name = 'aurora-steam-native'
+        self.assertEqual(field(name, None, 'arch'), ['aarch64'])
+        self.assertIn('mesa', field(name, None, 'checkdepends'))
+        build = field(name, None, 'makedepends')
+        self.assertIn('pkgconf', build)
+        runtime = field(name, 'package_aurora-steam-native', 'depends')
+        for dep in ('ffmpeg', 'libva'):
+            self.assertIn(dep, build)
+            self.assertIn(dep, runtime)
+        text = (ROOT / 'packages' / name / 'PKGBUILD').read_text()
+        self.assertIn('make -C remote-play check', text)
+        self.assertIn('make -C remote-play install DESTDIR="$pkgdir" libexecdir="$_lib/libexec"', text)
+
     def test_steam_replaces_the_muvm_wrapper_and_uses_the_system_launcher(self):
         d = ROOT / 'packages/aurora-steam-native'
         pin = json.loads((ROOT / 'sources.json').read_text())['aurora-steam-native']
