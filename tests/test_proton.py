@@ -446,6 +446,13 @@ class ProtonDXVK(unittest.TestCase):
 
 
 class ProtonSources(unittest.TestCase):
+    def test_ge_11_9_keeps_fast_wake_and_applies_yield_backoff_last(self):
+        recipe = ROOT / 'packages/aurora-proton/PKGBUILD'
+        patches = subprocess.check_output(['bash', '-c', 'source "$1"; echo "${_ntdll_patches[*]}"',
+                                           'fixture', str(recipe)], text=True).split()
+        self.assertIn('ge-proton11-9/wine-arm64-futex-queue-fast-wake.patch', patches)
+        self.assertEqual(patches[-1], 'wine-arm64-yield-spin-backoff.patch')
+
     def test_dxvk_recipe_verifies_the_exact_set_it_installs(self):
         recipe = ROOT / 'packages/aurora-proton/PKGBUILD'
         dlls = subprocess.check_output(['bash', '-c', 'source "$1"; echo "${_dxvk_dlls[*]}"',
@@ -469,7 +476,7 @@ class ProtonSources(unittest.TestCase):
         expected[f"fex-{fex['commit']}.tar.gz::{fex['source_url']}"] = fex['sha256']
         for sub_name, sub_record in fex['extra_sources'].items():
             expected[f"{sub_name}-{sub_record['commit']}.tar.gz::{sub_record['source_url']}"] = sub_record['sha256']
-        self.assertEqual(len(expected), 31)
+        self.assertEqual(len(expected), 32)
         directory = ROOT / 'packages/aurora-proton'
         rows = subprocess.check_output(['bash', '-c', 'source "$1"; for i in "${!source[@]}"; do '
                                         'printf "%s %s\\n" "${source[$i]}" "${sha256sums[$i]}"; done',
