@@ -505,10 +505,10 @@
         "commit": "c8ad050fcb29e42a2f57d9f59e97488f465c436d"
       },
       "vkd3d-patches": {
-        "source_url": "https://codeload.github.com/aurora-silicon/aurora-steam-native/tar.gz/88e471cfc831c27dc06ca9f73c0de86962de9392",
-        "archive_file": "aurora-steam-native-88e471cfc831c27dc06ca9f73c0de86962de9392.tar.gz",
-        "sha256": "8e3a2fbf52516ce564e11e4d392a293e2f35d5d2f76113633da737a26051aee3",
-        "commit": "88e471cfc831c27dc06ca9f73c0de86962de9392"
+        "source_url": "https://codeload.github.com/aurora-silicon/aurora-steam-native/tar.gz/44e93652cd067c9ba32f9c7c5479eaf88146ebf5",
+        "archive_file": "aurora-steam-native-44e93652cd067c9ba32f9c7c5479eaf88146ebf5.tar.gz",
+        "sha256": "b51e41e139c76912426773cbd3f3cf3a32c241556bbc043d9d25b4caa413977a",
+        "commit": "44e93652cd067c9ba32f9c7c5479eaf88146ebf5"
       },
       "dxvk": {
         "source_url": "https://codeload.github.com/doitsujin/dxvk/tar.gz/71ec7b5be6c517db39bcca4d38f38a63f6ddbc56",
@@ -543,9 +543,9 @@
     },
     "redistribute_source": false,
     "corresponding_source": {
-      "archive_file": "aurora-proton-11.9-9-source.tar",
-      "source_url": "https://github.com/aurora-silicon/alarm-aurora/releases/download/source-cache/aurora-proton-11.9-9-source.tar",
-      "sha256": "d3085c2b09b9b719a34adcc386d6ab8b17c5499d6bb3bd99c95a209eba5db66a"
+      "archive_file": "aurora-proton-11.9-10-source.tar",
+      "source_url": "https://github.com/aurora-silicon/alarm-aurora/releases/download/source-cache/aurora-proton-11.9-10-source.tar",
+      "sha256": "3aac523422b561891e65c12e340f0e5a2730dd76ba2b6107ba68e8a6e66cadc2"
     }
   },
   "nvidia-open-aurora-dkms": {
