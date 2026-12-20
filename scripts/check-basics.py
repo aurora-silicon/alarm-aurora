@@ -23,6 +23,7 @@ filesystems the installer writes):
              a short press of the power button suspends or is explicitly ignored
   GL         factory images leave Mesa driver selection automatic
   ssh        no sshd unit is enabled; remote login is the owner's choice
+  plymouth   the greeter and splash can start without a circular wait
   units      no unit file or drop-in is executable (systemd warns every boot)
   fsck       every filesystem /etc/fstab asks to check has its fsck.<type>
              (systemd skips the check silently without it, and Linux never
@@ -34,6 +35,7 @@ filesystems the installer writes):
 from there instead of /usr and /etc.
 """
 import argparse
+from graphlib import CycleError, TopologicalSorter
 import os
 from pathlib import Path, PurePosixPath
 import re
@@ -336,6 +338,53 @@ def check_unit_modes(root):
             if path.stat().st_mode & 0o111:
                 return f'{directory}/{path.relative_to(base)} is marked executable'
     return None
+
+
+def check_plymouth_order(root):
+    """Check the active greeter's startup graph, including Plymouth's runtime wait."""
+    alias = 'display-manager.service'
+    manager = root.path('/etc/systemd/system/' + alias).name
+    quit_unit, wait = 'plymouth-quit.service', 'plymouth-quit-wait.service'
+    units = {manager, quit_unit, wait, 'aurora-gpu-ready.service', 'aurora-firstboot.service'}
+    after = {unit: set() for unit in units}
+    owner = quit_unit
+    for unit in units:
+        # systemd reads drop-ins under the real name and the enabled alias.
+        names = [unit, alias] if unit == manager else [unit]
+        fragments = {}
+        for directory in ('/usr/lib/systemd/system', '/etc/systemd/system'):
+            if root.path(f'{directory}/{unit}').is_file():
+                fragments[''] = f'{directory}/{unit}'
+            for name in names:
+                folder = f'{directory}/{name}.d'
+                for path in root.path(folder).glob('*.conf'):
+                    fragments[name, path.name] = f'{folder}/{path.name}'
+        for fragment in fragments.values():
+            text = root.text(fragment) or ''
+            for key, value in re.findall(r'^(After|Before|Conflicts)=(.*)$', text, re.M):
+                for target in value.split():
+                    if target == alias:
+                        target = manager
+                    if target not in units:
+                        continue
+                    if key == 'After':
+                        after[unit].add(target)
+                    elif key == 'Before':
+                        after[target].add(unit)
+                    elif {unit, target} == {manager, quit_unit}:
+                        owner = manager
+
+    # A conflicting greeter displaces the stock quit job. "plymouth --wait"
+    # cannot return until the greeter runs, an edge systemd-analyze cannot see.
+    if owner == manager:
+        del after[quit_unit]
+        for deps in after.values():
+            deps.discard(quit_unit)
+    after[wait].add(owner)
+    try:
+        TopologicalSorter(after).prepare()
+    except CycleError as error:
+        return 'Plymouth ordering cycle: ' + ' -> '.join(error.args[1])
 
 
 def check_greeter(root, profile):
@@ -1337,6 +1386,8 @@ def main():
         checks.append(('units', check_unit_modes(root)))
         checks.append(('fsck', check_fsck(root)))
         checks.append(('greeter', check_greeter(root, args.profile)))
+        if args.profile != 'minimal' and not args.system:
+            checks.append(('plymouth', check_plymouth_order(root)))
     if args.esp:
         checks.append(('boot', check_boot(args)))
     failures = [(name, problem) for name, problem in checks if problem]
