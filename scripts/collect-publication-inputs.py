@@ -4,6 +4,7 @@ import argparse
 from concurrent.futures import ThreadPoolExecutor
 import hashlib
 import json
+import os
 from pathlib import Path
 import re
 import shutil
@@ -45,6 +46,18 @@ PACKAGE = re.compile(r'[A-Za-z0-9_.+:~-]+\.pkg\.tar\.(xz|zst|gz)')
 
 def git(root, *args):
     return subprocess.check_output(['git', '-C', str(root), *args], text=True).strip()
+
+
+def unchanged_recipes(root, commit):
+    """Compare all recipe tree IDs in two Git calls, including nested files and modes."""
+    def entries(ref):
+        listing = subprocess.check_output(
+            ['git', '-C', str(root), 'ls-tree', '-d', '-z', ref, '--', 'packages/'])
+        return set(listing.split(b'\0'))
+
+    # Intersect complete records so both the directory name and object ID must match.
+    return {os.fsdecode(row.split(b'\t', 1)[1]).removeprefix('packages/')
+            for row in entries(commit) & entries('HEAD') if row}
 
 
 def eligible_recipes(root, metadata, repository, allow_tooling_drift=False):
@@ -95,6 +108,7 @@ def eligible_recipes(root, metadata, repository, allow_tooling_drift=False):
             }
     previous = json.loads(git(root, 'show', f'{commit}:sources.json'))
     current = json.loads((root / 'sources.json').read_text())
+    unchanged = unchanged_recipes(root, commit)
     result = set()
     for recipe in (root / 'packages').glob('*/PKGBUILD'):
         name = recipe.parent.name
@@ -116,12 +130,7 @@ def eligible_recipes(root, metadata, repository, allow_tooling_drift=False):
                 continue
         key = {'linux-aurora': 'kernel-aurora', 'alsa-utils-aurora': 'alsa-utils',
                'aurora-flatpak-gl': 'mesa-aurora', 'aurora-flatpak-gl-x86_64': 'mesa-aurora'}.get(name, name)
-        if subprocess.run(['git', '-C', str(root), 'cat-file', '-e', f'{commit}:packages/{name}'],
-                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode:
-            continue
-        if (git(root, 'rev-parse', f'{commit}:packages/{name}')
-                == git(root, 'rev-parse', f'HEAD:packages/{name}')
-                and previous.get(key) == current.get(key)):
+        if name in unchanged and previous.get(key) == current.get(key):
             result.add('alarm-' + name)
     return result
 
