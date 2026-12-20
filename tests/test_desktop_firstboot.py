@@ -82,11 +82,33 @@ snapshot=$2
         self.assertLess(hook, initramfs)
         self.assertIn('if [[ $profile != arch-minimal ]]; then\n  # The splash theme', BUILD_IMAGE)
 
-    def test_desktop_initramfs_compression(self):
+    def test_aurora_boot_initramfs_compression(self):
         common = ROOT/'packages/aurora-boot/90-aurora.conf'
-        dropin = heredoc('etc/mkinitcpio.conf.d/95-aurora-plymouth.conf')
-        show = 'source "$1"; eval "$2"; printf "%s\\n" "$COMPRESSION" "${COMPRESSION_OPTIONS[@]}"'
-        self.assertEqual(bash(show, str(common), dropin).splitlines(), ['zstd', '-12', '-T2'])
+        show = 'source "$1"; printf "%s\\n" "$COMPRESSION" "${COMPRESSION_OPTIONS[@]}"'
+        self.assertEqual(bash(show, str(common)).splitlines(), ['zstd', '-12', '-T2'])
+
+    def test_all_images_override_older_aurora_boot_compression(self):
+        # Run the builder's drop-in setup, then read the files in mkinitcpio order.
+        start = BUILD_IMAGE.index('\nfi\n', BUILD_IMAGE.index('plymouth-quit.service.d/aurora-firstboot.conf')) + 4
+        end = BUILD_IMAGE.index('root_uuid=$(blkid', start)
+        self.assertLess(end, BUILD_IMAGE.index('chroot "$mountroot" mkinitcpio -P'))
+        setup = """
+set -euo pipefail
+profile=$1
+mountroot=$2
+chroot() { [[ $* == "$mountroot plymouth-set-default-theme aurora" ]]; }
+""" + BUILD_IMAGE[start:end] + """
+for conf in "$mountroot"/etc/mkinitcpio.conf.d/*.conf; do source "$conf"; done
+printf '%s\\n' "$COMPRESSION" "${COMPRESSION_OPTIONS[@]}"
+"""
+        for profile in PROFILES:
+            with self.subTest(profile=profile), tempfile.TemporaryDirectory() as mountroot:
+                configs = Path(mountroot, 'etc/mkinitcpio.conf.d')
+                configs.mkdir(parents=True)
+                (configs/'90-aurora.conf').write_text(
+                    'HOOKS=(base systemd block)\nCOMPRESSION=zstd\nCOMPRESSION_OPTIONS=(-1 -T0)\n')
+                self.assertEqual(bash(setup, profile, mountroot).splitlines(), ['zstd', '-12', '-T2'])
+                self.assertEqual((configs/'95-aurora-plymouth.conf').exists(), profile != 'arch-minimal')
 
     def test_plymouth_follows_systemd_and_keeps_the_aurora_hook_order(self):
         common = ROOT/'packages/aurora-boot/90-aurora.conf'
