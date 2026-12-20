@@ -107,6 +107,34 @@ class AlarmAutoChainTests(unittest.TestCase):
         self.assertIn("vars.AUTO_BUILD_IMAGES == 'true'", payload['jobs']['resolve']['if'])
         self.assertIn("github.event.workflow_run.head_branch == 'main'", payload['jobs']['resolve']['if'])
 
+    def test_resolve_nightly_builds_variants_without_a_payload_since_the_newest_snapshot(self):
+        releases = [
+            {'tag_name': 'testing-20261220.1', 'published_at': '2026-12-20T02:00:20Z'},
+            {'tag_name': 'testing-20261219.9', 'published_at': '2026-12-19T23:17:29Z'},
+            {'tag_name': 'testing-20261221.1', 'published_at': '2026-12-21T01:00:00Z', 'draft': True},
+            {'tag_name': 'payload-arch-kde-50568051113', 'published_at': '2026-12-20T02:12:00Z'},
+            {'tag_name': 'payload-arch-gnome-50554945805', 'published_at': '2026-12-19T23:57:08Z'},
+        ]
+        result = resolver.resolve_nightly(releases)
+        self.assertTrue(result['should_build'])
+        self.assertEqual(result['release_tag'], 'testing-20261220.1')
+        self.assertEqual(result['profiles'], ['arch-gnome', 'arch-minimal'])
+
+    def test_resolve_nightly_skips_when_every_variant_is_current_or_no_snapshot(self):
+        releases = [{'tag_name': 'testing-20261220.1', 'published_at': '2026-12-20T02:00:20Z'}] + [
+            {'tag_name': f'payload-{p}-1', 'published_at': '2026-12-20T03:00:00Z'} for p in resolver.PROFILES]
+        self.assertFalse(resolver.resolve_nightly(releases)['should_build'])
+        self.assertFalse(resolver.resolve_nightly([])['should_build'])
+
+    def test_nightly_schedule_builds_and_publishes_without_the_opt_in_var(self):
+        images = yaml.load((WORKFLOWS / 'images.yml').read_text(), Loader=yaml.BaseLoader)
+        self.assertEqual(len(images['on']['schedule']), 1)
+        self.assertIn("github.event_name == 'schedule' && github.ref == 'refs/heads/main'",
+                      images['jobs']['resolve']['if'])
+        self.assertIn('resolve-chained-run.py nightly', (WORKFLOWS / 'images.yml').read_text())
+        payload = yaml.load((WORKFLOWS / 'publish-payload.yml').read_text(), Loader=yaml.BaseLoader)
+        self.assertIn("github.event.workflow_run.event == 'schedule'", payload['jobs']['resolve']['if'])
+
     def test_resolve_images_handles_more_than_30_jobs(self):
         sha = '94798f987720c1341f0b800dff6057c0de3f643e'
         jobs = [{'name': f'build-pkg-{i}', 'conclusion': 'success'} for i in range(45)]
