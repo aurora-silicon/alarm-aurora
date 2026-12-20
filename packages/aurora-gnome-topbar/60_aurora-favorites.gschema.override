@@ -1,0 +1,5 @@
+# GNOME's default dash favourites with Aurora's Firefox in Epiphany's place:
+# Aurora images ship Firefox (with Apple silicon hardware video) as the
+# browser instead of Epiphany. Every other entry is GNOME's stock default.
+[org.gnome.shell]
+favorite-apps=['firefox.desktop', 'org.gnome.Calendar.desktop', 'org.gnome.Nautilus.desktop', 'org.gnome.Software.desktop', 'org.gnome.TextEditor.desktop', 'org.gnome.Calculator.desktop']

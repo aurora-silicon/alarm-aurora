@@ -122,7 +122,7 @@ case $profile in
   arch-kde) packages+=(kwin-aurora iio-sensor-proxy-aurora plasma-meta plasma-workspace-wallpapers kinfocenter plasma-login-manager konsole dolphin plasma-nm firefox xdg-desktop-portal-kde plasma-setup plymouth plymouth-theme-aurora gamemode aurora-gamemode aurora-camera-denoise-framing);;
   # Nautilus media properties use GStreamer. Firefox pulls in FFmpeg, but
   # pacman does not install the plugin that exposes its H.264 decoder.
-  arch-gnome) packages+=(mutter-aurora gnome-settings-daemon-aurora iio-sensor-proxy-aurora gnome-shell-aurora aurora-gnome-topbar gnome-extensions-app gdm gnome-control-center-aurora fwupd nautilus gnome-terminal gnome-keyring gvfs firefox gst-libav xdg-desktop-portal-gnome gnome-initial-setup gnome-backgrounds plymouth plymouth-theme-aurora gamemode aurora-gamemode aurora-camera-denoise-framing);;
+  arch-gnome) packages+=(mutter-aurora gnome-settings-daemon-aurora iio-sensor-proxy-aurora gnome-shell-aurora aurora-gnome-topbar gnome-extensions-app gdm gnome-control-center-aurora fwupd nautilus gnome-console gnome-keyring gvfs firefox gst-libav xdg-desktop-portal-gnome gnome-initial-setup gnome-backgrounds plymouth plymouth-theme-aurora gamemode aurora-gamemode aurora-camera-denoise-framing);;
 esac
 # GitHub release downloads sometimes stall, so only downloads are tried
 # again (finished packages stay cached). The package set is resolved once
@@ -156,6 +156,23 @@ if [[ $profile != arch-minimal ]]; then
   if grep -Fxq xorg-xwayland-aurora <<< "$aurora_packages"; then
     packages+=(aurora/xorg-xwayland-aurora)
   fi
+fi
+# GNOME carries the stock Arch desktop: archinstall's GNOME profile installs
+# the whole gnome group and gnome-tweaks. Aurora's forks stand in for the
+# group's gnome-shell, gnome-control-center and gnome-settings-daemon, and
+# Aurora's Firefox (V4L2 video) is the browser, so the group's Epiphany stays
+# out (aurora-gnome-topbar pins Firefox in the dash in its place). The group
+# is read from the synced database, so it follows the stock edition.
+if [[ $profile == arch-gnome ]]; then
+  mapfile -t gnome_group < <(chroot "$mountroot" pacman -Sgq gnome)
+  (( ${#gnome_group[@]} > 20 ))
+  for package in "${gnome_group[@]}"; do
+    case $package in
+      gnome-shell|gnome-control-center|gnome-settings-daemon|mutter|epiphany) ;;
+      *) packages+=("$package") ;;
+    esac
+  done
+  packages+=(gnome-tweaks)
 fi
 chroot "$mountroot" pacman -Sup --noconfirm --needed "${packages[@]}" >/dev/null
 attempt=1

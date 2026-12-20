@@ -9,6 +9,16 @@ import unittest
 ROOT = Path(__file__).resolve().parents[1]
 BUILD_IMAGE = (ROOT/'scripts/build-image').read_text()
 PROFILES = ('arch-kde', 'arch-gnome', 'arch-minimal')
+# ALARM's gnome group in extra.db on 2026-12-21 (pacman -Sgq gnome).
+GNOME_GROUP = '''baobab decibels epiphany gdm gnome-backgrounds gnome-books gnome-boxes gnome-calculator gnome-calendar
+gnome-characters gnome-clocks gnome-color-manager gnome-connections gnome-console gnome-contacts
+gnome-control-center gnome-disk-utility gnome-font-viewer gnome-getting-started-docs gnome-keyring gnome-logs
+gnome-maps gnome-menus gnome-music gnome-remote-desktop gnome-session gnome-settings-daemon gnome-shell
+gnome-software gnome-system-monitor gnome-text-editor gnome-themes-standard gnome-tour gnome-user-docs
+gnome-user-share gnome-weather grilo-plugins gst-thumbnailers gvfs gvfs-afc gvfs-dnssd gvfs-goa gvfs-gphoto2
+gvfs-mtp gvfs-nfs gvfs-onedrive gvfs-smb gvfs-wsdd loupe malcontent nautilus orca papers rygel showtime
+simple-scan snapshot sushi tecla vino xdg-desktop-portal-gnome xdg-user-dirs-gtk yelp'''.split()
+GNOME_REPLACED = ('gnome-shell', 'gnome-control-center', 'gnome-settings-daemon', 'mutter', 'epiphany')
 
 
 def heredoc(path):
@@ -23,8 +33,8 @@ def profile_packages(profile):
 
 
 def bash(script, *args):
-    return subprocess.run(['bash', '-c', script, 'test', *args], check=True, text=True,
-                          capture_output=True, env={**os.environ, 'LC_ALL': 'C.UTF-8'}).stdout
+    return subprocess.run(['bash', '-c', script, 'test', *args], check=True, text=True, capture_output=True,
+                          env={**os.environ, 'LC_ALL': 'C.UTF-8', 'GNOME_GROUP': ' '.join(GNOME_GROUP)}).stdout
 
 
 class DesktopFirstBootTests(unittest.TestCase):
@@ -63,16 +73,60 @@ profile=$1
 mountroot=/fixture
 packages=(base)
 chroot() {
-    [[ $* == "/fixture pacman -Slq aurora" ]] || return 2
-    printf '%s\\n' "$snapshot"
+    case $* in
+        "/fixture pacman -Slq aurora") printf '%s\\n' "$snapshot" ;;
+        "/fixture pacman -Sgq gnome") printf '%s\\n' $GNOME_GROUP ;;
+        *) return 2 ;;
+    esac
 }
 snapshot=$2
 ''' + BUILD_IMAGE[start:end] + 'printf "%s\\n" "${packages[@]}"'
+        gnome = [p for p in GNOME_GROUP if p not in GNOME_REPLACED] + ['gnome-tweaks']
         for profile in PROFILES:
             with self.subTest(profile=profile):
-                self.assertEqual(bash(selector, profile, 'xorg-xwayland-aurora-debug').split(), ['base'])
+                extra = gnome if profile == 'arch-gnome' else []
+                self.assertEqual(bash(selector, profile, 'xorg-xwayland-aurora-debug').split(), ['base'] + extra)
                 expected = ['base'] if profile == 'arch-minimal' else ['base', 'aurora/xorg-xwayland-aurora']
-                self.assertEqual(bash(selector, profile, 'aura\nxorg-xwayland-aurora\nzlib').split(), expected)
+                self.assertEqual(bash(selector, profile, 'aura\nxorg-xwayland-aurora\nzlib').split(), expected + extra)
+
+    def test_gnome_installs_the_stock_gnome_group(self):
+        # archinstall's GNOME profile installs the gnome group and gnome-tweaks.
+        # Aurora's forks replace the group's shell, Settings and settings daemon,
+        # and Aurora's Firefox replaces Epiphany; everything else is stock.
+        block = BUILD_IMAGE[BUILD_IMAGE.index('if [[ $profile == arch-gnome ]]; then\n  mapfile -t gnome_group'):]
+        block = block[:block.index('\nfi\n') + 4]
+        script = 'set -euo pipefail\nprofile=$1\nmountroot=/fixture\npackages=()\nchroot() { printf "%s\\n" $GNOME_GROUP; }\n' + block + 'printf "%s\\n" "${packages[@]}"'
+        got = bash(script, 'arch-gnome').split()
+        self.assertEqual(got, [p for p in GNOME_GROUP if p not in GNOME_REPLACED] + ['gnome-tweaks'])
+        for name in ('gnome-software', 'gnome-text-editor', 'gnome-calculator', 'loupe', 'papers', 'gnome-console',
+                     'gnome-system-monitor', 'gnome-disk-utility', 'gvfs-mtp', 'gnome-calendar'):
+            self.assertIn(name, got)
+        self.assertFalse(set(GNOME_REPLACED) & set(got))
+        self.assertEqual(bash(script, 'arch-kde').split(), [])
+        # A broken or empty group fails the build instead of shipping a bare desktop.
+        with self.assertRaises(subprocess.CalledProcessError):
+            subprocess.run(['bash', '-c', script, 'test', 'arch-gnome'], check=True, capture_output=True,
+                           env={**os.environ, 'GNOME_GROUP': 'baobab nautilus'})
+        # One terminal, as stock GNOME: Console, not gnome-terminal beside it.
+        self.assertNotIn('gnome-terminal', profile_packages('arch-gnome'))
+        self.assertIn('gnome-console', profile_packages('arch-gnome'))
+
+    def test_gnome_dash_pins_installed_apps_with_firefox(self):
+        override = (ROOT/'packages/aurora-gnome-topbar/60_aurora-favorites.gschema.override').read_text()
+        favorites = re.search(r"(?m)^favorite-apps=\[(.*)\]$", override).group(1)
+        apps = re.findall(r"'([^']+)'", favorites)
+        self.assertEqual(apps[0], 'firefox.desktop')
+        self.assertNotIn('org.gnome.Epiphany.desktop', apps)
+        desktop_ids = {'firefox': 'firefox.desktop', 'gnome-calendar': 'org.gnome.Calendar.desktop',
+                       'nautilus': 'org.gnome.Nautilus.desktop', 'gnome-software': 'org.gnome.Software.desktop',
+                       'gnome-text-editor': 'org.gnome.TextEditor.desktop',
+                       'gnome-calculator': 'org.gnome.Calculator.desktop'}
+        installed = set(profile_packages('arch-gnome')) | (set(GNOME_GROUP) - set(GNOME_REPLACED))
+        for app in apps:
+            self.assertIn(app, desktop_ids.values(), app)
+            self.assertIn(next(p for p, d in desktop_ids.items() if d == app), installed, app)
+        pkgbuild = (ROOT/'packages/aurora-gnome-topbar/PKGBUILD').read_text()
+        self.assertIn('/usr/share/glib-2.0/schemas/60_aurora-favorites.gschema.override', pkgbuild)
 
     def test_splash_and_hook_are_configured_before_the_initramfs(self):
         initramfs = BUILD_IMAGE.index('chroot "$mountroot" mkinitcpio -P')
