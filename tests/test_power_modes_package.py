@@ -49,8 +49,8 @@ class PowerModesPackageTests(unittest.TestCase):
                 self.assertIn(f'  install={name}.install\n', body(name))
                 post = functions((PACKAGE / f'{name}.install').read_text())['post_install']
                 line = next(l for l in post.splitlines() if 'preset' in l)
-                self.assertEqual(line, '  systemctl --preset-mode=enable-only preset ' + ' '.join(preset(name))
-                                 + ' >/dev/null 2>&1 || :')
+                self.assertEqual(line.split(' >')[0], '  systemctl --preset-mode=enable-only preset ' +
+                                 ' '.join(preset(name)))
         self.assertNotIn('install=', body('aurora-gamemode'))
 
     def test_every_enabled_unit_is_disabled_on_removal(self):
@@ -65,24 +65,11 @@ class PowerModesPackageTests(unittest.TestCase):
         self.assertNotIn('systemctl', upgrade)
         self.assertNotIn('restart', (PACKAGE / 'aurora-firstboot.install').read_text().replace('restarts', ''))
 
-    def test_upgrade_presets_power_modes_once_and_only_beside_an_enabled_budget(self):
-        # The same logic as Fedora's %post for aurora-power-budget 0.1.13-7.
-        upgrade = functions(self.script)['post_upgrade']
-        code = '\n'.join(l for l in upgrade.splitlines() if not l.lstrip().startswith('#'))
-        self.assertEqual(code, f"""  if [ ! -e {MARKER} ] &&
-     systemctl -q is-enabled aurora-power-budget.service 2>/dev/null; then
-    systemctl --preset-mode=enable-only preset aurora-power-modes.service >/dev/null 2>&1 || :
-  fi
-  mkdir -p /var/lib/aurora && touch {MARKER} || :
-  systemctl try-restart aurora-power-budget.service aurora-power-modes.service >/dev/null 2>&1 || :""")
-        self.assertIn(f'touch {MARKER}', functions(self.script)['post_install'])
-        self.assertIn(f'rm -f {MARKER}', functions(self.script)['pre_remove'])
-
     @unittest.skipUnless(shutil.which('sh'), 'needs sh')
-    def test_scriptlets_run_as_fedora_post_does(self):
+    def test_presets_follow_budget_state_and_marker(self):
         # Run the functions with systemctl, mkdir, touch and rm kept inside a
         # scratch root: which units each transaction presets.
-        def run(function, *, marker, budget_enabled):
+        def run(function, *, marker, budget):
             with tempfile.TemporaryDirectory() as tmp:
                 root = Path(tmp)
                 if marker:
@@ -91,24 +78,73 @@ class PowerModesPackageTests(unittest.TestCase):
                 script = self.script.replace('/var/lib/aurora', f'{root}/var/lib/aurora')
                 stub = f"""systemctl() {{
   case "$*" in
-    *is-enabled*) return {0 if budget_enabled else 1};;
+    *is-enabled*) echo {budget}; return {0 if budget == 'enabled' else 1};;
     *) printf '%s\\n' "$*" >> {root}/calls;;
   esac
 }}
 """
                 subprocess.run(['sh', '-euc', stub + script + f'\n{function} 0.1.13-7 0.1.13-6\n'], check=True)
                 calls = (root / 'calls').read_text().splitlines() if (root / 'calls').exists() else []
+                if function == 'post_upgrade':
+                    self.assertIn('try-restart aurora-power-budget.service aurora-power-modes.service', calls)
                 return [c for c in calls if ' preset ' in f' {c} '], (root / MARKER[1:]).exists()
 
         both = '--preset-mode=enable-only preset aurora-power-budget.service aurora-power-modes.service'
         modes = '--preset-mode=enable-only preset aurora-power-modes.service'
-        self.assertEqual(run('post_install', marker=False, budget_enabled=False), ([both], True))
-        self.assertEqual(run('post_upgrade', marker=False, budget_enabled=True), ([modes], True))
+        self.assertEqual(run('post_install', marker=False, budget='disabled'), ([both], True))
+        self.assertEqual(run('post_upgrade', marker=False, budget='enabled'), ([modes], True))
         # The administrator disabled aurora-power-budget: the new unit stays off, for good.
-        self.assertEqual(run('post_upgrade', marker=False, budget_enabled=False), ([], True))
+        self.assertEqual(run('post_upgrade', marker=False, budget='disabled'), ([], True))
+        self.assertEqual(run('post_upgrade', marker=False, budget='masked'), ([], True))
+        # Failure to query the unit is not an administrator opt-out.
+        self.assertEqual(run('post_upgrade', marker=False, budget='not-found'), ([], False))
         # A later upgrade never presets again.
-        self.assertEqual(run('post_upgrade', marker=True, budget_enabled=True), ([], True))
-        self.assertEqual(run('pre_remove', marker=True, budget_enabled=True), ([], False))
+        self.assertEqual(run('post_upgrade', marker=True, budget='enabled'), ([], True))
+        self.assertEqual(run('pre_remove', marker=True, budget='enabled'), ([], False))
+
+    @unittest.skipUnless(shutil.which('systemctl'), 'needs systemctl --root')
+    def test_failed_preset_is_retried_on_upgrade(self):
+        for transaction in ('post_install', 'post_upgrade'):
+            with self.subTest(transaction=transaction), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                units = root / 'usr/lib/systemd/system'
+                units.mkdir(parents=True)
+                presets = root / 'usr/lib/systemd/system-preset'
+                presets.mkdir()
+                names = preset('aurora-power-budget')
+                (presets / '90-aurora-power-budget.preset').write_text(
+                    ''.join(f'enable {name}\n' for name in names))
+                for name in names:
+                    (units / name).write_text('[Service]\nExecStart=/bin/true\n'
+                                              '[Install]\nWantedBy=multi-user.target\n')
+                wants = root / 'etc/systemd/system/multi-user.target.wants'
+                wants.mkdir(parents=True)
+                (wants / names[0]).symlink_to('/usr/lib/systemd/system/' + names[0])
+                modes = wants / names[1]
+                marker = root / MARKER[1:]
+                script = self.script.replace('/var/lib/aurora', '"$root"/var/lib/aurora')
+
+                def run(action):
+                    wrapper = """root=$1
+systemctl() {
+  if [ "$1" = try-restart ]; then return 0; fi
+  command systemctl --root="$root" "$@"
+}
+"""
+                    subprocess.run(['sh', '-euc', wrapper + script + '\n' + action, 'test', tmp], check=True)
+
+                # A file at the destination blocks systemd's enable symlink.
+                modes.touch()
+                run(transaction)
+                self.assertFalse(marker.exists())
+                modes.unlink()
+                run('post_upgrade')
+                self.assertTrue(modes.is_symlink())
+                self.assertTrue(marker.exists())
+                # A subsequent administrator disable must stick.
+                modes.unlink()
+                run('post_upgrade')
+                self.assertFalse(modes.is_symlink())
 
     def test_scriptlets_are_valid_sh(self):
         for path in sorted(PACKAGE.glob('*.install')):
