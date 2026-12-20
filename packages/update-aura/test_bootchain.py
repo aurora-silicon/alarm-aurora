@@ -477,14 +477,41 @@ class BootchainTests(unittest.TestCase):
             self.apply()
         self.unchanged()
 
-    def test_rescue_copy_uses_original_tree_but_unknown_rescue_refuses(self):
+    def test_rescue_copy_uses_original_tree_and_unknown_rescue_uses_generation(self):
         self.kernel('7.3')
         self.put('/usr/lib/modules/0-rescue-test/dtb-abi', b'1\n')
         rescue = self.put('/boot/vmlinuz-0-rescue-test', b'7.3')
         self.apply()
+        # dracut's rescue copy outlives the kernel it copied.
         rescue.write_bytes(b'unknown old kernel')
-        with self.assertRaisesRegex(bootchain.Refused, 'no provable DTB source'):
+        with contextlib.redirect_stderr(io.StringIO()) as err:
             self.apply()
+        self.assertIn('rescue kernel 0-rescue-test matches no installed kernel', err.getvalue())
+        self.assertEqual(os.readlink(self.link), 'dtb-7.3')
+
+    def test_stale_rescue_cannot_supply_custom_dtbs(self):
+        self.kernel('7.3')
+        self.put('/boot/vmlinuz-0-rescue-test', b'unknown old kernel')
+        self.put('/custom/apple/t8112-j413.dtb', self.dtb('j413', 2))
+        self.env['DTBS'] = '/custom'
+        with self.assertRaisesRegex(bootchain.Refused, 'no installed DT ABI source'):
+            self.apply()
+        self.unchanged()
+
+    def test_invalid_rescue_generation_still_refuses(self):
+        self.kernel('7.3')
+        self.put('/boot/vmlinuz-0-rescue-test', b'unknown old kernel')
+        self.put('/usr/lib/modules/0-rescue-test/dtb-abi', b'bad')
+        with self.assertRaisesRegex(bootchain.Refused, 'invalid DT ABI generation'):
+            self.apply()
+        self.unchanged()
+
+    def test_unknown_rescue_still_refuses_a_later_generation(self):
+        self.kernel('7.3', generation=2)
+        self.put('/boot/vmlinuz-0-rescue-test', b'unknown old kernel')
+        with self.assertRaisesRegex(bootchain.Refused, r'0-rescue-test \(generation 1\)'):
+            self.apply()
+        self.unchanged()
 
     def test_remove_last_kernel_preserves_stage2(self):
         self.kernel('7.3')
@@ -4387,6 +4414,46 @@ class SepIdentityMirrorGuardTests(unittest.TestCase):
             with self.assertRaisesRegex(bootchain.Refused, 'no SEP diag/os_identity'):
                 self.apply()
         self.assertFalse(self.marker.exists())
+
+    def retry(self):
+        bootchain.Update(self.root, self.env).retry_trial()
+
+    def test_retry_rechecks_a_live_pin_without_sep_diag(self):
+        # Armed while no pin was live; the pin appears before the retry.
+        self.trial_setup()
+        with self.mock_modprobe(b''):
+            self.apply()
+        self.marker.write_bytes(b'spent\nm1n1/boot.bin.next\n')
+        self.live_cmdline()
+        with self.mock_modprobe(self.MODPROBE_OK):
+            with self.assertRaisesRegex(bootchain.Refused, 'no SEP diag/os_identity'):
+                self.retry()
+        self.assertEqual(self.marker.read_bytes(), b'spent\nm1n1/boot.bin.next\n')
+        self.assertEqual(self.target.read_bytes(), b'GOOD-STAGE2')
+
+    def test_retry_rechecks_a_mirror_removed_since_arming(self):
+        self.trial_setup()
+        self.sep_diag('explicit')
+        mirror = self.put('/esp/aurora/sep-os-identity', self.WANT)
+        with self.mock_modprobe(self.MODPROBE_OK):
+            self.apply()
+        self.marker.write_bytes(b'spent\nm1n1/boot.bin.next\n')
+        mirror.unlink()
+        self.write_helper('import sys\nsys.exit(0)\n')
+        with self.mock_modprobe(self.MODPROBE_OK):
+            with self.assertRaisesRegex(bootchain.Refused, 'missing on the Stage 1 ESP'):
+                self.retry()
+        self.assertEqual(self.marker.read_bytes(), b'spent\nm1n1/boot.bin.next\n')
+
+    def test_retry_with_a_valid_mirror_rearms(self):
+        self.trial_setup()
+        self.sep_diag('explicit')
+        self.put('/esp/aurora/sep-os-identity', self.WANT)
+        with self.mock_modprobe(self.MODPROBE_OK):
+            self.apply()
+            self.marker.write_bytes(b'spent\nm1n1/boot.bin.next\n')
+            self.retry()
+        self.assertEqual(self.marker.read_bytes(), b'armed\nm1n1/boot.bin.next\n')
 
     def test_offline_image_assembly_env_skips_live_pin_check(self):
         self.trial_setup()

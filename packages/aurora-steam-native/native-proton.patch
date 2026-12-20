@@ -1,7 +1,7 @@
 From: Aurora maintainers
 Subject: [PATCH] Native Proton discovery, public launcher and available Stats
 
-Upstream: aurora-steam-native c06f610. License: MIT.
+Upstream: aurora-steam-native 048670c2. License: MIT.
 
 --- a/bin/aurora-play
 +++ b/bin/aurora-play
@@ -150,7 +150,7 @@ Upstream: aurora-steam-native c06f610. License: MIT.
          except OSError as e:
 --- a/install-steam-arm64.py
 +++ b/install-steam-arm64.py
-@@ -326,6 +326,10 @@
+@@ -337,6 +337,10 @@
          link_alias(steam_dir / alias, root)
      # Steam looks for its launch wrapper through ~/.steam/sdkarm64.
      link_alias(steam_dir / 'sdkarm64', root / 'linuxarm64')

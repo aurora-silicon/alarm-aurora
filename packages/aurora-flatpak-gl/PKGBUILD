@@ -1,7 +1,7 @@
 pkgname=aurora-flatpak-gl
 epoch=1
 pkgver=27.0.0_devel.202612200926.ff856dd1b10
-pkgrel=2
+pkgrel=3
 pkgdesc='Aurora Mesa Flatpak GL extension for Freedesktop 25.08 and 26.08 (aarch64; x86_64 apps under FEX with aurora-flatpak-gl-x86_64)'
 arch=('aarch64')
 url='https://github.com/aurora-silicon/alarm-aurora'
@@ -18,7 +18,7 @@ source=(aurora-flatpak-gl 60-aurora-flatpak-gl.conf aurora-flatpak-gl.sh
         user-gl.py aurora-flatpak-gl-user.service
         70-aurora-flatpak-gl-x86_64.hook aurora-flatpak-x86-exports aurora-flatpak-x86-exports.path
         aurora-flatpak-x86-exports.service 61-aurora-flatpak-x86-exports zz-aurora-flatpak-x86-exports.sh)
-sha256sums=('2edcbcbc7f17bcafb04c554333ead98531bb76ed1994d5d35f7d1df89f0d010a'
+sha256sums=('6f27d31f1705f2d7e9707e1cf364122cdfa599e7d38507471fd04fb6d2276a98'
             '32cf9c71aef5f13664369f299a2872835302410fd1a03ddca2a13a87879357b3'
             'e193fb70d360d81729615a18e9eb08dd715839f78767d82fde218727b1ca49f2'
             '2536436f3dce9d1e42277432c6c55295d3dae7b28388f4a919824806044a220d'

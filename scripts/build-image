@@ -252,13 +252,19 @@ if [[ $profile == arch-kde ]]; then
   [[ -f $mountroot/usr/lib/systemd/system/plasmalogin.service.d/aurora-gpu-ready.conf ]]
   [[ -f $mountroot/usr/lib/systemd/system/plymouth-quit.service.d/aurora-firstboot.conf ]]
 fi
+# Keep every UKI below the installer's 64 MiB ESP file limit even when
+# the package snapshot still ships aurora-boot with zstd -1.
+install -d -m 0755 "$mountroot/etc/mkinitcpio.conf.d"
+cat > "$mountroot/etc/mkinitcpio.conf.d/91-aurora-compression.conf" <<'EOF'
+COMPRESSION=zstd
+COMPRESSION_OPTIONS=(-12 -T2)
+EOF
 if [[ $profile != arch-minimal ]]; then
   # The splash theme and hook are set before the initramfs is generated below.
   # The Aurora theme draws aura's logo where aura left it, with the spinner below.
   chroot "$mountroot" plymouth-set-default-theme aurora
   # Read after aurora-boot's 90-aurora.conf, whose hook order it extends, so
   # later changes to that order still reach installed desktops.
-  install -d -m 0755 "$mountroot/etc/mkinitcpio.conf.d"
   cat > "$mountroot/etc/mkinitcpio.conf.d/95-aurora-plymouth.conf" <<'EOF'
 # Aurora desktop images: Plymouth starts right after systemd, before
 # sd-encrypt; every other hook keeps the order from 90-aurora.conf.
@@ -270,9 +276,6 @@ for _aurora_hook in "${HOOKS[@]}"; do
 done
 HOOKS=("${_aurora_hooks[@]}")
 unset _aurora_hook _aurora_hooks
-# Keep the UKI with Plymouth below the installer's 64 MiB ESP file limit.
-COMPRESSION=zstd
-COMPRESSION_OPTIONS=(-12 -T2)
 EOF
 fi
 root_uuid=$(blkid -s UUID -o value "${loop}p3")

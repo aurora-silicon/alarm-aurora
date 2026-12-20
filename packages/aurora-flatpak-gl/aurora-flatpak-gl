@@ -185,7 +185,15 @@ install_ref() {
 # change (the package's pacman hook does).
 enable_x86() {
   local remotes=$1 branches=$2
-  if [ ! -x "$fex/FEX" ] || [ ! -f "$fex/GuestThunks/libVDSO-guest.so" ]; then
+  # The x86 runtime has no AArch64 loader or C library of its own.
+  local program
+  for program in FEX FEXServer ld-linux-aarch64.so.1; do
+    if [ ! -f "$fex/$program" ] || [ ! -x "$fex/$program" ]; then
+      echo "aurora-flatpak-gl: missing executable $fex/$program from fex-emu" >&2
+      return 1
+    fi
+  done
+  if [ ! -f "$fex/libc.so.6" ] || [ ! -f "$fex/GuestThunks/libVDSO-guest.so" ]; then
     echo "aurora-flatpak-gl: no complete FEX bundle at $fex; the x86_64 GL extension needs fex-emu" >&2
     return 1
   fi
@@ -204,7 +212,10 @@ enable_x86() {
     fi
     rm -rf "$work"
   done
-  flatpak build-update-repo "$x86_repo" || rc=1
+  # A previous export may still be in the repository. Never install that
+  # stale bundle after a failed FEX refresh.
+  [ "$rc" -eq 0 ] || return 1
+  flatpak build-update-repo "$x86_repo" || return 1
   add_remote "$x86_remote" "file://$x86_repo" "Aurora Mesa x86_64 (local)" "$remotes" || return 1
   for branch in $branches; do
     install_ref "$x86_remote" "runtime/$id/x86_64/$branch" || rc=1

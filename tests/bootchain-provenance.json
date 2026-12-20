@@ -1,11 +1,11 @@
 {
   "repository": "https://github.com/aurora-silicon/fedora-aurora",
-  "commit": "8159c8d97425129e7e3d1080bcb14a9bdd0d114d",
+  "commit": "106ff6b3f0c6858d0c41121f386788229f9e64b7",
   "source_directory": "packages/update-aura",
   "copy_directory": "packages/update-aura",
   "upstream_files_sha256": {
-    "bootchain.py": "214b78823e705befee44d10c4995e85f2be7535582ec2512be148ed662e48f27",
-    "test_bootchain.py": "5963c1fd7ebebd4c448e4da6db9301331bb084cbeace77ec380ad688f9629f9c"
+    "bootchain.py": "d301dcfebeea1e63eb3e5a4fb16fb7d84325e526694d2528c13313e51f262268",
+    "test_bootchain.py": "f9ca764a486a956228ea737960ec16b1c93f71263748cf688be3a66d98455815"
   },
-  "adaptations": "None in these files: change them in fedora-aurora first and copy them here. bootchain_arch.py gives them Arch's paths. Vendored from fedora-aurora 8159c8d97425 (branch vendor/alarm-debian-sep-pin-without-diag-750a1d93): the fedora-aurora#911 copy (750a1d93edcb) plus fedora-aurora fix/sep-pin-without-diag, which also refuses to arm or write a Stage 2 when the running kernel command line pins apple_sep.os_uuid_hi/lo but no SEP diag/os_identity exists (older kernel or SEP driver not loaded)."
+  "adaptations": "None in these files: change them in fedora-aurora first and copy them here. Arch-specific paths are handled in bootchain_arch.py. Vendored from fedora-aurora#1004 (106ff6b3f0c6, on fedora-aurora main ce8d9e2a, #999): refuses to arm, write or --retry rearm a Stage 2 when the running kernel command line pins apple_sep.os_uuid_hi/lo but no SEP diag/os_identity exists, and rechecks the identity mirror before --retry rearms a spent trial."
 }

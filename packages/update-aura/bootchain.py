@@ -1042,7 +1042,13 @@ class Update:
                 matches = [v for v, p in images.items() if not v.startswith('0-rescue-')
                            and p.is_file() and p.read_bytes() == image.read_bytes()]
                 if not matches:
-                    raise Refused(f'rescue kernel {version} has no provable DTB source')
+                    # dracut makes the rescue copy once and never refreshes it,
+                    # so its source kernel is soon removed. It has no tree to
+                    # match custom DTBs against, but the generation check below
+                    # still guards it (generation 1 without a dtb-abi marker).
+                    print(f'update-aura: rescue kernel {version} matches no installed kernel; '
+                          'checking it by DT ABI generation only', file=sys.stderr)
+                    continue
                 own = self.tree(self.dtb_dir(matches[0]))
             trees[version] = own
         generation = generations[selected]
@@ -1962,6 +1968,9 @@ class Update:
         if hold:
             raise Refused(hold)
         self.verify_stage2(payload, details['dtb_offset'])
+        # The mirror may have gone or gone stale, or a live pin may have lost
+        # its diag/os_identity, since this candidate was first armed.
+        self.verify_sep_identity_mirror(target)
         older = [version for version in self.kernel_images()
                  if self.generation(version) < details['generation']]
         if older:
