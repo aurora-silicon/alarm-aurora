@@ -16,7 +16,7 @@ _pkgname=kwin
 _tag=6.8.4
 pkgver=6.8.4.aurora1
 _dirver=$(echo $_tag | cut -d. -f1-3)
-pkgrel=4
+pkgrel=5
 pkgdesc='An easy to use, but flexible, Wayland compositor, with an ambient white point'
 arch=(aarch64)
 url='https://kde.org/plasma-desktop/'
@@ -115,6 +115,7 @@ source=(
   0005-output-viewport.patch
   0006-output-boundary.patch
   0007-map-xf86info.patch
+  0008-drm-bound-presentation-repair.patch
 )
 sha256sums=('f5aab060c861f0961b747585da631d7bd781052d5096335af2afbec535daad2b'
             '82e522e47e8eb316a6a4c75c602c32226687678d21267889bf6066900022c8f2'
@@ -124,7 +125,8 @@ sha256sums=('f5aab060c861f0961b747585da631d7bd781052d5096335af2afbec535daad2b'
             '3d280af5f5cc48a940be0a7788382ff4aa48853838db42dd6a82273c28a5f53f'
             '535375c4b3bb7cefcac4698fe2329cb21bea87ee51be32d663bc24241853d644'
             '8c7551b917b6b76162251b267a6207da28a5fa2c03999a07b6934eabd64e8422'
-            '4e6bd45a87b1e155d9be5ff414269140cc3f59a14caadd907e0cc2ba7eefb7c7')
+            '4e6bd45a87b1e155d9be5ff414269140cc3f59a14caadd907e0cc2ba7eefb7c7'
+            '3662d3a8d4bf2191e7071c81d5c94fb9567dbda8e2f6fef40f123e78e0589d0f')
 prepare() {
   cd $_pkgname-$_tag
   patch -Np1 -i ../610e4f3b0fa4c97838f28c981321e8ec2068aef2.patch
@@ -135,6 +137,7 @@ prepare() {
   patch -Np1 -F0 -i ../0005-output-viewport.patch
   patch -Np1 -F0 -i ../0006-output-boundary.patch
   patch -Np1 -F0 -i ../0007-map-xf86info.patch
+  patch -Np1 -F0 -i ../0008-drm-bound-presentation-repair.patch
 }
 
 build() {
