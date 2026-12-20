@@ -1,6 +1,6 @@
 pkgname=aurora-cec
 pkgver=0.1.13
-pkgrel=3
+pkgrel=4
 pkgdesc='HDMI-CEC TV power, input switch, and volume control for the built-in HDMI port'
 arch=('any')
 license=('MIT')
@@ -9,9 +9,9 @@ depends=('bash' 'coreutils' 'gawk' 'grep' 'systemd' 'v4l-utils')
 makedepends=('make')
 checkdepends=('python')
 install=aurora-cec.install
-_commit=0d7bb188f8818ce4d53e786d2b58d196804aa431
+_commit=8f0cabe3247bfe3f106fc3404fcf783b8de7af51
 source=("$pkgname-$_commit.tar.gz::https://codeload.github.com/aurora-silicon/aurora-platform/tar.gz/$_commit")
-sha256sums=('160f2e40cd1229abc1d578e20166355aad3ff3ae298e57c0b2d11aa3973cc127')
+sha256sums=('bbc6a40419fe9f0fbb40c04e009025dee4789c488c6cbba8fd172562c943cca3')
 
 
 check() {
