@@ -149,12 +149,12 @@ dxil-spirv and dxbc-spirv (MIT). It also ships modified DXVK (Zlib) with
 libdisplay-info and dxbc-spirv (MIT).
 Its complete corresponding source is published next to the package as the
 release asset
-[`aurora-proton-11.9-10-source.tar`](https://github.com/aurora-silicon/alarm-aurora/releases/download/source-cache/aurora-proton-11.9-10-source.tar):
+[`aurora-proton-11.9-11-source.tar`](https://github.com/aurora-silicon/alarm-aurora/releases/download/source-cache/aurora-proton-11.9-11-source.tar):
 this recipe with every file it uses (`build-ntdll.sh`, `build-fex-wine.sh`,
 `verify-proton.py`, `arm64x.py`, `prepare-proton.py`, `wine-sve-guard.patch`,
 `wine-pulse-cap-8ch.patch`, the vendored `e813ca57` reversal) and the exact upstream inputs (Valve Wine 981e2f0b,
 GE-Proton11-9's source tree, Wine-Staging 6cc805ea, Vulkan-Docs v1.4.357
-`vk.xml`/`video.xml`, Aurora FEX d1e30b9a plus its ten pinned submodules, vkd3d-proton bfdb811c with
+`vk.xml`/`video.xml`, Aurora FEX 8b495979 plus its ten pinned submodules, vkd3d-proton bfdb811c with
 its pinned SPIRV-Headers, Vulkan-Headers, dxil-spirv and dxbc-spirv, DXVK
 71ec7b5b with its own header, libdisplay-info and dxbc-spirv pins, and the
 aurora-steam-native tree with Aurora's Wine and graphics patches and ARM64X cross

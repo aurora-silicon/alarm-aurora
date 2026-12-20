@@ -2,7 +2,7 @@
 # DXVK and vkd3d-proton built with Aurora's patches.
 pkgname=aurora-proton
 pkgver=11.9
-pkgrel=10
+pkgrel=11
 pkgdesc='Native ARM64 Proton SVE, audio, win32u Vulkan VR, FEX Wine, DXVK and Borealis vkd3d-proton fixes with verified first-launch GE preparation'
 arch=('aarch64')
 url='https://github.com/GloriousEggroll/proton-ge-custom'
@@ -22,8 +22,8 @@ _commit=01bfbf67b35418fdd705f2be09e0bfb43eece24b
 _geversion=11-9
 _wine_commit=981e2f0b9007fd70a6e0ed6119cb18f4164e26f9
 _staging_commit=6cc805ea57132eeaf44764e9213823c9b8d0d300
-_fex_commit=d1e30b9a90442f36cf687978000d1bd865f16bc5
-_fex_sha256=d6ee024122490beeb0eac263a5581b217be00dae71cd13341a680c15d60b4c5e
+_fex_commit=8b495979316d04e75e8879c54867dd29cb2424b9
+_fex_sha256=a7af025f87931bc9c04a4cb5238fcf264d4d52a9f2d884b9172e3671e85f2a72
 _llvm_mingw_ver=20261117
 _llvm_mingw_archive="llvm-mingw-${_llvm_mingw_ver}-ucrt-ubuntu-22.04-aarch64.tar.xz"
 _revision=Aurora-Proton${_geversion}-${pkgrel}.alarm
@@ -173,7 +173,7 @@ sha256sums=(
   '79254e425be89d23505b208568b29373cff22fb8c8cc8abe9b00b19f810fde55'
   '618d130c651d2c556c52e2ac8ef2f7215a50c3203f72cff17764553413ccd797'
   '3427e2a3e073f2ad811a22c44875a33cc73345e7d1cbd63bc1d83b0ea56ba0fb'
-  '1673c1b8f4a5f6954580bc9396f2e7e36fcad751fc7d401192de1265d66d2ca0'
+  '9dc060a357085933da23a91471788dc052d72fcd3f33c2bc5d867ff7cb160a15'
   'bf17023a1d537ba43f001db3bea578ea6c2912df85050055e2b04411b0520989'
   'aaf3f1026eba09ea96cb951c56d559b4a096745fae8f4e6fd847e4e1c38cccd9'
   '39aa347e6164a272d64951c181152ac12b5f48d9541f4ec94f89162b75656d33'
