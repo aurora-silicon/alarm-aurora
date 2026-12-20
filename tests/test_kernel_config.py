@@ -51,6 +51,11 @@ class KernelConfigTests(unittest.TestCase):
         self.assertEqual(config.get('CONFIG_BPF_JIT'), 'y')
         self.assertIn("grep -qx 'CONFIG_SCHED_CLASS_EXT=y' build/base/.config", (KERNEL / 'PKGBUILD').read_text())
 
+    def test_drm_aurora_coexists_with_drm_asahi(self):
+        config = values(KERNEL / 'config')
+        self.assertEqual(config.get('CONFIG_DRM_AURORA'), 'm')
+        self.assertEqual(config.get('CONFIG_DRM_ASAHI'), 'm')
+
     def test_attestation_and_secure_uki_require_builtins(self):
         recipe = KERNEL / 'PKGBUILD'
         self.assertIn('_check_attestation_config build/base/.config || return 1', recipe.read_text())
