@@ -47,6 +47,12 @@ class DesktopFirstBootTests(unittest.TestCase):
         self.assertRegex(BUILD_IMAGE, r'(?m)^  arch-kde\) chroot "\$mountroot" systemctl enable plasmalogin\.service plasma-setup\.service;')
         self.assertNotRegex(BUILD_IMAGE, r'(?m)^  arch-gnome\).*plasma-setup')
 
+    def test_gnome_installs_the_gstreamer_ffmpeg_decoder(self):
+        self.assertIn('gst-libav', profile_packages('arch-gnome'))
+        self.assertNotIn('gst-libav', profile_packages('arch-kde'))
+        base = re.search(r'(?ms)^packages=\((.*?)\)\n', BUILD_IMAGE).group(1).split()
+        self.assertNotIn('gst-libav', base + profile_packages('arch-minimal'))
+
     def test_desktop_selects_aurora_xwayland_when_in_the_snapshot(self):
         # Exercise the selection between repository sync and the first transaction.
         start = BUILD_IMAGE.index('\nPY\nfi\n', BUILD_IMAGE.index('pacman -Sy;')) + len('\nPY\nfi\n')
