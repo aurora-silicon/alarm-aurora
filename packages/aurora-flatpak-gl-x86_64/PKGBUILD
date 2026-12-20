@@ -5,7 +5,7 @@
 pkgname=aurora-flatpak-gl-x86_64
 epoch=1
 pkgver=27.0.0_devel.202612200926.ff856dd1b10
-pkgrel=3
+pkgrel=4
 pkgdesc='Aurora Mesa x86_64 Flatpak GL extension for Freedesktop 25.08 and 26.08, for apps under FEX'
 arch=('any')
 url='https://github.com/aurora-silicon/alarm-aurora'
@@ -43,7 +43,10 @@ build() {
 package() {
   # The native package owns the exporter and pacman hook. Keep these host
   # dependencies out of the x86_64 builder's makepkg --syncdeps step.
-  depends=('fex-emu>=2610.r202612142217.5c4878c2822-2' 'aurora-flatpak-gl' 'aurora-userpages')
+  # This is the first Mesa update after the host dropped its exact x86_64 dependency.
+  depends=('fex-emu>=2610.r202612142217.5c4878c2822-2'
+           'aurora-flatpak-gl>=1:27.0.0_devel.202612160211.76276c815f2-1'
+           'aurora-userpages')
   local branch tree
   for branch in 25.08 26.08; do
     tree="$pkgdir/usr/share/aurora-flatpak-gl/x86_64/$branch"

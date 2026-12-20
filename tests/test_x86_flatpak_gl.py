@@ -76,24 +76,6 @@ class FexBundleTests(unittest.TestCase):
 
 
 class ManifestTests(unittest.TestCase):
-    def test_x86_package_pulls_in_the_exporter_bundle_and_launcher_only_at_runtime(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            for branch in validator.BRANCHES:
-                (root / 'trees' / branch).mkdir(parents=True)
-            shutil.copy(X86 / 'LICENSE', root)
-            # Exercise package() as makepkg does, with Mesa validation covered below.
-            deps = subprocess.check_output(['bash', '-eu', '-c', """
-                source "$1"
-                ! declare -p depends &>/dev/null || exit 1
-                pkgdir=$PWD/pkg
-                python3() { [[ $1 == validate-tree.py ]]; }
-                package
-                printf '%s\n' "${depends[@]}"
-            """, 'package', X86 / 'PKGBUILD'], cwd=root, text=True)
-            self.assertCountEqual(deps.splitlines(), [
-                'fex-emu>=2610.r202612142217.5c4878c2822-2', 'aurora-flatpak-gl', 'aurora-userpages'])
-
     def test_x86_extension_ships_no_fex_or_vdso_thunk(self):
         x86_recipe = (X86 / 'PKGBUILD').read_text()
         self.assertNotIn('_fex_commit', x86_recipe)
@@ -139,7 +121,7 @@ class TreeValidationTests(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
-        self.trees = Path(self.tmp.name)
+        self.trees = Path(self.tmp.name) / 'trees'
         elf = b'\x7fELF\x02\x01' + bytes(12) + struct.pack('<H', 62)
         for branch in validator.BRANCHES:
             root = self.trees / branch / 'files'
@@ -161,6 +143,23 @@ class TreeValidationTests(unittest.TestCase):
 
     def test_complete_trees(self):
         validator.validate(self.trees, COMMIT)
+
+    def test_x86_package_pulls_in_the_exporter_bundle_and_launcher_only_at_runtime(self):
+        # Stage both fixture branches through the real package() function.
+        work = self.trees.parent
+        for name in ('PKGBUILD', 'validate-tree.py', 'LICENSE'):
+            shutil.copy(X86 / name, work)
+        depends = subprocess.check_output([
+            'bash', '-eu', '-c',
+            'source ./PKGBUILD; ! declare -p depends &>/dev/null || exit 1; '
+            '_commit=$1; pkgdir=$PWD/pkg; package >&2; '
+            'printf "%s\\n" "${depends[@]}"', 'bash', COMMIT,
+        ], cwd=work, text=True).splitlines()
+        self.assertCountEqual(depends, [
+            'fex-emu>=2610.r202612142217.5c4878c2822-2',
+            'aurora-flatpak-gl>=1:27.0.0_devel.202612160211.76276c815f2-1',
+            'aurora-userpages',
+        ])
 
     def test_gcc_overlapping_driver_info_constants(self):
         path = self.trees / '26.08/files/lib/libvulkan_asahi.so'
