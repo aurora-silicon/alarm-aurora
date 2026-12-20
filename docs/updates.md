@@ -9,7 +9,7 @@ This page is the ALARM runbook.
 `scripts/build-image` adds `[aurora]` before `[core]` in `/etc/pacman.conf` with
 `SigLevel = Required DatabaseRequired`, builds from the immutable snapshot release, then points the
 section at `https://aurorasilicon.org/alarm-aurora/<channel>/aarch64`. `<channel>` is the `images.yml`
-input; the default, `testing`, is today's URL. The Aurora key is locally signed in the image and shipped
+input; the default, `testing`, is today's URL and the only feed served today (installs from the Beta and Nightly installer channels follow it too). `stable` and the Edge overlay are not served yet. The Aurora key is locally signed in the image and shipped
 by `aurora-keyring`, whose install script imports added keys on every upgrade.
 
 On a kernel, aura or U-Boot update (and after a kernel removal), the `95-update-aura-install.hook` pacman hook
