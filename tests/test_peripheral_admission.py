@@ -404,7 +404,7 @@ class PeripheralAdmissionTests(unittest.TestCase):
                        'usr/lib/firmware/regulatory.db',
                        'usr/lib/firmware/regulatory.db.p7s'):
             self.assertIn(f'Target = {target}', alpm_hook)
-        self.assertIn('Exec = /usr/bin/mkinitcpio -P', alpm_hook)
+        self.assertTrue(any(l.startswith("Exec = /usr/bin/sh -c 'for preset in /etc/mkinitcpio.d/*.preset") and 'exec /usr/bin/mkinitcpio -P' in l for l in alpm_hook))
         pkgbuild = (PACKAGE / 'PKGBUILD').read_text()
         self.assertIn("'wireless-regdb'", pkgbuild)
         self.assertIn("'aurora-firmware.hook'", pkgbuild)
