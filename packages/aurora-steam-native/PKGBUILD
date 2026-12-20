@@ -4,14 +4,14 @@
 pkgbase=aurora-steam-native
 pkgname=(aurora-steam-native steam)
 epoch=1
-pkgver=0.r202612200409.b7ab8f1ec01
+pkgver=0.r202612200618.3c5f21ff0b8
 pkgrel=1
 pkgdesc="Valve's native ARM64 Steam client in a 4 KiB page process tree"
 arch=('aarch64')
 url='https://github.com/aurora-silicon/aurora-steam-native'
 license=('MIT')
-_commit=b7ab8f1ec01c0bf49c6767271a25cce93014cefd
-_sha256=b986473a7007cab7b67db45887b4716458b56991f6bff52642cd72dcdb539eeb
+_commit=3c5f21ff0b86f2665826304b6bd939290e7acfac
+_sha256=538174eceb437ed84ecb2d499254e0de905fcdd53515048193c2ee65c7fb2780
 _lib=/usr/lib/aurora-steam-native
 _proton=/usr/share/aurora-proton/current
 makedepends=('ffmpeg' 'libva' 'pkgconf')
@@ -41,11 +41,13 @@ prepare() {
 
 build() {
   make -C "aurora-steam-native-$_commit/remote-play"
+  make -C "aurora-steam-native-$_commit/shader-cache"
 }
 
 check() {
   cd "aurora-steam-native-$_commit"
   make -C remote-play check
+  make -C shader-cache check
   desktop-file-validate "$srcdir/steam.desktop" share/applications/org.aurorasilicon.Play.desktop
   local launcher
   for launcher in steam aurora-play prepare-proton; do
@@ -83,6 +85,8 @@ package_aurora-steam-native() {
   install -Dm755 bin/aurora-core-pin "$pkgdir$_lib/bin/aurora-core-pin"
   install -Dm755 libexec/steam-native4k-launch-loop.sh "$pkgdir$_lib/libexec/steam-native4k-launch-loop.sh"
   make -C remote-play install DESTDIR="$pkgdir" libexecdir="$_lib/libexec"
+  make -C shader-cache install DESTDIR="$pkgdir" libexecdir="$_lib/libexec"
+  test -x "$pkgdir$_lib/libexec/steam-shader-cache.so"
   install -Dm755 libexec/aurora-core-pinner "$pkgdir$_lib/libexec/aurora-core-pinner"
   install -Dm644 share/applications/steam-native-arm64.desktop "$pkgdir$_lib/share/applications/steam-native-arm64.desktop"
   install -Dm644 share/applications/org.aurorasilicon.Play.desktop "$pkgdir$_lib/share/applications/org.aurorasilicon.Play.desktop"
