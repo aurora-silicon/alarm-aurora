@@ -1,11 +1,11 @@
 {
   "repository": "https://github.com/aurora-silicon/fedora-aurora",
-  "commit": "ce8d9e2ab6fa8e0d32e2d16f54b368115cf4213e",
+  "commit": "106ff6b3f0c6858d0c41121f386788229f9e64b7",
   "source_directory": "packages/update-aura",
   "copy_directory": "packages/update-aura",
   "upstream_files_sha256": {
-    "bootchain.py": "02997b81d952543642d2acb1198a2e19f6fcff96e2fe8de027ff7e12cc5f145e",
-    "test_bootchain.py": "45fc99884dc06e57eaf5361347d01598c86d208fbeb75393d95f1b6fbf2d8c37"
+    "bootchain.py": "d301dcfebeea1e63eb3e5a4fb16fb7d84325e526694d2528c13313e51f262268",
+    "test_bootchain.py": "f9ca764a486a956228ea737960ec16b1c93f71263748cf688be3a66d98455815"
   },
-  "adaptations": "None in these files. Arch-specific paths are handled in bootchain_arch.py."
+  "adaptations": "None in these files: change them in fedora-aurora first and copy them here. Arch-specific paths are handled in bootchain_arch.py. Vendored from fedora-aurora#1004 (106ff6b3f0c6, on fedora-aurora main ce8d9e2a, #999): refuses to arm, write or --retry rearm a Stage 2 when the running kernel command line pins apple_sep.os_uuid_hi/lo but no SEP diag/os_identity exists, and rechecks the identity mirror before --retry rearms a spent trial."
 }

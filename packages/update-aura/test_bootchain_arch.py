@@ -238,6 +238,39 @@ class ArchLayout(unittest.TestCase):
         self.assertEqual(self.backup.read_bytes(), b'GOOD-STAGE2')
         self.assertFalse(list(self.target.parent.glob('.boot.bin.*')))
 
+    PIN = b'root=UUID=abc apple_sep.os_uuid_hi=0x1122334455667788 apple_sep.os_uuid_lo=0x99aabbccddeeff01\n'
+
+    def test_direct_write_checks_the_sep_identity_mirror(self):
+        self.kernel('7.3.0-1-1-ARCH')
+        with patch.object(arch.ArchUpdate, 'verify_sep_identity_mirror') as guard:
+            self.apply()
+        guard.assert_called_once_with(self.root / 'esp/m1n1/boot.bin')
+
+    def test_direct_write_refuses_a_live_pin_without_sep_diag(self):
+        self.kernel('7.3.0-1-1-ARCH')
+        self.put('/proc/cmdline', self.PIN)
+        with self.assertRaisesRegex(bootchain.Refused, 'no SEP diag/os_identity') as ctx:
+            self.apply()
+        self.assertNotIn('11223344', str(ctx.exception))
+        self.unchanged()
+        self.assertFalse(list(self.target.parent.glob('.boot.bin.*')))
+
+    def test_missing_target_refuses_a_live_pin_without_sep_diag(self):
+        self.kernel('7.3.0-1-1-ARCH')
+        self.target.unlink()
+        self.put('/proc/cmdline', self.PIN)
+        with self.assertRaisesRegex(bootchain.Refused, 'no SEP diag/os_identity'):
+            self.apply()
+        self.assertFalse(self.target.exists())
+        self.assertEqual(self.backup.read_bytes(), b'OLDER-STAGE2')
+
+    def test_direct_write_without_a_pin_still_writes(self):
+        self.kernel('7.3.0-1-1-ARCH')
+        self.put('/proc/cmdline', b'root=UUID=abc apple_sep.os_uuid_hi=0 apple_sep.os_uuid_lo=0\n')
+        self.apply()
+        self.assertEqual(self.backup.read_bytes(), b'GOOD-STAGE2')
+        self.assertNotEqual(self.target.read_bytes(), b'GOOD-STAGE2')
+
     def test_stage2_symlink_is_preserved(self):
         self.kernel('7.3.0-1-1-ARCH')
         self.target.unlink()
@@ -366,6 +399,27 @@ class ArchTrial(unittest.TestCase):
         self.assertEqual(self.target.read_bytes(), payload)
         self.assertFalse(self.marker.exists())
         self.assertFalse(self.candidate.exists())
+
+    def test_retry_refuses_a_live_pin_without_sep_diag(self):
+        self.trial_setup()
+        self.apply()
+        self.marker.write_bytes(b'spent\nm1n1/boot.bin.next\n')
+        with patch('builtins.print'):
+            self.commit()
+        self.put('/proc/cmdline', ArchLayout.PIN)
+        with self.assertRaisesRegex(bootchain.Refused, 'no SEP diag/os_identity'):
+            arch.ArchUpdate(self.root, self.env).retry_trial()
+        self.assertEqual(self.marker.read_bytes(), b'spent\nm1n1/boot.bin.next\n')
+        self.assertEqual(self.target.read_bytes(), b'GOOD-STAGE2')
+
+    def test_arming_refuses_a_live_pin_without_sep_diag(self):
+        self.trial_setup()
+        self.put('/proc/cmdline', ArchLayout.PIN)
+        with self.assertRaisesRegex(bootchain.Refused, 'no SEP diag/os_identity'):
+            self.apply()
+        self.assertFalse(self.marker.exists())
+        self.assertFalse(self.candidate.exists())
+        self.unchanged()
 
     def test_aura_update_on_the_same_kernel_trials_after_a_commit(self):
         self.trial_setup()
