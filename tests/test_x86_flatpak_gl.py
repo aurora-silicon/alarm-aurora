@@ -76,9 +76,23 @@ class FexBundleTests(unittest.TestCase):
 
 
 class ManifestTests(unittest.TestCase):
-    def test_x86_requires_the_first_fex_bundle_release(self):
-        self.assertIn("depends=('fex-emu>=2610.r202612142217.5c4878c2822-2')",
-                      (X86 / 'PKGBUILD').read_text())
+    def test_x86_package_pulls_in_the_exporter_bundle_and_launcher_only_at_runtime(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for branch in validator.BRANCHES:
+                (root / 'trees' / branch).mkdir(parents=True)
+            shutil.copy(X86 / 'LICENSE', root)
+            # Exercise package() as makepkg does, with Mesa validation covered below.
+            deps = subprocess.check_output(['bash', '-eu', '-c', """
+                source "$1"
+                ! declare -p depends &>/dev/null || exit 1
+                pkgdir=$PWD/pkg
+                python3() { [[ $1 == validate-tree.py ]]; }
+                package
+                printf '%s\n' "${depends[@]}"
+            """, 'package', X86 / 'PKGBUILD'], cwd=root, text=True)
+            self.assertCountEqual(deps.splitlines(), [
+                'fex-emu>=2610.r202612142217.5c4878c2822-2', 'aurora-flatpak-gl', 'aurora-userpages'])
 
     def test_x86_extension_ships_no_fex_or_vdso_thunk(self):
         x86_recipe = (X86 / 'PKGBUILD').read_text()
@@ -236,7 +250,9 @@ case $1 in
       mv "$TEST_OVERRIDES.tmp" "$TEST_OVERRIDES"
     fi
     printf '%s\n' "$line" >> "$TEST_OVERRIDES" ;;
+  build-update-repo) [ "$TEST_FAIL" != update ] ;;
   build-export)
+    [ "$TEST_FAIL" != "${@: -1}" ] || exit 1
     work=${@: -2:1}
     [ -x "$work/files/fex/FEX" ] && [ -f "$work/files/fex/GuestThunks/libVDSO-guest.so" ] && [ ! -e "$work/files/GuestThunks" ] && echo "exported with FEX ${@: -1}" >> "$TEST_LOG"
     mkdir -p "${@: -3:1}" ;;
@@ -282,17 +298,47 @@ class HelperTests(unittest.TestCase):
         self.env = {**os.environ, 'PATH': f'{bin_dir}:' + os.environ['PATH'], 'TMPDIR': str(root),
                     'AURORA_FLATPAK_GL_REPO': str(repo),
                     'AURORA_FLATPAK_GL_OVERRIDES': str(self.overrides),
-                    'TEST_LOG': str(self.log), 'TEST_OVERRIDES': str(self.overrides),
+                    'TEST_FAIL': '', 'TEST_LOG': str(self.log), 'TEST_OVERRIDES': str(self.overrides),
                     'TEST_NATIVE_DEPLOY': str(deploy), 'TEST_X86_DEPLOY': str(x86_deploy),
                     'TEST_REMOTES': str(root / 'remotes')}
 
     def run_helper(self, action):
         return subprocess.run(['bash', str(self.helper), action], env=self.env).returncode
 
-    def test_both_architectures_and_the_x86_extension_with_fex(self):
+    def make_bundle(self):
         (self.fex / 'GuestThunks').mkdir(parents=True)
-        (self.fex / 'FEX').touch(mode=0o755)
-        (self.fex / 'GuestThunks/libVDSO-guest.so').touch()
+        for name in ('FEX', 'FEXServer', 'ld-linux-aarch64.so.1', 'libc.so.6', 'GuestThunks/libVDSO-guest.so'):
+            (self.fex / name).touch(mode=0o755)
+
+    def test_incomplete_bundle_cannot_replace_an_installed_extension(self):
+        self.make_bundle()
+        for name in ('FEXServer', 'ld-linux-aarch64.so.1', 'libc.so.6'):
+            with self.subTest(name=name):
+                (self.fex / name).unlink()
+                self.assertNotEqual(self.run_helper('enable'), 0)
+                self.assertNotIn('build-export', self.log.read_text())
+                self.assertNotIn('x86_64', self.overrides.read_text())
+                (self.fex / name).touch(mode=0o755)
+
+    def test_failed_refresh_never_installs_stale_refs(self):
+        self.make_bundle()
+        shutil.copytree(self.trees / '26.08', self.trees / '25.08')
+        for failure in ('25.08', '26.08', 'update'):
+            with self.subTest(failure=failure):
+                self.env['TEST_FAIL'] = ''
+                self.assertEqual(self.run_helper('enable'), 0)
+                self.assertIn('exported with FEX 25.08', self.log.read_text())
+                self.assertIn('exported with FEX 26.08', self.log.read_text())
+                self.log.write_text('')
+                self.env['TEST_FAIL'] = failure
+                self.assertNotEqual(self.run_helper('enable'), 0)
+                self.assertNotIn('--or-update aurora-gl-x86_64', self.log.read_text())
+                self.assertNotIn('x86_64', self.overrides.read_text())
+                self.assertIn('aarch64-linux-gnu', self.overrides.read_text())
+                self.assertFalse(list(self.root.glob('aurora-flatpak-gl.*')))
+
+    def test_both_architectures_and_the_x86_extension_with_fex(self):
+        self.make_bundle()
         # The value the aarch64-only release wrote is replaced, not kept as an admin choice.
         self.overrides.write_text('[Environment]\nVK_DRIVER_FILES=/usr/lib/aarch64-linux-gnu/GL/vulkan/icd.d/'
                                   'asahi_icd.aarch64.json:/usr/lib/aarch64-linux-gnu/GL/vulkan/icd.d/lvp_icd.aarch64.json\n'
@@ -330,9 +376,7 @@ class HelperTests(unittest.TestCase):
         self.assertFalse((self.root / 'state/repo').exists())
 
     def test_native_rename_mask_and_x86_legacy_icd_coexist(self):
-        (self.fex / 'GuestThunks').mkdir(parents=True)
-        (self.fex / 'FEX').touch(mode=0o755)
-        (self.fex / 'GuestThunks/libVDSO-guest.so').touch()
+        self.make_bundle()
         legacy = self.native_icds / 'asahi_icd.aarch64.json'
         (self.native_icds / 'aurora_icd.aarch64.json').write_text(
             legacy.read_text().replace('libvulkan_asahi.so', 'libvulkan_aurora.so'))
@@ -347,9 +391,7 @@ class HelperTests(unittest.TestCase):
         self.assertFalse(self.overrides.exists())
 
     def test_x86_aurora_masked_and_unmasked_icds(self):
-        (self.fex / 'GuestThunks').mkdir(parents=True)
-        (self.fex / 'FEX').touch(mode=0o755)
-        (self.fex / 'GuestThunks/libVDSO-guest.so').touch()
+        self.make_bundle()
         native_legacy = self.native_icds / 'asahi_icd.aarch64.json'
         (self.native_icds / 'aurora_icd.aarch64.json').write_text(
             native_legacy.read_text().replace('libvulkan_asahi.so', 'libvulkan_aurora.so'))
@@ -385,10 +427,8 @@ class HelperTests(unittest.TestCase):
         self.assertNotIn('x86_64', current)
 
     def test_failed_refresh_drops_only_the_managed_x86_paths(self):
-        (self.fex / 'GuestThunks').mkdir(parents=True)
-        (self.fex / 'FEX').touch(mode=0o755)
+        self.make_bundle()
         thunk = self.fex / 'GuestThunks/libVDSO-guest.so'
-        thunk.touch()
         self.assertEqual(self.run_helper('enable'), 0)
         self.assertIn('FEX_THUNKGUESTLIBS=', self.overrides.read_text())
         thunk.unlink()
