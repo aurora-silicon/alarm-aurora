@@ -52,7 +52,9 @@ jobs:
               if not set(requested)<=set(names): raise SystemExit('Unknown requested package')
               names=sorted(set(requested))
           elif os.environ['GITHUB_EVENT_NAME'] in ('push','pull_request') and before.strip('0'):
-              paths=subprocess.check_output(['git','diff','--name-only',before,os.environ['GITHUB_SHA']],text=True).splitlines()
+              # Rebuild both packages on a move. NUL separation keeps Git from quoting paths.
+              diff=subprocess.check_output(['git','diff','--no-renames','--name-only','-z',before,os.environ['GITHUB_SHA']])
+              paths=os.fsdecode(diff).split('\0')[:-1]
               # Every upgrade test sources the shared checks.
               if 'scripts/testlib.sh' in paths:
                   paths += ['scripts/test-graphics-upgrade','scripts/test-upower-upgrade','scripts/test-networkmanager-upgrade','scripts/test-gnome-settings-daemon-upgrade','scripts/test-touchid-upgrade']
