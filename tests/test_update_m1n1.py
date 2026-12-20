@@ -491,7 +491,7 @@ class Recipes(unittest.TestCase):
         self.assertIn('vercmp "$2" 20261023-4', install)
         self.assertRegex(PKGBUILD.read_text(), r'(?m)^pkgname=update-aura$')
         self.assertRegex(PKGBUILD.read_text(), r'(?m)^pkgver=20261023$')
-        self.assertRegex(PKGBUILD.read_text(), r'(?m)^pkgrel=29$')
+        self.assertRegex(PKGBUILD.read_text(), r'(?m)^pkgrel=30$')
         self.assertIn("depends+=('aurora-stub-tools>=0.1.0-1')", PKGBUILD.read_text())
         self.assertIn("aurora-upgrade-offer.sh", PKGBUILD.read_text())
         self.assertRegex(PKGBUILD.read_text(), r"(?m)^conflicts=\('asahi-scripts'\)$")
