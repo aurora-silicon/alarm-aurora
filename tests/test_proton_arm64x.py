@@ -2,6 +2,7 @@
 import importlib.util
 from pathlib import Path
 import struct
+import sys
 import tempfile
 import unittest
 from unittest import mock
@@ -113,6 +114,21 @@ class ImportThunks(unittest.TestCase):
         patched, targets = arm64x.rewrite(bytes(data))
         self.assertTrue(targets)
         self.assertEqual(arm64x.u32(patched, TEXT + 8), 100)
+
+    def test_rebuilt_ntdll_must_stay_out_of_thunk_inventory(self):
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        rebuilt = root / 'ntdll.dll'
+        rebuilt.write_bytes(fixture())
+        inventory = root / 'inventory.json'
+        spec = importlib.util.spec_from_file_location('verify_proton', PACKAGE / 'verify-proton.py')
+        verify = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(verify)
+        argv = ['verify-proton.py', '--arm64x', '--ntdll', str(rebuilt), str(root), str(inventory)]
+        with mock.patch.object(sys, 'argv', argv), mock.patch.dict(sys.modules, arm64x=arm64x), \
+                mock.patch.object(arm64x, 'inventory', return_value={}):
+            with self.assertRaisesRegex(ValueError, 'replacement ntdll.dll adds ARM64X import thunks'):
+                verify.main()
+        self.assertFalse(inventory.exists())
 
     def test_inventory_and_atomic_install(self):
         root = Path(self.enterContext(tempfile.TemporaryDirectory()))
