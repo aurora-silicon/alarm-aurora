@@ -1,0 +1,75 @@
+# Arch Linux packaging by Antonio Rojas <arojas@archlinux.org>
+
+pkgname=plasma-login-manager
+pkgver=6.8.4
+_dirver=$(echo $pkgver | cut -d. -f1-3)
+pkgrel=1.1
+arch=(aarch64)
+pkgdesc='Plasma Login Manager'
+url='https://kde.org/plasma-desktop/'
+license=(GPL-2.0-or-later)
+depends=(glibc
+         kauth
+         kcmutils
+         kconfig
+         kcoreaddons
+         kdbusaddons
+         ki18n
+         kio
+         kirigami
+         kpackage
+         kservice
+         layer-shell-qt
+         libkscreen
+         libplasma
+         libstdc++
+         libxau
+         pam
+         plasma-workspace
+         qt6-5compat
+         qt6-base
+         qt6-declarative
+         sh
+         systemd-libs)
+makedepends=(extra-cmake-modules
+             qt6-tools)
+groups=(plasma)
+source=(https://download.kde.org/stable/plasma/$_dirver/$pkgname-$pkgver.tar.xz
+        0001-greeter-keep-user-selection.patch
+        SessionManagementScreen.qml
+        tst_selection.qml)
+sha256sums=('992ccbe561d4128250a0ebb6305688c0a8132829a1e7a86da7fd684249da04b3'
+            '0f5b7c4158459e208f9604c77e2f3517ee07b7ebb279e4b27737f1c7257c139f'
+            'e2fb09cc2e4e5239337e237f7c390d1f1ff4297174026d31ff8506a89c2408b2'
+            '241fa47e572bbc7c832500b3d09fa374821cdd48351ef70433cdd5f396f31450')
+
+prepare() {
+  patch -d "$pkgname-$pkgver" -p1 --fuzz=0 < 0001-greeter-keep-user-selection.patch
+}
+
+build() {
+  cmake -B build -S $pkgname-$pkgver \
+    -DBUILD_TESTING=OFF \
+    -DKDE_INSTALL_LIBEXECDIR=lib \
+    -DDBUS_CONFIG_FILENAME=plasma_org.freedesktop.DisplayManager.conf
+  cmake --build build
+}
+
+check() {
+  # Keep the greeter logic and Qt controls, substitute the desktop services.
+  mkdir -p selection-test
+  cp tst_selection.qml SessionManagementScreen.qml selection-test/
+  sed -e '/^import org.kde/d' \
+      -e 's/PlasmaLogin\.\(Authenticator\|StateConfig\|GreeterState\)/shared/g' \
+      -e 's/PlasmaComponents3\./QQC2./g' \
+      -e 's/PlasmaExtras.PasswordField {/QQC2.TextField { property bool showPassword: false/' \
+      -e 's/Kirigami.Theme.defaultFont.pointSize/12/g; s/Kirigami.Units.smallSpacing/4/g' \
+      -e 's/SessionButton {/Item {/' \
+      "$pkgname-$pkgver/src/frontend/greeter/qml/Login.qml" > selection-test/Login.qml
+  QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software \
+    /usr/lib/qt6/bin/qmltestrunner -input selection-test
+}
+
+package() {
+  DESTDIR="$pkgdir" cmake --install build
+}
