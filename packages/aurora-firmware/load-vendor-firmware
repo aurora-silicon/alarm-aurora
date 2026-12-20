@@ -94,8 +94,16 @@ if (( have_esp_prop )); then
         fi
         archive=$copy
       fi
-      # Unconditional, so a retry replaces what a failed attempt left behind.
-      (cd "$destination"; cpio --quiet --extract --unconditional --no-absolute-filenames < "$archive")
+      # cpio can write the manifest before failing on a later file. Do not
+      # admit partial firmware or let that manifest suppress the runtime retry.
+      (
+        cd "$destination"
+        cpio --quiet --extract --unconditional --no-absolute-filenames < "$archive" || {
+          rc=$?
+          rm -rf -- vendorfw
+          exit "$rc"
+        }
+      )
     fi
     # This also works when firmware_class was built into the kernel.
     printf '%s' "$destination/vendorfw" > "$search_path"
