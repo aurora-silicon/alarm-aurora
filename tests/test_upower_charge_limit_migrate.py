@@ -248,7 +248,8 @@ class PackagingTests(unittest.TestCase):
         recipe = (PACKAGE / 'PKGBUILD').read_text()
         names = re.search(r'(?ms)^source=\((.*?)\)', recipe).group(1).split()[1:]
         sums = re.findall(r"'([0-9a-f]{64})'", re.search(r'(?ms)^sha256sums=\((.*?)\)', recipe).group(1))[1:]
-        self.assertEqual(names, ['upower-charge-limit-migrate', 'upower-charge-limit-migrate.service'])
+        self.assertEqual(names[:2], ['upower-charge-limit-migrate', 'upower-charge-limit-migrate.service'])
+        self.assertEqual(names[2:], sorted(p.name for p in PACKAGE.glob('*.patch')))
         for name, digest in zip(names, sums, strict=True):
             self.assertEqual(hashlib.sha256((PACKAGE / name).read_bytes()).hexdigest(), digest, name)
         self.assertIn('install -Dm755 upower-charge-limit-migrate "$pkgdir/usr/libexec/aurora/upower-charge-limit-migrate"',
