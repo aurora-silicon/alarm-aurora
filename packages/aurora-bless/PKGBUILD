@@ -1,13 +1,13 @@
 pkgbase=aurora-bless
 pkgname=('aurora-bless' 'aurora-nvram' 'aurora-btsync' 'aurora-panel-nits' 'aurora-wifisync')
 pkgver=0.4.4.aurora7
-pkgrel=9
+pkgrel=10
 pkgdesc='Aurora Apple Silicon startup-volume selector with Neo NVRAM support'
 arch=('aarch64')
 groups=('aurora-platform-apple-silicon')
 url='https://github.com/aurora-silicon/aurora-bless'
 license=('MIT')
-_commit=811207d80275505c82d15e937822433f01c00ad0
+_commit=d395240bc16a6ca38567036e0f5ad2829763c6e8
 makedepends=('git' 'rust' 'cargo' 'make' 'dbus' 'pkgconf')
 source=("aurora-bless::git+$url.git#commit=$_commit")
 sha256sums=('SKIP')
