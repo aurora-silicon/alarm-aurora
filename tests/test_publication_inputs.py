@@ -45,6 +45,17 @@ class PublicationTests(unittest.TestCase):
     def eligible(self, metadata=None):
         return module.eligible_recipes(self.root, metadata or self.metadata, 'aurora-silicon/alarm-aurora')
 
+    def test_recipe_tree_comparison_requires_the_same_path_and_nested_modes(self):
+        helper = self.root / 'packages/mesa/tools/build'
+        helper.parent.mkdir()
+        helper.write_text('build\n')
+        self.commit()
+        self.metadata['head_sha'] = self.git('rev-parse', 'HEAD')
+        helper.chmod(0o755)
+        (self.root / 'packages/firstboot').rename(self.root / 'packages/renamed')
+        self.commit()
+        self.assertEqual(self.eligible(), {'alarm-linux-aurora'})
+
     def test_publisher_only_changes_reuse_all_recipes(self):
         (self.root / '.github/workflows/publish.yml').write_text('new publisher\n')
         self.commit()
