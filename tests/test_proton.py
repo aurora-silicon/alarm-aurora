@@ -35,6 +35,8 @@ class ProtonPreparation(unittest.TestCase):
                                       ('compatibilitytool.vdf', b'GE-Proton11-9-aarch64', 0o644),
                                       ('LICENSE', b'GE license text\n', 0o644),
                                       ('LICENSE.OFL', b'OFL license text\n', 0o644),
+                                      ('files/lib/wine/dxvk/aarch64-windows/d3d11.dll', b'original arm', 0o644),
+                                      ('files/lib/wine/dxvk/i386-windows/d3d11.dll', b'original x86', 0o644),
                                       ('files/lib/wine/aarch64-unix/ntdll.so', b'original fixture', 0o644),
                                       ('files/lib/wine/aarch64-unix/win32u.so', b'original win32u', 0o644),
                                       ('files/lib/wine/aarch64-unix/libarm64ecfex.so', b'orig ec unix', 0o644),
@@ -118,6 +120,21 @@ class ProtonPreparation(unittest.TestCase):
         self.assertEqual((target / 'LICENSE').read_bytes(), b'GE license text\n')
         self.assertEqual((target / 'LICENSE.OFL').read_bytes(), b'OFL license text\n')
         self.assertEqual((target / 'compatibilitytool.vdf').read_text(), 'Aurora-Proton11-9')
+
+    def test_dxvk_replacement_only_changes_the_selected_architecture(self):
+        rel = 'dxvk/aarch64-windows/d3d11.dll'
+        dll = self.source / rel
+        dll.parent.mkdir(parents=True)
+        dll.write_bytes(b'patched arm')
+        path = self.source / 'manifest.json'
+        manifest = json.loads(path.read_text())
+        manifest['replacements']['files/lib/wine/' + rel] = {'source': rel, 'sha256': bootstrap.digest(dll)}
+        path.write_text(json.dumps(manifest))
+        result = self.run_prepare()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        wine = Path(result.stdout.strip()) / 'files/lib/wine'
+        self.assertEqual((wine / rel).read_bytes(), b'patched arm')
+        self.assertEqual((wine / 'dxvk/i386-windows/d3d11.dll').read_bytes(), b'original x86')
 
     def test_tampered_packaged_fex_dll_is_rejected_before_extraction(self):
         (self.source / 'fex/aarch64-windows/libarm64ecfex.dll').write_bytes(b'tampered dll')
@@ -375,7 +392,57 @@ class ProtonPreparation(unittest.TestCase):
         self.assertEqual(row['launcher'], '/usr/bin/steam')
 
 
+class ProtonDXVK(unittest.TestCase):
+    def setUp(self):
+        spec = importlib.util.spec_from_file_location('verify_proton', ROOT / 'packages/aurora-proton/verify-proton.py')
+        self.verify = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(self.verify)
+        self.wine = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        (self.wine / 'kernel32.dll').touch()
+
+    def check(self, **changes):
+        def readobj(tool, mode, path):
+            defaults = {
+                '--file-headers': 'Machine: IMAGE_FILE_MACHINE_ARM64 (0xAA64)',
+                '--coff-exports': 'Ordinal: 1\n  Name: Function\n  RVA: 0x1200\n'
+                                  'Ordinal: 2\n  Name: \n  RVA: 0x0\n'
+                                  'Ordinal: 3\n  Name: \n  RVA: 0x1204\n',
+                '--coff-imports': 'Import {\n  Name: kernel32.dll\n  Symbol: Function (1)\n}',
+            }
+            if path == 'built/d3d9.dll':
+                defaults.update(changes)
+            return defaults[mode]
+
+        with mock.patch.object(self.verify, 'output', side_effect=readobj), mock.patch('builtins.print'):
+            self.verify.verify_graphics('ge', 'built', self.wine, self.verify.DXVK_DLLS)
+
+    def test_accepts_matching_interfaces_and_ignores_empty_export_slots(self):
+        self.check(**{'--coff-exports': 'Ordinal: 1\n  Name: Function\n  RVA: 0x2100\n'
+                                       'Ordinal: 3\n  Name: \n  RVA: 0x2104\n'})
+
+    def test_rejects_missing_ordinal_only_export(self):
+        with self.assertRaisesRegex(ValueError, 'd3d9.dll PE exports differ'):
+            self.check(**{'--coff-exports': 'Ordinal: 1\n  Name: Function\n  RVA: 0x2100\n'})
+
+    def test_rejects_different_machine(self):
+        with self.assertRaisesRegex(ValueError, 'machine differs'):
+            self.check(**{'--file-headers': 'Machine: IMAGE_FILE_MACHINE_AMD64'})
+
+    def test_rejects_unresolved_import(self):
+        with self.assertRaisesRegex(ValueError, 'unresolved imports'):
+            self.check(**{'--coff-imports': 'Import {\n  Name: kernel32.dll\n  Symbol: Missing (2)\n}'})
+
+
 class ProtonSources(unittest.TestCase):
+    def test_dxvk_recipe_verifies_the_exact_set_it_installs(self):
+        recipe = ROOT / 'packages/aurora-proton/PKGBUILD'
+        dlls = subprocess.check_output(['bash', '-c', 'source "$1"; echo "${_dxvk_dlls[*]}"',
+                                        'fixture', str(recipe)], text=True).split()
+        spec = importlib.util.spec_from_file_location('verify_proton', recipe.with_name('verify-proton.py'))
+        verify = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(verify)
+        self.assertCountEqual(dlls, [name + '.dll' for name in verify.DXVK_DLLS])
+
     def test_recipe_matches_all_pinned_sources_host_fex_and_local_digests(self):
         pins = json.loads((ROOT / 'sources.json').read_text())
         pin = pins['aurora-proton']
@@ -390,7 +457,7 @@ class ProtonSources(unittest.TestCase):
         expected[f"fex-{fex['commit']}.tar.gz::{fex['source_url']}"] = fex['sha256']
         for sub_name, sub_record in fex['extra_sources'].items():
             expected[f"{sub_name}-{sub_record['commit']}.tar.gz::{sub_record['source_url']}"] = sub_record['sha256']
-        self.assertEqual(len(expected), 26)
+        self.assertEqual(len(expected), 31)
         directory = ROOT / 'packages/aurora-proton'
         rows = subprocess.check_output(['bash', '-c', 'source "$1"; for i in "${!source[@]}"; do '
                                         'printf "%s %s\\n" "${source[$i]}" "${sha256sums[$i]}"; done',

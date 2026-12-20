@@ -3,7 +3,7 @@
 `aurora-proton` ships rebuilt ARM64 `ntdll.so`, `winepulse.so` and `win32u.so`, the matching Aurora
 FEX Wine libraries (`libarm64ecfex.{dll,so}` and `libwow64fex.{dll,so}`) built
 purely from the pinned `fex-emu` fork sources, ARM64X `d3d12.dll` and
-`d3d12core.dll` built from vkd3d-proton with Aurora's Borealis patches, the
+`d3d12core.dll` built from vkd3d-proton with Aurora's Borealis patches, patched ARM64X DXVK, the
 attributed LGPL SVE/SME signal-record guard, licences and pinned GE-Proton11-9
 metadata. It rebuilds
 `ntdll.so`, `winepulse.so` and `win32u.so` after GE's complete Wine-Staging and Wine patch preparation (including the `win32u` Vulkan VR extension NULL-`getenv` guard from `aurora-steam-native`), and
@@ -21,6 +21,9 @@ packaging:
 - `libarm64ecfex.so` and `libwow64fex.so`: verifies exported GLOBAL dynamic
   symbols match GE's originals, refuses new NEEDED libraries or symbol version
   requirements (including GLIBCXX), and retains original RPATH/RUNPATH.
+- DXVK DLLs match GE's PE machine, export names and ordinals, including the
+  ordinal-only D3D9 exports. Imports must resolve against the replacement
+  DLLs or GE's Wine providers.
 - `d3d12.dll` and `d3d12core.dll`: verifies the PE machine (ARM64X) and export
   names match GE's `vkd3d-proton/aarch64-windows` originals and every imported
   symbol resolves against GE's Wine DLLs (API sets through `ucrtbase.dll` and
@@ -36,7 +39,7 @@ The package is small: GE's full runtime is downloaded on first use, not included
 in the pacman archive. Before starting Steam or Play, the launcher verifies the
 pinned archive SHA256, extracts safely in a private staging directory, verifies
 every packaged replacement digest against `manifest.json`, replaces `ntdll.so`, `winepulse.so`, `win32u.so`,
-`libarm64ecfex.{dll,so}`, `libwow64fex.{dll,so}`, vkd3d-proton's `d3d12.dll` and
+`libarm64ecfex.{dll,so}`, `libwow64fex.{dll,so}`, the five DXVK DLLs, vkd3d-proton's `d3d12.dll`,
 `d3d12core.dll` and the compatibility-tool identifier, patches ARM64X import thunks, and atomically publishes a writable
 revision. GE's other release files and bundled licences remain. Preparation
 never writes into the system package tree.
@@ -70,6 +73,19 @@ may have older overrides in `~/.local/bin` or a desktop file in
 `~/.local/share/applications`; review those if they shadow packaged launchers,
 preserving personal modifications. Normal package installations already use
 the private per-user client prefix and need no launcher migration.
+
+## DXVK for Direct3D 8 through 11
+
+Aurora builds a modified DXVK at GE-Proton11-9's `71ec7b5b` with the same
+llvm-mingw toolchain as vkd3d-proton. The recipe applies GE's ten active
+patches in upstream order, followed by `dxvk-event-query-routing.patch`
+and `dxvk-storage-oom.patch` from aurora-steam-native. Short D3D11 event
+flushes can submit on the caller when both workers are idle. Failed D3D11
+buffer and texture storage allocations return `E_OUTOFMEMORY`.
+
+Preparation replaces only `d3d8.dll`, `d3d9.dll`, `d3d10core.dll`, `d3d11.dll`
+and `dxgi.dll` under `files/lib/wine/dxvk/aarch64-windows`. These come from
+one ARM64X build. GE's 32-bit libraries and OpenVR bridge stay unchanged.
 
 ## vkd3d-proton with Borealis patches
 
@@ -118,18 +134,20 @@ The package ships `ntdll.so`, `winepulse.so` and `win32u.so` built from Wine (LG
 the matching FEX Wine libraries (`libarm64ecfex.{dll,so}`,
 `libwow64fex.{dll,so}`) built from Aurora's FEX fork and its pinned submodules,
 and `d3d12.dll`/`d3d12core.dll` built from vkd3d-proton (LGPL-2.1-or-later) with
-dxil-spirv and dxbc-spirv (MIT).
+dxil-spirv and dxbc-spirv (MIT). It also ships modified DXVK (Zlib) with
+libdisplay-info and dxbc-spirv (MIT).
 Its complete corresponding source is published next to the package as the
 release asset
-[`aurora-proton-11.9-8-source.tar`](https://github.com/aurora-silicon/alarm-aurora/releases/download/source-cache/aurora-proton-11.9-8-source.tar):
+[`aurora-proton-11.9-9-source.tar`](https://github.com/aurora-silicon/alarm-aurora/releases/download/source-cache/aurora-proton-11.9-9-source.tar):
 this recipe with every file it uses (`build-ntdll.sh`, `build-fex-wine.sh`,
 `verify-proton.py`, `arm64x.py`, `prepare-proton.py`, `wine-sve-guard.patch`,
 `wine-pulse-cap-8ch.patch`, the vendored `e813ca57` reversal) and the exact upstream inputs (Valve Wine 981e2f0b,
 GE-Proton11-9's source tree, Wine-Staging 6cc805ea, Vulkan-Docs v1.4.357
 `vk.xml`/`video.xml`, Aurora FEX d1e30b9a plus its ten pinned submodules, vkd3d-proton bfdb811c with
-its pinned SPIRV-Headers, Vulkan-Headers, dxil-spirv and dxbc-spirv, and the
-aurora-steam-native tree that carries the vkd3d-proton patches; GE's own
-vkd3d-proton patches are in GE's source tree),
+its pinned SPIRV-Headers, Vulkan-Headers, dxil-spirv and dxbc-spirv, DXVK
+71ec7b5b with its own header, libdisplay-info and dxbc-spirv pins, and the
+aurora-steam-native tree with Aurora's graphics patches and ARM64X cross
+file (GE's patches are in GE's source tree),
 with a `SHA256SUMS` list. `makepkg` in the extracted directory rebuilds the
 package; it fetches only GE's binary release archive (used for ABI and thunk checks and
 downloaded by each user from GE's release page) and the pinned upstream

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Check replacement ntdll and FEX Wine library ABIs and retain GE runtime paths."""
+"""Check Wine, FEX and graphics library ABIs and retain GE runtime paths."""
 import argparse
 import json
 import os
@@ -145,21 +145,35 @@ def verify_fex_wine(original_wine_dir, replacement_wine_dir):
 
 
 VKD3D_DLLS = ("d3d12", "d3d12core")
+DXVK_DLLS = ("d3d8", "d3d9", "d3d10core", "d3d11", "dxgi")
 
 
-def verify_vkd3d(original_dir, replacement_dir, wine_windows_dir):
-    """Rebuilt vkd3d-proton DLLs export what GE's export and import only from GE's DLLs."""
+def dxvk_exports(path):
+    # D3D9 includes ordinal-only exports and thousands of unused slots.
+    rows = re.findall(r"Ordinal: (\d+)\s+Name:[ \t]*(\S*)[ \t]*\n\s*RVA: (0x[\da-fA-F]+)",
+                      output("llvm-readobj", "--coff-exports", str(path)))
+    exports = {(ordinal, name) for ordinal, name, rva in rows if int(rva, 16)}
+    if not exports:
+        raise ValueError(f"no PE exports in {path}")
+    return exports
+
+
+def verify_graphics(original_dir, replacement_dir, wine_windows_dir, dlls):
+    """Verify GE's PE interface and resolve imports within each graphics stack and Wine."""
     original_dir, replacement_dir = Path(original_dir), Path(replacement_dir)
     wine_windows_dir = Path(wine_windows_dir)
-    for name in VKD3D_DLLS:
+    for name in dlls:
         orig_dll = original_dir / f"{name}.dll"
         new_dll = replacement_dir / f"{name}.dll"
         machine = [re.search(r"Machine: (\S+)", output("llvm-readobj", "--file-headers", str(dll)))
                    for dll in (orig_dll, new_dll)]
         if not all(machine) or machine[0].group(1) != machine[1].group(1):
             raise ValueError(f"{name}.dll machine differs from GE original")
-        previous = {sym for _ord, sym in pe_exports(orig_dll)}
-        current = {sym for _ord, sym in pe_exports(new_dll)}
+        if dlls == DXVK_DLLS:
+            previous, current = dxvk_exports(orig_dll), dxvk_exports(new_dll)
+        else:
+            previous = {sym for _ord, sym in pe_exports(orig_dll)}
+            current = {sym for _ord, sym in pe_exports(new_dll)}
         if current != previous:
             raise ValueError(f"{name}.dll PE exports differ from GE original: missing={sorted(previous - current)}, "
                              f"additional={sorted(current - previous)}")
@@ -200,11 +214,16 @@ def main():
     mode.add_argument("--vkd3d", metavar="WINE_WINDOWS_DIR", type=Path,
                         help="Verify rebuilt d3d12/d3d12core DLLs against GE's vkd3d-proton directory; "
                              "imports must resolve against WINE_WINDOWS_DIR or each other.")
+    mode.add_argument("--dxvk", metavar="WINE_WINDOWS_DIR", type=Path,
+                        help="Verify ARM64X DXVK DLLs against GE, including export ordinals.")
     parser.add_argument("original", type=Path)
     parser.add_argument("replacement", type=Path)
     arguments = parser.parse_args()
     if arguments.vkd3d:
-        verify_vkd3d(arguments.original, arguments.replacement, arguments.vkd3d)
+        verify_graphics(arguments.original, arguments.replacement, arguments.vkd3d, VKD3D_DLLS)
+        return
+    if arguments.dxvk:
+        verify_graphics(arguments.original, arguments.replacement, arguments.dxvk, DXVK_DLLS)
         return
     if arguments.arm64x:
         import arm64x
