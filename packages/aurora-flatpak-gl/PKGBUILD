@@ -78,6 +78,9 @@ package() {
   install -Dm644 aurora-flatpak-gl.sh "$pkgdir/etc/profile.d/aurora-flatpak-gl.sh"
   install -d "$pkgdir/usr/share/aurora-flatpak-gl"
   cp -a "$srcdir/repo" "$pkgdir/usr/share/aurora-flatpak-gl/repo"
+  # validate-repo.sh runs "ostree checkout", which leaves a 315 MB uncompressed
+  # cache in the repository.
+  rm -rf "${pkgdir:?}/usr/share/aurora-flatpak-gl/repo/uncompressed-objects-cache"
   # With aurora-flatpak-gl-x86_64 installed, enable also exports and installs
   # the x86_64 extension, so x86_64 apps find the files the override lists for
   # their architecture; the hook does it again when the trees or the FEX
