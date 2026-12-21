@@ -382,7 +382,7 @@ jobs:
           github.repository == 'aurora-silicon/alarm-aurora' &&
           ((github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')) ||
            (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.type == 'User' && github.actor != 'dependabot[bot]')) &&
-          'namespace-profile-linux-arm64-8x16' || 'ubuntu-24.04-arm' }}
+          'nscloud-ubuntu-24.04-arm64-32x64' || 'ubuntu-24.04-arm' }}
     timeout-minutes: 360
     permissions:
       contents: read
