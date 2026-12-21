@@ -29,6 +29,9 @@ PATCHES = [
     '1016-impl-node-preserve-async-slot-parity-on-driver-change.patch',
     '1017-filter-graph-connect-a-NULL-process-buffer-like-an-u.patch',
     '1018-gst-report-incompatible-source-caps.patch',
+    '1019-module-rtp-fix-the-sender-timestamp-alignment.patch',
+    '1020-module-raop-discover-keep-a-sink-while-any-mDNS-entr.patch',
+    '1021-module-raop-back-off-from-a-receiver-that-refuses-th.patch',
 ]
 
 
