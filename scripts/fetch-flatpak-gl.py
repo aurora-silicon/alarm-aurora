@@ -72,8 +72,9 @@ def building(commit):
             if item['event'] == 'pull_request':
                 continue
             jobs = json.loads(run('gh', 'api', f'repos/{REPO}/actions/runs/{item["id"]}/jobs?per_page=50'))
-            if any(job['name'] == f'build ({commit})' and job['status'] != 'completed'
-                   for job in jobs['jobs']):
+            open_jobs = {job['name'] for job in jobs['jobs'] if job['status'] != 'completed'}
+            # The build jobs appear only when the plan is done.
+            if not jobs['jobs'] or open_jobs & {'plan', f'build ({commit})'}:
                 return True
     return False
 

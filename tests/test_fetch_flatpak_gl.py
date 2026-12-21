@@ -1,6 +1,7 @@
 """The shared Flatpak GL payload is used only when it is the pinned one."""
 import importlib.util
 import io
+import json
 from pathlib import Path
 import re
 import tarfile
@@ -81,6 +82,18 @@ class Fetch(unittest.TestCase):
                 self.assertRaises(gl.Unavailable):
             gl.wait_until_published(MESA, 600, naps.append, lambda: 0)
         self.assertEqual(len(naps), 2)
+
+    def test_a_run_that_is_still_planning_counts_as_building(self):
+        def building(jobs):
+            answers = iter((json.dumps({'workflow_runs': [{'id': 1, 'event': 'schedule'}]}),
+                            json.dumps({'jobs': jobs}), json.dumps({'workflow_runs': []})))
+            with mock.patch.object(gl, 'run', lambda *_: next(answers)):
+                return gl.building(MESA)
+        planned = {'name': 'plan', 'status': 'completed'}
+        self.assertTrue(building([]))
+        self.assertTrue(building([{'name': 'plan', 'status': 'queued'}]))
+        self.assertTrue(building([planned, {'name': f'build ({MESA})', 'status': 'in_progress'}]))
+        self.assertFalse(building([planned, {'name': f'build ({LIBVA})', 'status': 'in_progress'}]))
 
     def test_the_wait_has_a_limit(self):
         clock = iter((0, 30, 60, 90))
