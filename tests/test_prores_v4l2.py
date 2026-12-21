@@ -16,7 +16,8 @@ FFMPEG_PATCHES = [
 ]
 GST_PATCHES = ['0001-v4l2-add-ProRes-decoder-and-encoder.patch',
                '0002-v4l2videodec-switch-to-a-supported-capture-format-be.patch',
-               '0003-v4l2videoenc-offset-DTS-and-set-min-pts-when-B-frames.patch']
+               '0003-v4l2videoenc-offset-DTS-and-set-min-pts-when-B-frames.patch',
+               '0004-v4l2-preserve-mplane-output-plane-offsets.patch']
 
 
 def recipe(name, expression):
