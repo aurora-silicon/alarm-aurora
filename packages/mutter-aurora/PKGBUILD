@@ -20,7 +20,7 @@
 pkgname=mutter-aurora
 _tag=51.2
 pkgver=51.2.aurora1
-pkgrel=1
+pkgrel=2
 pkgdesc="Window manager and compositor for GNOME, defaulting VRR-capable displays to variable refresh rate"
 url="https://gitlab.gnome.org/GNOME/mutter"
 arch=(aarch64)

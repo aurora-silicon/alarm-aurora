@@ -1,12 +1,12 @@
 pkgbase=aurora-audio
 pkgname=('aurora-audio' 'aurora-audio-legacy-speakers')
 pkgver=4.1.aurora2
-pkgrel=33
+pkgrel=34
 pkgdesc='Aurora Apple Silicon PipeWire/WirePlumber microphone, jack and card profiles (speakers: speakerguardd v2)'
 arch=('any')
 url='https://github.com/aurora-silicon/asahi-audio'
 license=('MIT')
-_commit=e3cd2ed8b5f059b7c815fe4814878168666b9e39
+_commit=c60c367ca4cf3431469acec467d167aa22605bdc
 makedepends=('make' 'patch' 'python')
 # speakerguardd v2 drives every Mac's speakers from the Mac's own tuning:
 # aurora-audio installs no speaker graph, speaker FIR or raw speaker volume
@@ -16,7 +16,7 @@ source=("aurora-audio-${_commit}.tar.gz::https://codeload.github.com/aurora-sili
         90-aurora-audio.conf aurora-audio.hook 0001-install-no-speaker-graphs.patch
         99-aurora-speaker-irq.conf 90-aurora-max-quantum.conf aurora-speaker-stack aurora-speaker-stack.8 README.md
         0002-legacy-speakers-restore-plan-a-boards.patch gen-legacy-speakers.py)
-sha256sums=('1ed44079dc1a48bc85b56b44121976a12ae484e727642aa659400b6a788c3212'
+sha256sums=('5ede8346b3b061506ae7c7162207e1425876ee91788961f95a1ffcffea3d8c0a'
             '51aa32a5520783b65c972e9721a571a7a47b802f0b278b5c9a3ff9fbc4885fa7'
             'a39355d15c1cfd16372d0921313c80def045c6524b6938d3c041551a322e7953'
             '8cf2aac16e328ddc65677806a356e6636ed03926cc3a38f8d5ffd1816667e869'
@@ -65,6 +65,7 @@ check() {
   test -s "$root/usr/share/wireplumber/scripts/device/asahi-headphone-law.lua"
   test -s "$root/usr/share/wireplumber/scripts/lib/asahi-headphone-utils.lua"
   test -s "$root/usr/share/wireplumber/scripts/default-nodes/aurora-network-sinks.lua"
+  test -s "$root/usr/share/wireplumber/scripts/default-nodes/aurora-raw-speakers.lua"
   test -s "$root/usr/share/wireplumber/scripts/node/aurora-speaker-default.lua"
   grep -qF 'device.routes.default-sink-volume = 0.125' "$wp"
   test -s "$root/usr/share/asahi-audio/j714/headphones.json"

@@ -1,0 +1,21 @@
+#!/usr/bin/env bash
+# Run the package's prepare() against a local KWin release archive, without a build.
+set -euo pipefail
+pkg=$(cd "$(dirname "$0")/../packages/kwin-aurora" && pwd)
+archive=$(realpath "${1:?usage: test-kwin-patches kwin-VERSION.tar.xz}")
+work=$(mktemp -d)
+trap 'rm -rf -- "$work"' EXIT
+cd "$work"
+source "$pkg/PKGBUILD"
+[[ ${#source[@]} == ${#sha256sums[@]} ]]
+ln -s "$archive" "${source[0]##*/}"
+for file in "${source[@]:1}"; do
+    ln -s "$pkg/$file" "$file"
+done
+for i in "${!source[@]}"; do
+    printf '%s  %s\n' "${sha256sums[i]}" "${source[i]##*/}"
+done | sha256sum -c -
+tar -xf "$archive"
+patch() { command patch --batch --fuzz=0 "$@"; }
+prepare
+grep -q '^void DrmTest::testPresentationRepair()' autotests/drm/mockDrmTest.cpp

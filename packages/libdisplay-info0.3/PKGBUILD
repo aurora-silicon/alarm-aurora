@@ -1,0 +1,40 @@
+# Compatibility library: libdisplay-info.so.3 next to Arch Linux ARM's 0.4.0.
+#
+# Arch Linux ARM moved libdisplay-info to 0.4.0 (libdisplay-info.so.4) on
+# 2026-12-20. Binaries built against 0.3.0 and not yet rebuilt (the Omarchy
+# edge repository's aquamarine and wlroots0.20 depend on
+# libdisplay-info.so=3-64) can no longer be installed. This package ships only
+# the 0.3.0 runtime library and provides that soname; it owns no headers,
+# pkg-config file or unversioned .so link, so it installs next to
+# libdisplay-info 0.4.0. Remove it once nothing depends on
+# libdisplay-info.so=3-64.
+
+pkgname=libdisplay-info0.3
+pkgver=0.3.0
+pkgrel=1
+pkgdesc='EDID and DisplayID library (0.3 runtime library for not yet rebuilt packages)'
+arch=('aarch64')
+url='https://gitlab.freedesktop.org/emersion/libdisplay-info'
+license=('MIT')
+depends=('glibc')
+makedepends=('meson' 'hwdata' 'python')
+provides=('libdisplay-info.so=3-64')
+source=("https://gitlab.freedesktop.org/emersion/libdisplay-info/-/releases/${pkgver}/downloads/libdisplay-info-${pkgver}.tar.xz")
+sha256sums=('6ae77cd937f9cf7d1321d35c116062c4911e8447010a6a713ac4286f7a9d5987')
+
+build() {
+  arch-meson "libdisplay-info-${pkgver}" build
+  meson compile -C build
+}
+
+check() {
+  meson test -C build --print-errorlogs
+}
+
+package() {
+  meson install -C build --destdir "$srcdir/staging"
+  install -d "$pkgdir/usr/lib"
+  cp -a "$srcdir/staging/usr/lib/libdisplay-info.so.3" "$srcdir"/staging/usr/lib/libdisplay-info.so.0.3.* "$pkgdir/usr/lib/"
+  [[ $(readelf -d "$pkgdir/usr/lib/libdisplay-info.so.3" | grep -o 'Library soname: \[[^]]*\]') == 'Library soname: [libdisplay-info.so.3]' ]]
+  install -Dm644 "libdisplay-info-${pkgver}/LICENSE" -t "$pkgdir/usr/share/licenses/$pkgname"
+}

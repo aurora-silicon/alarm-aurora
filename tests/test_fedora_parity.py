@@ -181,7 +181,7 @@ EOF
                       '"$pkgdir/usr/lib/systemd/system.conf.d/90-aurora-mount-ratelimit.conf"', recipe)
 
     def test_shutdown_timeouts_bounded(self):
-        # Bound system and user manager stop/abort/device timeouts for fast clean shutdowns.
+        # Bound system and user manager stop/abort timeouts for fast clean shutdowns.
         directory = ROOT / 'packages' / 'aurora-system-fixes'
         sys_conf = (directory / '90-aurora-shutdown-timeouts.conf').read_text()
         user_conf = (directory / '90-aurora-user-shutdown-timeouts.conf').read_text()
@@ -190,7 +190,6 @@ EOF
         self.assertEqual(dict(re.findall(r'(?m)^(Default\w+Sec)=(\S+)$', sys_conf)), {
             'DefaultTimeoutStopSec': '15s',
             'DefaultTimeoutAbortSec': '10s',
-            'DefaultDeviceTimeoutSec': '30s',
         })
         self.assertEqual(dict(re.findall(r'(?m)^(Default\w+Sec)=(\S+)$', user_conf)), {
             'DefaultTimeoutStopSec': '10s',

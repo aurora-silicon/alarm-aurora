@@ -1,6 +1,6 @@
 # Aurora Alarm
 
-Arch Linux ARM packages and images for Aurora on Apple Silicon. The native [Aurora installer](https://github.com/aurora-silicon/aurora-installer) offers KDE Plasma, GNOME and minimal profiles, alongside Fedora and NixOS.
+Arch Linux ARM packages and images for Aurora on Apple Silicon. The native [Aurora installer](https://github.com/aurora-silicon/aurora-installer) offers KDE Plasma, GNOME and minimal profiles, alongside Fedora, Debian, NixOS and Omarchy.
 
 Hardware PKGBUILDs retain the provenance of Aurora's reviewed Arch packaging and pin the common Aurora kernel, Mesa, Aura and U-Boot sources. `sources.json` records the shared revisions; `images/base.json` pins the official signed Arch Linux ARM root filesystem. The included build-system public key verifies the image's detached signature before extraction.
 
@@ -13,7 +13,11 @@ Hardware package builds require native AArch64 Linux; the FEX guest layer requir
 
 The [finished FEX guest payload checker](docs/fex-guest-payload.md) runs natively on either architecture against an extracted package, checking the final Arch library layout, graphics provider, Vulkan ICDs and required ELF headers without installing or executing guest code.
 
-Development status: native package builds, the signed testing repository and KDE, GNOME and minimal development installer payloads are published. These are development artifacts; physical installation, encrypted first boot and update/reboot qualification remain pending. Device firmware/calibration is extracted from the target Mac.
+Status: Aurora Beta 1. Install with the [Aurora installer](https://github.com/aurora-silicon/aurora-installer); check the [Hardware Validation Board](https://github.com/aurora-silicon/hardware-validation) for your Mac and the installer's [release notes](https://github.com/aurora-silicon/aurora-installer/releases) for known issues. Device firmware and calibration are read from the target Mac, never distributed.
+
+## Installed systems
+
+Installed systems update with `sudo pacman -Syu`. The image puts the signed `[aurora]` repository ahead of `[core]` in `/etc/pacman.conf`, served at `https://aurorasilicon.org/alarm-aurora/testing/aarch64`. ALARM is rolling, so an install from the Beta, Nightly or Testing installer channel follows this one feed; the Beta channel picks a tested image, not a separate package repository. The Stable feed and the Edge overlay (`[aurora-edge]`) are not served yet. `aurora-keyring` keeps the repository key (fingerprint below) current. Kernel, Aura and U-Boot updates refresh the boot files on the EFI partition through `update-aura`; see [docs/updates.md](docs/updates.md) for how a new Stage 2 is tried and committed, and how to retry or recover.
 
 First boot: KDE and GNOME images boot to a Plymouth splash (`aurora` theme: the logo aura shows, at the same size and place, with the spinner below it and the Arch Linux watermark from Plymouth's spinner theme at the bottom; `plymouth` initramfs hook right after `systemd`, `splash` on the kernel command line). `aurora-firstboot` asks for the new disk password on that splash, replaces the temporary LUKS key and starts the greeter; the desktop's own setup then creates the owner account in `wheel`, which the first boot allows to use sudo. KDE uses Plasma Setup, packaged here from the Plasma release because Arch Linux ARM does not ship it, and Plasma Login Manager, as Fedora 44 does: its greeter runs on KWin Wayland, so the login screen is drawn at the display's scale, and it keeps the splash until the greeter starts, as GDM does. GNOME uses GNOME Initial Setup, which GDM runs while no user exists; AccountsService adds its administrator to `wheel`. Minimal images have no splash and keep the text wizard on tty1, which also creates the account; `aurora.firstboot=text` on the kernel command line selects that wizard on a desktop that has no owner yet. systemd applies every unit preset on that first boot, so images are built already in their preset state: `aurora-boot`'s `80-aurora-image.preset` keeps systemd-networkd, the systemd-boot updater, journald's audit socket and sshd off, and the build fails if a first boot would still change a unit.
 
@@ -30,7 +34,7 @@ The dedicated ALARM package/database public key is committed under `keys/aurora-
 
 Source tracking, automatic snapshot publication, the testing and stable channels and their signing environments are described in [docs/updates.md](docs/updates.md).
 
-Native local Aura, U-Boot, ALSA/audio, bless, speakerguardd, firmware and boot package builds have passed. Mesa passes all 72 tests and the compiler-runtime dependency check. The published development feed and installer images precede the latest kernel and radio changes; the refreshed set requires publication and installation qualification. These results do not establish an ALARM boot on Neo.
+Native local Aura, U-Boot, ALSA/audio, bless, speakerguardd, firmware and boot package builds have passed. Mesa passes all 72 tests and the compiler-runtime dependency check.
 
 The default image includes Aurora's `avd-fw` and `upower-aurora` forks plus the pinned `libva-v4l2-request-avd` VA-API bridge. The bridge uses a system driver alias rather than a global environment override. UPower is selected in the initial desktop transaction so its provider satisfies desktop dependencies; the image rejects stock `upower` alongside it. The kernel uses the shared 7.3.0 tree with one universal defconfig plus the shared hardware requirements and Arch integration options.
 
@@ -65,7 +69,6 @@ upgrade, start a fresh login session and restart apps. To opt out of the
 user defaults, run `systemctl --user mask --now aurora-flatpak-gl-user.service`.
 
 GL for x86_64 Flatpak apps, which run under FEX, comes from the optional
-`aurora-flatpak-gl-x86_64` package. It is built on x86_64 and needs
-`fex-emu`; install it together with `aurora-userpages` only where x86_64
-apps are wanted. Without it, `aurora-flatpak-gl` sets up the aarch64
-extension alone.
+`aurora-flatpak-gl-x86_64` package. Installing it pulls in the native
+export helper, `fex-emu` and `aurora-userpages` for 4 KiB launches.
+Without it, `aurora-flatpak-gl` sets up the aarch64 extension alone.

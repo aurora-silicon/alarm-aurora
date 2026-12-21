@@ -69,6 +69,12 @@ as it was.
 
 ## The move
 
+> **Not working with current U-Boot ([#866](https://github.com/aurora-silicon/alarm-aurora/issues/866)).** Since U-Boot
+> e03891d1 (aurora-silicon/u-boot#145, #146) U-Boot boots only `EFI/BOOT/BOOTAA64.EFI` from its own EFI partition
+> and no longer runs the boot manager entries in `ubootefi.var`, so the one-shot that step 1 sets never runs. The
+> move fails safe: the next boot is GRUB, `--confirm` keeps GRUB and clears the one-shot. Stay on GRUB until #866
+> is fixed. The steps below describe the design.
+
 `aurora-limine-migrate` (run as root):
 
 1. **Stage** (no argument). Puts Limine at `EFI/limine/BOOTAA64.EFI`, copies the kernels, writes

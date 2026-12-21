@@ -440,6 +440,15 @@ UNKEYED_UBOOT_IMAGES = {
     'f52b42aee87f369d85e6ffe1ada4a6f61388e6fa5271cfa90fa510b9f78437d2': '5c0d5fe1a222edac2ffad2face9c720a443b7c06',
 }
 
+# The oldest U-Boot source each aura release may be paired with, newest aura
+# first: (aura release, U-Boot commit time, commit). Aura 1.0.0b23 with a U-Boot
+# from before the MTP live handoff left the J516s without its built-in keyboard
+# and trackpad; with e03891d1 the same Mac is clean. The aura packages guard
+# the same pairing with a versioned uboot-aurora dependency.
+UBOOT_MINIMUMS = (
+    ((1, 0, 0, 0, 23, 0, 0), '20261220091928', 'e03891d1dcb8'),
+)
+
 
 def uboot_version(uboot):
     """The version in a U-Boot image's banner, such as '2026.07-aurora-src.20261215133403-g1a09488a581d', or None."""
@@ -1042,7 +1051,13 @@ class Update:
                 matches = [v for v, p in images.items() if not v.startswith('0-rescue-')
                            and p.is_file() and p.read_bytes() == image.read_bytes()]
                 if not matches:
-                    raise Refused(f'rescue kernel {version} has no provable DTB source')
+                    # dracut makes the rescue copy once and never refreshes it,
+                    # so its source kernel is soon removed. It has no tree to
+                    # match custom DTBs against, but the generation check below
+                    # still guards it (generation 1 without a dtb-abi marker).
+                    print(f'update-aura: rescue kernel {version} matches no installed kernel; '
+                          'checking it by DT ABI generation only', file=sys.stderr)
+                    continue
                 own = self.tree(self.dtb_dir(matches[0]))
             trees[version] = own
         generation = generations[selected]
@@ -1265,7 +1280,37 @@ class Update:
                         "(run 'sudo update-aura --allow-downgrade' once to allow it)")
             return (f"the candidate's aura {built} is older than the running Stage 2 {running} "
                     "(run 'sudo update-aura --allow-downgrade' once to allow it)")
-        return self.uboot_downgrade_hold(payload, target)
+        return self.uboot_minimum_hold(payload, target) or self.uboot_downgrade_hold(payload, target)
+
+    def uboot_minimum_hold(self, payload, target):
+        """Why `payload` pairs its aura with a U-Boot older than that aura needs, or None.
+
+        A partial upgrade can install a new aura and keep an old U-Boot. The
+        live image is kept then, even when it already holds the same U-Boot.
+        Without a live image there is nothing to keep, so refuse outright.
+        Only a U-Boot of known source (uboot_source) can be shown to be too
+        old; uboot_downgrade_hold judges a change to one of unknown source.
+        """
+        built = aura_tag(payload)
+        release = aura_release(built, aura=True)
+        candidate = stage2_uboot(payload)
+        source = uboot_source(candidate) if candidate is not None else None
+        if release is None or source is None:
+            return None
+        minimum = next((entry for entry in UBOOT_MINIMUMS if release >= entry[0]), None)
+        if minimum is None:
+            return None
+        _, stamp, commit = minimum
+        needed, (time, found) = datetime.strptime(stamp, '%Y%m%d%H%M%S'), source
+        if time >= needed:
+            return None
+        reason = (f"aura {built} needs U-Boot source {needed:%Y-%m-%d %H:%M:%S} UTC {commit} or newer, but the "
+                  f"candidate's U-Boot is source {time:%Y-%m-%d %H:%M:%S} UTC{f' {found}' if found else ''}. "
+                  "Upgrade the whole system so that aura and uboot-aurora match, then run 'sudo update-aura' again "
+                  "(or run 'sudo update-aura --allow-downgrade' once to allow it)")
+        if target is None or not target.is_file():
+            raise Refused(reason)
+        return reason
 
     def boot_storage_nodes(self):
         """This Mac's internal storage controller and the mailbox and SART it uses, from the live
@@ -1962,6 +2007,9 @@ class Update:
         if hold:
             raise Refused(hold)
         self.verify_stage2(payload, details['dtb_offset'])
+        # The mirror may have gone or gone stale, or a live pin may have lost
+        # its diag/os_identity, since this candidate was first armed.
+        self.verify_sep_identity_mirror(target)
         older = [version for version in self.kernel_images()
                  if self.generation(version) < details['generation']]
         if older:
@@ -2164,6 +2212,22 @@ class Update:
             return ('unavailable', None)
         return ('none', None)
 
+    def sep_live_identity_pinned(self):
+        """True if the running kernel's command line sets apple_sep.os_uuid_*.
+
+        Covers the case sep_diag_source() cannot see: a live explicit pin with
+        no *.sep/diag/os_identity (older kernel, SEP driver not loaded). An
+        unreadable /proc/cmdline counts as pinned so the guard fails closed.
+        """
+        cmdline = self.path('/proc/cmdline')
+        try:
+            text = cmdline.read_bytes().decode('ascii', errors='surrogateescape')
+        except FileNotFoundError:
+            return False
+        except OSError:
+            return True
+        return sep_saved_cmdline_has_identity(text)
+
     def sep_saved_identity_configured(self):
         """True if saved /etc/kernel/cmdline or modprobe config sets apple_sep.os_uuid_*."""
         cmdline = self.path('/etc/kernel/cmdline')
@@ -2213,6 +2277,16 @@ class Update:
         """
         src = self.sep_diag_source()
         if src is None:
+            if not self.env.get('AURORA_DEVICE_TREE_ESP') and self.sep_live_identity_pinned():
+                raise Refused(
+                    'the kernel command line pins apple_sep.os_uuid_hi/lo, but the running '
+                    'kernel has no SEP diag/os_identity (an older kernel, or the SEP driver '
+                    'is not loaded), so aurora/sep-os-identity on the Stage 1 ESP cannot be '
+                    'verified; a Stage 2 armed without it makes the Secure Enclave refuse '
+                    'the stored Touch ID enrolment. Boot a kernel with the SEP driver loaded '
+                    'and run the update again (it refreshes the mirror by '
+                    'aurora-sep-identity-mirror and checks it). Do not re-enrol Touch ID'
+                )
             return
         esp = self.sep_esp_root(target)
         mirror = esp / SEP_IDENTITY_FILE if esp is not None else None
