@@ -307,7 +307,7 @@ jobs:
           set -euo pipefail
           package=packages/aurora-flatpak-gl
           mesa=$(sed -n 's/^_commit=//p' "$package/PKGBUILD")
-          libva=$(sed -n 's/^libva_commit=.*:-\([0-9a-f]\{40\}\)}$/\1/p' "$package/build-extension.sh")
+          libva=$(python3 -c 'import json; print(json.load(open("sources.json"))["libva-v4l2-request-avd"]["commit"])')
           python3 scripts/fetch-flatpak-gl.py "$mesa" out/flatpak-gl.tar --libva "$libva"
       - name: Build Flatpak GL in signed ALARM OCI root
         if: matrix.package == 'aurora-flatpak-gl'
