@@ -4,11 +4,13 @@ import io
 import json
 from pathlib import Path
 import re
+import sys
 import tarfile
 import tempfile
 import unittest
 from unittest import mock
 
+sys.dont_write_bytecode = True  # tests here require scripts/ without __pycache__
 ROOT = Path(__file__).resolve().parents[1]
 spec = importlib.util.spec_from_file_location('fetch_flatpak_gl', ROOT / 'scripts/fetch-flatpak-gl.py')
 gl = importlib.util.module_from_spec(spec)
