@@ -6,7 +6,7 @@
 
 _auroraver=7.3.0
 _aurorarel=1
-pkgrel=85
+pkgrel=86
 
 # Immutable pin on aurora-silicon/linux main. Every bump is a
 # PR that moves _commit; its cold-boot qualification is recorded in
@@ -69,7 +69,7 @@ options=('!strip')
 source=(validate-config.py "linux-${_commit}.tar.gz::https://codeload.github.com/aurora-silicon/linux/tar.gz/${_commit}"
         "apfs-${_apfs_commit}.tar.gz::https://codeload.github.com/aurora-silicon/apfs/tar.gz/${_apfs_commit}"
         rust-toolchain.toml bindgen-kernel.py config 50-aurora-user4k.cfg aurora-userpages.hook
-        dtb-abi)
+        dtb-abi 0001-arm64-dts-apple-j604-dcpext-memory.patch)
 sha256sums=('534214d07ad388822b3d7ca2b63efce988c1424131329775479ebbd7552715b0'
             "$_sha256"
             "$_apfs_sha256"
@@ -78,7 +78,8 @@ sha256sums=('534214d07ad388822b3d7ca2b63efce988c1424131329775479ebbd7552715b0'
             '2d2416e6499a38f7b1b50ba43b38b5295ff05c2f1205675d145d9b399539da0d'
             '26293576b6b9091cc8a725a85326b945f32fc87127878c8704d2f3927d58bd69'
             '85455ba75cdbb6ffbe90871154100f1d2bc271ec18071b5b98acf5bc7b1ec6b6'
-            '4355a46b19d348dc2f57c046f8ef63d4538ebb936000f3c9ee954a27460dd865')
+            '4355a46b19d348dc2f57c046f8ef63d4538ebb936000f3c9ee954a27460dd865'
+            'd230ec68550f851832c2026bb6fa89f632582d1296db4b88a406eb5ad85463bd')
 
 
 # Kbuild takes ARCH literally and knows arm64, not aarch64.
