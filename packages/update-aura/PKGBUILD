@@ -22,7 +22,7 @@
 # Stage 1; the stage2-sign-hook marker tells aurora-secboot stage1 build so.
 pkgname=update-aura
 pkgver=20261023
-pkgrel=31
+pkgrel=33
 pkgdesc='Aurora Silicon Stage 2 updater and maintenance scripts'
 arch=('any')
 url='https://github.com/aurora-silicon/alarm-aurora'
@@ -60,9 +60,9 @@ sha256sums=(
   'a0382425fb2ad35261c89301d4875497e020516bd91af0ba83f0503c9bdf6c8d'
   'bd6afb8f6495691f81e45e9ce1bd5029127c4dd744a949a4a783a949e4642322'
   'd301dcfebeea1e63eb3e5a4fb16fb7d84325e526694d2528c13313e51f262268'
-  '0972229a24e5ee4f04e0099667f9322eecc5157411cd6b91a84cedfd9f813b3e'
+  '3afb9e9d20ff4eb2e60172b864e00172ae8e9602033b508735136cd8f487021a'
   'f9ca764a486a956228ea737960ec16b1c93f71263748cf688be3a66d98455815'
-  '79056ff930222f55865c60b218c374650e8d7adfbb4cbc49d189e36b503e6fc6'
+  'b51c4be9ccb55323f810b72c6c434c9399b76de7c62e6e1da1886af398cf4bc3'
   'ddcc67b182a2512a4ef84a4a7d703a07b624b083cc4b8e22e111f70d7d2f8148'
   '5fdc233d237bf55d08c69646ca8e0ab417786978452de15e8fa394651f2eec5e'
   '928be314b2b5a6d44ef95ff974074ed6aea3be0e2f3a7256298b0b3e1b15a46f'
