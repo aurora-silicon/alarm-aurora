@@ -1,6 +1,6 @@
 pkgname=aurora-flatpak-gl
 epoch=1
-pkgver=27.0.0_devel.202612210645.7b84a7084db
+pkgver=27.0.0_devel.202612210805.5670561c7f7
 pkgrel=1
 pkgdesc='Aurora Mesa Flatpak GL extension for Freedesktop 25.08 and 26.08 (aarch64; x86_64 apps under FEX with aurora-flatpak-gl-x86_64)'
 arch=('aarch64')
@@ -11,8 +11,8 @@ makedepends=('flatpak-builder' 'dbus' 'python')
 options=('!strip' '!debug')
 install=aurora-flatpak-gl.install
 backup=('etc/profile.d/aurora-flatpak-gl.sh')
-_commit=7b84a7084dbf3bacb0ac1aed1eede5d3cd7a92fa
-_sha256=cff95dd0f9160a3a69ef3da3ce1605c8a46008e7b00c2ad4e7f124f3cd989fe2
+_commit=5670561c7f709cf58e34a267923aead85db3c018
+_sha256=309536c97330e7e1e8033a77f7f7bd815d05887ed2f03c903e5f9bcb5edba8fe
 source=(aurora-flatpak-gl 60-aurora-flatpak-gl.conf aurora-flatpak-gl.sh
         build-extension.sh org.freedesktop.Platform.GL.aurora.yml.in validate-repo.sh validate-repository.py LICENSE
         user-gl.py aurora-flatpak-gl-user.service
