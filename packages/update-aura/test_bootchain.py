@@ -3124,6 +3124,61 @@ class Stage1PathTests(unittest.TestCase):
                                                  '(apple,t8152-ans-mailbox); /soc/sart@325c50000 (apple,t8152-sart), '
                                                  'so it could not boot from internal storage')
 
+    # Partial upgrade on a J516s: aura 1.0.0b23 with ALARM's uboot-aurora 2026.07.aurora11-1.
+    ALARM_250385F8 = b'UBOOT\0U-Boot 2026.07-g250385f8c8aa (Nov 10 2026 - 07:30:00 +0000)\0'
+    KEYED_2B7CCA5B = b'UBOOT\0U-Boot 2026.07-aurora-src.20261217203151-g2b7cca5bb0c8 (Dec 17 2026 - 20:31:51 +0000)\0'
+    KEYED_E03891D1 = b'UBOOT\0U-Boot 2026.07-aurora-src.20261220091928-ge03891d1dcb8 (Dec 20 2026 - 09:19:28 +0000)\0'
+    KEYED_LATER = b'UBOOT\0U-Boot 2026.07-aurora-src.20270101000000-g0123456789ab (Jan 01 2027 - 00:00:00 +0000)\0'
+
+    def minimum_case(self, aura, running, packaged, version=None):
+        self.PACKAGED = f'AURA##aura_ver##{aura}\0'.encode()
+        self.uboot_case(running, packaged, version)
+
+    def test_an_aura_with_a_uboot_older_than_its_minimum_is_not_staged(self):
+        for running, packaged in ((self.ALARM_250385F8, self.ALARM_250385F8),  # the skew itself: no U-Boot change
+                                  (self.ALARM_250385F8, self.KEYED_2B7CCA5B),  # newer, but not new enough
+                                  (b'U-BOOT', self.ALARM_250385F8)):
+            for aura in ('1.0.0b23', '1.0.0b23-dirty', '1.0.0b23-4-g0123abcd', '1.0.0b24', '1.0.0'):
+                for stage1 in (None, '1.0.0b3'):  # with aura-try, and by direct replacement
+                    with self.subTest(running=running, packaged=packaged, aura=aura, stage1=stage1):
+                        self.minimum_case(aura, running, packaged, stage1)
+                        self.assert_kept(self.esp(), f'aura {aura} needs U-Boot source 2026-12-20 09:19:28 UTC '
+                                                     "e03891d1dcb8 or newer, but the candidate's U-Boot is source ")
+
+    def test_an_aura_with_its_minimum_uboot_or_an_older_aura_is_staged(self):
+        for aura, packaged in (('1.0.0b23', self.KEYED_E03891D1),
+                               ('1.0.0b23-dirty', self.KEYED_LATER),
+                               ('1.0.0b22.4', self.KEYED_2B7CCA5B),
+                               ('1.0.0b20', self.ALARM_250385F8)):
+            with self.subTest(aura=aura, packaged=packaged):
+                self.minimum_case(aura, self.ALARM_250385F8, packaged)
+                self.hook()
+                self.assert_armed()
+
+    def test_a_uboot_below_the_minimum_is_armed_when_allowed(self):
+        self.minimum_case('1.0.0b23', self.ALARM_250385F8, self.ALARM_250385F8)
+        self.hook(allow_downgrade=True)
+        self.assert_armed()
+
+    def test_a_uboot_below_the_minimum_is_refused_without_a_live_image(self):
+        self.minimum_case('1.0.0b23', self.ALARM_250385F8, self.ALARM_250385F8)
+        self.target.unlink()
+        shutil.rmtree(self.root / 'proc/device-tree/chosen')  # An image build: no Stage 1 to ask.
+        before = self.esp()
+        with self.assertRaisesRegex(bootchain.Refused, 'needs U-Boot source 2026-12-20 09:19:28 UTC e03891d1dcb8'):
+            self.hook()
+        self.assertEqual(self.esp(), before)
+
+    def test_an_armed_trial_with_a_uboot_below_the_minimum_is_withdrawn(self):
+        self.minimum_case('1.0.0b23', self.ALARM_250385F8, self.ALARM_250385F8)
+        live = self.target.read_bytes()
+        with patch.object(bootchain, 'UBOOT_MINIMUMS', ()):  # an update-aura from before this check
+            self.hook()
+        self.assert_armed()
+        self.hook()
+        self.assertFalse(self.marker.exists())
+        self.assertEqual(self.target.read_bytes(), live)
+
     def test_a_driver_match_is_a_whole_string(self):
         self.assertTrue(bootchain.uboot_matches(b'x\0apple,t8152-sart\0', 'apple,t8152-sart'))
         self.assertTrue(bootchain.uboot_matches(b'apple,t8152-sart\0', 'apple,t8152-sart'))
