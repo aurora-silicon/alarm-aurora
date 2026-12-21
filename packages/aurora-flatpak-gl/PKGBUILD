@@ -36,6 +36,12 @@ sha256sums=('6f27d31f1705f2d7e9707e1cf364122cdfa599e7d38507471fd04fb6d2276a98'
             '707111e2c1d0ad199a4a610cf18206da2b7185fccf1306727da6a4730770d893')
 
 build() {
+  # CI hands over the extension that aurora-silicon/mesa built for this commit.
+  # check() and package() validate it like a local build.
+  if [[ -f ${AURORA_FLATPAK_GL_REPO_TAR:-} ]]; then
+    tar -xf "$AURORA_FLATPAK_GL_REPO_TAR" -C "$srcdir"
+    return
+  fi
   export AURORA_MESA_COMMIT=$_commit AURORA_MESA_SHA256=$_sha256
   # Build in makepkg's isolated home. Never use a host Flatpak installation.
   export XDG_DATA_HOME="$srcdir/flatpak-data" XDG_CACHE_HOME="$srcdir/flatpak-cache"
@@ -72,6 +78,9 @@ package() {
   install -Dm644 aurora-flatpak-gl.sh "$pkgdir/etc/profile.d/aurora-flatpak-gl.sh"
   install -d "$pkgdir/usr/share/aurora-flatpak-gl"
   cp -a "$srcdir/repo" "$pkgdir/usr/share/aurora-flatpak-gl/repo"
+  # validate-repo.sh runs "ostree checkout", which leaves a 315 MB uncompressed
+  # cache in the repository.
+  rm -rf "${pkgdir:?}/usr/share/aurora-flatpak-gl/repo/uncompressed-objects-cache"
   # With aurora-flatpak-gl-x86_64 installed, enable also exports and installs
   # the x86_64 extension, so x86_64 apps find the files the override lists for
   # their architecture; the hook does it again when the trees or the FEX
