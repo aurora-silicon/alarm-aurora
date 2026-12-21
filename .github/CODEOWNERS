@@ -6,4 +6,6 @@
 /keys/ @aurora-silicon/core @RyanTheTide @DjDeveloperr
 /packages/aurora-keyring/ @aurora-silicon/core @RyanTheTide @DjDeveloperr
 /packages/aurora-boot/initialize-keyring @aurora-silicon/core @RyanTheTide @DjDeveloperr
+/scripts/gh-retry @aurora-silicon/core @RyanTheTide @DjDeveloperr
+/scripts/pkg_provenance.py @aurora-silicon/core @RyanTheTide @DjDeveloperr
 /scripts/sign-repository.py @aurora-silicon/core @RyanTheTide @DjDeveloperr
