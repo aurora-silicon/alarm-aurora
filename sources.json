@@ -1,20 +1,14 @@
 {
   "kernel-aurora": {
     "repository": "https://github.com/aurora-silicon/linux",
-    "commit": "9a11280f695cde2d6983f5cec28c5d0b5bcfba08",
-    "version": "7.3.0",
-    "source_url": "https://codeload.github.com/aurora-silicon/linux/tar.gz/9a11280f695cde2d6983f5cec28c5d0b5bcfba08",
-    "archive_root": "linux-9a11280f695cde2d6983f5cec28c5d0b5bcfba08",
-    "sha256": "295c77a5ece8080b9afa67230a401ba702778fb706e9a254d81f79f23d324e66",
-    "extra_sources": {
-      "apfs": {
-        "repository": "https://github.com/aurora-silicon/apfs",
-        "commit": "ceffd9e0f3ac4c07498fd773531749d392705839",
-        "source_url": "https://codeload.github.com/aurora-silicon/apfs/tar.gz/ceffd9e0f3ac4c07498fd773531749d392705839",
-        "archive_root": "apfs-ceffd9e0f3ac4c07498fd773531749d392705839",
-        "sha256": "138bf3b1863b1ee7ff0784f17e573d1835533027404510cd8df4a3a700170017"
-      }
-    }
+    "commit": "7c1909a8fe0468eeb021f62ae0bdcebf91d150bb",
+    "version": "7.4.0",
+    "source_url": "https://codeload.github.com/aurora-silicon/linux/tar.gz/7c1909a8fe0468eeb021f62ae0bdcebf91d150bb",
+    "archive_root": "linux-7c1909a8fe0468eeb021f62ae0bdcebf91d150bb",
+    "sha256": "8ee838df80ca1cbf600fead6643fdc6b732fc4b2c626b41513a59120bcdb3db2",
+    "payload_release": "7.4.0-aurora2",
+    "payload_url": "https://github.com/aurora-silicon/linux/releases/download/dist-7.4.0-aurora2/kernel-dist-7.4.0-aurora2.tar.xz",
+    "payload_sha256": "03dc4b47393de11dd449b06146fa3f849b29f692d773f2e4e4aa1b08219be0e9"
   },
   "aura": {
     "repository": "https://github.com/aurora-silicon/aura",
