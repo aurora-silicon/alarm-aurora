@@ -10,10 +10,10 @@ H.264 encoder (v4l2h264enc) rather than VA-API encode, screen recording
 falls back to software VP8 and saturates the CPU (138% CPU at 2408x1506,
 1100% CPU at 3456x2234).
 
-Add DMABuf (GPU GL colorspace convert to NV12 -> v4l2h264enc) and memfd
-(videoconvertscale -> NV12 -> v4l2h264enc) hardware H.264 High profile
-pipelines directly after the VA-API entries and before the software
-fallbacks. Disable B-frames via the standard V4L2 control
+Add DMABuf (GPU GL scale and colorspace convert to NV12 -> v4l2h264enc)
+and memfd (videoconvertscale -> NV12 -> v4l2h264enc) hardware H.264 High
+profile pipelines directly after the VA-API entries and before the
+software fallbacks. Disable B-frames via the standard V4L2 control
 (video_b_frames=0) so live screen recordings avoid reorder latency and
 keep strictly monotonic PTS == DTS into mp4mux (GstV4l2VideoEnc does not
 offset min_pts for reordered B-frames).
@@ -21,23 +21,28 @@ offset min_pts for reordered B-frames).
 On systems without v4l2h264enc, pipeline creation fails cleanly and the
 existing fallback chain proceeds unchanged.
 
-Negotiate the encoder's probed frame size ranges after capture. Use
-videoscale on downloaded NV12 and combine conversion and scaling on
-memfd. Request square pixels so a smaller selection can scale to the
-device minimum without stretching. Keep the capture rectangle intact
-and pass through sizes the encoder already supports (fedora-aurora#935).
+Negotiate the encoder's probed frame size ranges after capture: scale on
+the GPU before gldownload (glcolorscale between glcolorconvert stages)
+so gldownload does not simplify stepped V4L2 caps against unstepped
+ranges (which triggers gst_value_subtract_int_range_int_range abort),
+and combine conversion and scaling via videoconvertscale on memfd. Pin
+pixel-aspect-ratio=1/1 on both the upstream and downstream capsfilters
+so pipewiresrc does not fixate an unconstrained PAR fraction range to
+1/2147483647, while letting smaller selections scale to the encoder
+minimum without stretching and passing supported sizes through unchanged
+(fedora-aurora#935).
 
 Signed-off-by: Ryan Murray <ryan@aurorasilicon.org>
-Signed-off-by: DjDeveloperr <43033058+DjDeveloperr@users.noreply.github.com>
+Signed-off-by: DjDeveloperr <hey@djdev.me>
 ---
- js/dbusServices/screencast/screencastService.js | 29 ++++++++++++++++++++++++++
- 1 file changed, 29 insertions(+)
+ js/dbusServices/screencast/screencastService.js | 28 +++++++++++++++++++++++++
+ 1 file changed, 28 insertions(+)
 
 diff --git a/js/dbusServices/screencast/screencastService.js b/js/dbusServices/screencast/screencastService.js
 index 1111111..2222222 100644
 --- a/js/dbusServices/screencast/screencastService.js
 +++ b/js/dbusServices/screencast/screencastService.js
-@@ -52,6 +52,35 @@ const PIPELINES = [
+@@ -52,6 +52,34 @@ const PIPELINES = [
               h264parse ! \
               mp4mux fragment-duration=500 fragment-mode=first-moov-then-finalise',
      },
@@ -45,9 +50,8 @@ index 1111111..2222222 100644
 +        id: 'hwenc-dmabuf-h264-v4l2',
 +        fileExtension: 'mp4',
 +        pipelineString:
-+            'capsfilter caps=video/x-raw(memory:DMABuf),max-framerate=%F/1 ! \
-+             glupload ! glcolorconvert ! gldownload ! \
-+             videoscale ! \
++            'capsfilter caps=video/x-raw(memory:DMABuf),pixel-aspect-ratio=1/1,max-framerate=%F/1 ! \
++             glupload ! glcolorconvert ! glcolorscale ! glcolorconvert ! gldownload ! \
 +             video/x-raw,format=NV12,pixel-aspect-ratio=1/1 ! \
 +             queue ! \
 +             v4l2h264enc extra-controls="controls,video_b_frames=0;" ! \
@@ -60,7 +64,7 @@ index 1111111..2222222 100644
 +        id: 'hwenc-memfd-h264-v4l2',
 +        fileExtension: 'mp4',
 +        pipelineString:
-+            'capsfilter caps=video/x-raw,max-framerate=%F/1 ! \
++            'capsfilter caps=video/x-raw,pixel-aspect-ratio=1/1,max-framerate=%F/1 ! \
 +             videoconvertscale chroma-mode=none dither=none matrix-mode=output-only n-threads=%T ! \
 +             video/x-raw,format=NV12,pixel-aspect-ratio=1/1 ! \
 +             queue ! \
