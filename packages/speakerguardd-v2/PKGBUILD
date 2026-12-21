@@ -99,7 +99,10 @@ build() {
 
 check() {
   cd "$_src"
-  cargo test --locked --release "${_crates[@]}"
+  # The tests use the release profile without LTO: LTO took most of the test build.
+  # Its own profile name keeps them out of target/release, which this package ships.
+  CARGO_PROFILE_PKGTEST_INHERITS=release CARGO_PROFILE_PKGTEST_LTO=off \
+    cargo test --locked --profile pkgtest "${_crates[@]}"
   python -I packaging/session/test_provision.py
   python -I packaging/session/test_wiring.py
   python -I packaging/session/test_verify.py
