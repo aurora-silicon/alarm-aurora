@@ -440,6 +440,15 @@ UNKEYED_UBOOT_IMAGES = {
     'f52b42aee87f369d85e6ffe1ada4a6f61388e6fa5271cfa90fa510b9f78437d2': '5c0d5fe1a222edac2ffad2face9c720a443b7c06',
 }
 
+# The oldest U-Boot source each aura release may be paired with, newest aura
+# first: (aura release, U-Boot commit time, commit). Aura 1.0.0b23 with a U-Boot
+# from before the MTP live handoff left the J516s without its built-in keyboard
+# and trackpad; with e03891d1 the same Mac is clean. The aura packages guard
+# the same pairing with a versioned uboot-aurora dependency.
+UBOOT_MINIMUMS = (
+    ((1, 0, 0, 0, 23, 0, 0), '20261220091928', 'e03891d1dcb8'),
+)
+
 
 def uboot_version(uboot):
     """The version in a U-Boot image's banner, such as '2026.07-aurora-src.20261215133403-g1a09488a581d', or None."""
@@ -1271,7 +1280,37 @@ class Update:
                         "(run 'sudo update-aura --allow-downgrade' once to allow it)")
             return (f"the candidate's aura {built} is older than the running Stage 2 {running} "
                     "(run 'sudo update-aura --allow-downgrade' once to allow it)")
-        return self.uboot_downgrade_hold(payload, target)
+        return self.uboot_minimum_hold(payload, target) or self.uboot_downgrade_hold(payload, target)
+
+    def uboot_minimum_hold(self, payload, target):
+        """Why `payload` pairs its aura with a U-Boot older than that aura needs, or None.
+
+        A partial upgrade can install a new aura and keep an old U-Boot. The
+        live image is kept then, even when it already holds the same U-Boot.
+        Without a live image there is nothing to keep, so refuse outright.
+        Only a U-Boot of known source (uboot_source) can be shown to be too
+        old; uboot_downgrade_hold judges a change to one of unknown source.
+        """
+        built = aura_tag(payload)
+        release = aura_release(built, aura=True)
+        candidate = stage2_uboot(payload)
+        source = uboot_source(candidate) if candidate is not None else None
+        if release is None or source is None:
+            return None
+        minimum = next((entry for entry in UBOOT_MINIMUMS if release >= entry[0]), None)
+        if minimum is None:
+            return None
+        _, stamp, commit = minimum
+        needed, (time, found) = datetime.strptime(stamp, '%Y%m%d%H%M%S'), source
+        if time >= needed:
+            return None
+        reason = (f"aura {built} needs U-Boot source {needed:%Y-%m-%d %H:%M:%S} UTC {commit} or newer, but the "
+                  f"candidate's U-Boot is source {time:%Y-%m-%d %H:%M:%S} UTC{f' {found}' if found else ''}. "
+                  "Upgrade the whole system so that aura and uboot-aurora match, then run 'sudo update-aura' again "
+                  "(or run 'sudo update-aura --allow-downgrade' once to allow it)")
+        if target is None or not target.is_file():
+            raise Refused(reason)
+        return reason
 
     def boot_storage_nodes(self):
         """This Mac's internal storage controller and the mailbox and SART it uses, from the live

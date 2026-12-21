@@ -1,11 +1,11 @@
 {
   "repository": "https://github.com/aurora-silicon/fedora-aurora",
-  "commit": "106ff6b3f0c6858d0c41121f386788229f9e64b7",
+  "commit": "31754baca78229d22a5eb61dcd1851c194850002",
   "source_directory": "packages/update-aura",
   "copy_directory": "packages/update-aura",
   "upstream_files_sha256": {
-    "bootchain.py": "d301dcfebeea1e63eb3e5a4fb16fb7d84325e526694d2528c13313e51f262268",
-    "test_bootchain.py": "f9ca764a486a956228ea737960ec16b1c93f71263748cf688be3a66d98455815"
+    "bootchain.py": "3c830924a063285aaced0f53b172f67b63aaa408f21d0c4dad6925adb0fef7df",
+    "test_bootchain.py": "06996ad502703b6ee92f1b6e1f23867e7b911fe66bf372c71fa8aecfaacc304c"
   },
-  "adaptations": "None in these files: change them in fedora-aurora first and copy them here. Arch-specific paths are handled in bootchain_arch.py. Vendored from fedora-aurora#1004 (106ff6b3f0c6, on fedora-aurora main ce8d9e2a, #999): refuses to arm, write or --retry rearm a Stage 2 when the running kernel command line pins apple_sep.os_uuid_hi/lo but no SEP diag/os_identity exists, and rechecks the identity mirror before --retry rearms a spent trial."
+  "adaptations": "None in these files: change them in fedora-aurora first and copy them here. Arch-specific paths are handled in bootchain_arch.py. Vendored from fedora-aurora#1014 (31754baca782, on fedora-aurora main c6883c40): keeps the live Stage 2 when the U-Boot is older than the source the aura release needs (UBOOT_MINIMUMS)."
 }
