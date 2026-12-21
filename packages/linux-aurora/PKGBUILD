@@ -107,7 +107,9 @@ _package_kernel() {
   # speaks only 1 and 2 and crash-loops against this kernel.
   # linux#3212 speaker mux grant: speakerguardd-v2 before eccb71c2 (-19) fails
   # the switch test and leaves speakers muted at the floor.
-  conflicts=(linux-asahi 'aurora-fido<0.2.0-2' 'speakerguardd-v2<1.0.0alpha.2-19')
+  # drm/aurora drives M3 and newer GPUs; older Mesa does not find them under it.
+  conflicts=(linux-asahi 'aurora-fido<0.2.0-2' 'speakerguardd-v2<1.0.0alpha.2-19'
+             'mesa-aurora<1:27.0.0_devel.202612200109' 'vulkan-aurora<1:27.0.0_devel.202612200109')
 
   cd "$srcdir/$_srcname"
   local modulesdir="$pkgdir/usr/lib/modules/$_release"
