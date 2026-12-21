@@ -1,7 +1,7 @@
 pkgname=aurora-flatpak-gl
 epoch=1
-pkgver=27.0.0_devel.202612202013.6ef90e98042
-pkgrel=4
+pkgver=27.0.0_devel.202612210805.5670561c7f7
+pkgrel=1
 pkgdesc='Aurora Mesa Flatpak GL extension for Freedesktop 25.08 and 26.08 (aarch64; x86_64 apps under FEX with aurora-flatpak-gl-x86_64)'
 arch=('aarch64')
 url='https://github.com/aurora-silicon/alarm-aurora'
@@ -11,8 +11,8 @@ makedepends=('flatpak-builder' 'dbus' 'python')
 options=('!strip' '!debug')
 install=aurora-flatpak-gl.install
 backup=('etc/profile.d/aurora-flatpak-gl.sh')
-_commit=6ef90e9804236a94800b40cb21bde70a5c65434f
-_sha256=d75e9d0c192273c719e0cfdc529babc2a77dccd77765c168f29dff9fb8a15b81
+_commit=5670561c7f709cf58e34a267923aead85db3c018
+_sha256=309536c97330e7e1e8033a77f7f7bd815d05887ed2f03c903e5f9bcb5edba8fe
 source=(aurora-flatpak-gl 60-aurora-flatpak-gl.conf aurora-flatpak-gl.sh
         build-extension.sh org.freedesktop.Platform.GL.aurora.yml.in validate-repo.sh validate-repository.py LICENSE
         user-gl.py aurora-flatpak-gl-user.service
@@ -21,7 +21,7 @@ source=(aurora-flatpak-gl 60-aurora-flatpak-gl.conf aurora-flatpak-gl.sh
 sha256sums=('6f27d31f1705f2d7e9707e1cf364122cdfa599e7d38507471fd04fb6d2276a98'
             '32cf9c71aef5f13664369f299a2872835302410fd1a03ddca2a13a87879357b3'
             'e193fb70d360d81729615a18e9eb08dd715839f78767d82fde218727b1ca49f2'
-            '2536436f3dce9d1e42277432c6c55295d3dae7b28388f4a919824806044a220d'
+            'f046a9d2a7a9224d44c601e0c806aafee62c7e33ec3194cf2ae1243b3dcddc52'
             'cc2274f767e8f15413b553e08ec16beb9e1be1069102b6e9d1711caa2c0e7d0e'
             'da14ca864bda4cb8f1e7b10f8f2b08527fb5761b89ed848b336a284ea53843c7'
             '744d82273dd097a72238ce1700822a4deb27465eb623acdbd535e439cd30a310'
@@ -36,6 +36,12 @@ sha256sums=('6f27d31f1705f2d7e9707e1cf364122cdfa599e7d38507471fd04fb6d2276a98'
             '707111e2c1d0ad199a4a610cf18206da2b7185fccf1306727da6a4730770d893')
 
 build() {
+  # CI hands over the extension that aurora-silicon/mesa built for this commit.
+  # check() and package() validate it like a local build.
+  if [[ -f ${AURORA_FLATPAK_GL_REPO_TAR:-} ]]; then
+    tar -xf "$AURORA_FLATPAK_GL_REPO_TAR" -C "$srcdir"
+    return
+  fi
   export AURORA_MESA_COMMIT=$_commit AURORA_MESA_SHA256=$_sha256
   # Build in makepkg's isolated home. Never use a host Flatpak installation.
   export XDG_DATA_HOME="$srcdir/flatpak-data" XDG_CACHE_HOME="$srcdir/flatpak-cache"
@@ -72,6 +78,9 @@ package() {
   install -Dm644 aurora-flatpak-gl.sh "$pkgdir/etc/profile.d/aurora-flatpak-gl.sh"
   install -d "$pkgdir/usr/share/aurora-flatpak-gl"
   cp -a "$srcdir/repo" "$pkgdir/usr/share/aurora-flatpak-gl/repo"
+  # validate-repo.sh runs "ostree checkout", which leaves a 315 MB uncompressed
+  # cache in the repository.
+  rm -rf "${pkgdir:?}/usr/share/aurora-flatpak-gl/repo/uncompressed-objects-cache"
   # With aurora-flatpak-gl-x86_64 installed, enable also exports and installs
   # the x86_64 extension, so x86_64 apps find the files the override lists for
   # their architecture; the hook does it again when the trees or the FEX

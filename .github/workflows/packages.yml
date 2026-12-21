@@ -296,6 +296,19 @@ jobs:
                 chroot out/container /bin/bash /src/scripts/test-gnome-settings-daemon-upgrade /tmp/package-build
               fi
             ' build '${{ matrix.package }}' 2>&1 | tee build.log
+      # aurora-silicon/mesa builds the extension once for every distribution.
+      # Without a verified payload the package builds it from source.
+      - name: Fetch the shared Flatpak GL build
+        if: matrix.package == 'aurora-flatpak-gl'
+        timeout-minutes: 60
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          package=packages/aurora-flatpak-gl
+          mesa=$(sed -n 's/^_commit=//p' "$package/PKGBUILD")
+          libva=$(python3 -c 'import json; print(json.load(open("sources.json"))["libva-v4l2-request-avd"]["commit"])')
+          python3 scripts/fetch-flatpak-gl.py "$mesa" out/flatpak-gl.tar --libva "$libva"
       - name: Build Flatpak GL in signed ALARM OCI root
         if: matrix.package == 'aurora-flatpak-gl'
         run: |
@@ -303,6 +316,7 @@ jobs:
           python3 scripts/fetch-base.py
           docker import cache/base/ArchLinuxARM-aarch64.tar.gz aurora-alarm-build
           docker run --rm --privileged --security-opt apparmor=unconfined \
+            -e AURORA_FLATPAK_GL_REPO_TAR=/src/out/flatpak-gl.tar \
             -v "$PWD:/src" -w /src aurora-alarm-build \
             /bin/bash scripts/ci-build-alarm-container aurora-flatpak-gl 2>&1 | tee build.log
       - name: Build x86 FEX guest layer in Arch multilib container
