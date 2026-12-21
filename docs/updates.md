@@ -71,6 +71,12 @@ to allow it). In both cases pacman's kernel update still completes, and the upda
 loads, for example `Stage 1 loads aura/stage2.bin, not m1n1/boot-ctxr.bin: not touching the boot chain`.
 A trial this updater armed that never booted is withdrawn when it fails either check.
 
+Each aura release has a minimum U-Boot source (`UBOOT_MINIMUMS` in `bootchain.py`); the aura
+package guards the same pairing with a versioned `uboot-aurora` dependency. Aura 1.0.0b23 needs `e03891d1`: with a U-Boot from before the MTP live handoff,
+the J516s has no built-in keyboard or trackpad. If a partial upgrade left an older U-Boot installed,
+the updater keeps the live Stage 2, arms no trial and names both sources; upgrade the whole system.
+`sudo update-aura --allow-downgrade` overrides this once.
+
 ### DT ABI generations
 
 `linux-aurora` ships `/usr/lib/modules/<release>/dtb-abi` (`packages/linux-aurora/dtb-abi`, the same value
