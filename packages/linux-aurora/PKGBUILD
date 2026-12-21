@@ -5,16 +5,16 @@
 # (.github/workflows/kernel-dist.yml there). This recipe packages that build:
 # uname -r, the modules and their signatures are the same on each of them.
 
-_auroraver=7.3.0
-_aurorarel=0
+_auroraver=7.4.0
+_aurorarel=1
 pkgrel=1
 
 # The published build: dist-<version>-aurora<N>, made from this commit on
 # aurora-silicon/linux main. Every bump is a PR that moves these values; its
 # cold-boot qualification is recorded in the PR's attached qualification
 # evidence before channel publication.
-_commit=14684aee7579824f311c42ad54018e6d62ac089a
-_sha256=0000000000000000000000000000000000000000000000000000000000000000
+_commit=adf311a842ebe77a3148f4f5ab89bea993d975a1
+_sha256=2b421735c70ebb05596a1ae929cf929e6664e796c376d9b8fdd101298a01f368
 _release=${_auroraver/rc/-rc}-aurora${_aurorarel}
 
 # 1 with a kernel pin whose configuration resolves CONFIG_ARM64_CTXR_EXECMEM=y
