@@ -529,6 +529,10 @@ class Recipes(unittest.TestCase):
         kernel = (ROOT / 'packages/linux-aurora/PKGBUILD').read_text()
         self.assertRegex(kernel, r'(?m)^  depends=\(.* aurora-stage2-trial .*\)$')
 
+    def test_aura_requires_uboot_with_mtp_live_handoff(self):
+        aura = (ROOT / 'packages/aura/PKGBUILD').read_text()
+        self.assertRegex(aura, r"(?m)^  depends=\(.*'uboot-aurora>=2026\.07\.aurora15'.*\)$")
+
     def test_the_kernel_ships_its_dt_abi_generation(self):
         kernel = (ROOT / 'packages/linux-aurora/PKGBUILD').read_text()
         self.assertRegex(kernel.split('sha256sums=', 1)[0], r'(?m)^\s+dtb-abi\)$')
