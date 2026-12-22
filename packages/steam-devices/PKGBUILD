@@ -1,0 +1,25 @@
+# Valve's udev rules for the controllers Steam drives itself. Arch builds them
+# from its x86-only steam package in multilib, so Arch Linux ARM has none.
+pkgname=steam-devices
+_commit=22ec85e5ff5ea2e15c56d71a41bcbef46356cd60
+pkgver=1.0.0.61.r100.g22ec85e5ff5
+pkgrel=1
+pkgdesc='udev rules for the game controllers and VR headsets that Steam uses'
+arch=('any')
+url='https://github.com/ValveSoftware/steam-devices'
+license=('MIT')
+depends=('kmod' 'systemd')
+install=steam-devices.install
+source=("$pkgname-$_commit.tar.gz::https://codeload.github.com/ValveSoftware/steam-devices/tar.gz/$_commit")
+sha256sums=('ca8d13d1ad744c495a10be95ab75deff27045208c5e22d799642863c1a65d0a1')
+
+check() {
+  cd "$pkgname-$_commit"
+  udevadm verify --resolve-names=never --no-style ./*.rules
+}
+
+package() {
+  cd "$pkgname-$_commit"
+  install -Dm644 -t "$pkgdir/usr/lib/udev/rules.d" 60-steam-input.rules 60-steam-vr.rules
+  install -Dm644 LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+}
