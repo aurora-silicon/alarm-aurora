@@ -438,8 +438,8 @@ def git_blob(path):
 # #372, #453, #520, #601, #625, #656, #693, #698; U-Boot source order: #857 and #862 backported to the #698
 # base, fedora-aurora 170473e4) as git blob ids: these files are shared with Fedora byte for byte.
 FEDORA_BLOBS = {
-    'bootchain.py': '870c8765b45b50580f425c936f12af61437c7ced',
-    'test_bootchain.py': '8c60cbd71b1f21d1f0af4093d9ff7cf75545f22c',
+    'bootchain.py': 'cb0b4d87301548098f32df18b0c8165dd16d8418',
+    'test_bootchain.py': '70779e1c5b56dae1062198e4f5784ebe3e0e46db',
     'aurora-stage2-commit.service': '741bacf9ee8eed1f4760542ea932ae4499d6d309',
     'aurora-stage2-guard.service': '693a255c2bedb707e55fb0e7db45ae9d9d87949d',
     'aurora-stage2-guard.timer': '02dfb37c3eb71a9531276a026b25c62ac84ef1cb',
