@@ -1,7 +1,7 @@
 pkgbase=aurora-firstboot
 pkgname=(aurora-firstboot aurora-power-budget aurora-gamemode aurora-secboot)
 pkgver=0.1.13
-pkgrel=23
+pkgrel=24
 pkgdesc='Aurora per-install root encryption and Linux owner setup'
 arch=('any')
 license=('MIT')
@@ -17,6 +17,16 @@ package_aurora-firstboot() {
   install -Dm644 /dev/stdin "$pkgdir/usr/lib/systemd/system-preset/90-aurora-firstboot.preset" <<'EOF'
 enable aurora-firstboot.service
 enable aurora-initrd-keymap.path
+EOF
+  # From aurora-platform#163; drop this once the pinned commit contains it.
+  install -Dm644 /dev/stdin "$pkgdir/usr/lib/systemd/system/plasmalogin.service.d/aurora-notch.conf" <<'EOF'
+[Service]
+# KWin does not know about the camera notch: title bars and fullscreen windows
+# would end up behind it and the rounded corners. Give Plasma the picture that
+# starts below the notch (the kernel keeps the rows beside it black). Macs
+# without a notch have no such file. To keep the full panel, create an empty
+# /etc/systemd/system/plasmalogin.service.d/aurora-notch.conf.
+ExecStartPre=-+/bin/sh -c 'for f in /sys/class/drm/card*-eDP-*/notch; do if [ -e "$f" ]; then echo hidden > "$f"; fi; done'
 EOF
 }
 package_aurora-power-budget() {
