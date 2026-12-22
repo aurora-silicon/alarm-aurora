@@ -218,8 +218,22 @@ jobs:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
           persist-credentials: false
+      # The pull request built this package from the tree that is now main: take
+      # those files over instead of compiling them again. Anything in doubt builds.
+      - name: Reuse the pull request's build
+        id: reuse
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        timeout-minutes: 10
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PACKAGE: ${{ matrix.package }}
+        run: |
+          set -euo pipefail
+          python3 scripts/reuse-pr-build.py --package "$PACKAGE" > reuse.txt 2> >(tee build.log >&2)
+          cat reuse.txt >> "$GITHUB_OUTPUT"
       - name: Reuse the signed ALARM root archive
-        if: matrix.package != 'mesa-aurora-fex-guest'
+        if: steps.reuse.outputs.reused != 'true' && matrix.package != 'mesa-aurora-fex-guest'
         uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: cache/base
@@ -237,7 +251,7 @@ jobs:
           restore-keys: |
             alarm-ccache-v1-${{ matrix.package }}-${{ runner.arch }}-
       - name: Prepare build capacity for Firefox
-        if: matrix.package == 'firefox'
+        if: steps.reuse.outputs.reused != 'true' && matrix.package == 'firefox'
         run: |
           sudo rm -rf /usr/local/lib/android /opt/ghc /usr/share/dotnet /usr/local/share/boost /opt/hostedtoolcache /usr/local/.ghcup || true
           docker system prune -af || true
@@ -246,7 +260,7 @@ jobs:
           free -g
           df -h "$GITHUB_WORKSPACE"
       - name: Build package in signed ALARM root filesystem
-        if: matrix.package != 'mesa-aurora-fex-guest' && matrix.package != 'aurora-flatpak-gl' && matrix.package != 'aurora-flatpak-gl-x86_64'
+        if: steps.reuse.outputs.reused != 'true' && matrix.package != 'mesa-aurora-fex-guest' && matrix.package != 'aurora-flatpak-gl' && matrix.package != 'aurora-flatpak-gl-x86_64'
         run: |
           set -euo pipefail
           jobs="$(nproc)"
@@ -299,7 +313,7 @@ jobs:
       # aurora-silicon/mesa builds the extension once for every distribution.
       # Without a verified payload the package builds it from source.
       - name: Fetch the shared Flatpak GL build
-        if: matrix.package == 'aurora-flatpak-gl'
+        if: steps.reuse.outputs.reused != 'true' && matrix.package == 'aurora-flatpak-gl'
         timeout-minutes: 60
         env:
           GH_TOKEN: ${{ github.token }}
@@ -310,7 +324,7 @@ jobs:
           libva=$(python3 -c 'import json; print(json.load(open("sources.json"))["libva-v4l2-request-avd"]["commit"])')
           python3 scripts/fetch-flatpak-gl.py "$mesa" out/flatpak-gl.tar --libva "$libva"
       - name: Build Flatpak GL in signed ALARM OCI root
-        if: matrix.package == 'aurora-flatpak-gl'
+        if: steps.reuse.outputs.reused != 'true' && matrix.package == 'aurora-flatpak-gl'
         run: |
           set -euo pipefail
           python3 scripts/fetch-base.py
@@ -320,22 +334,24 @@ jobs:
             -v "$PWD:/src" -w /src aurora-alarm-build \
             /bin/bash scripts/ci-build-alarm-container aurora-flatpak-gl 2>&1 | tee build.log
       - name: Build x86 FEX guest layer in Arch multilib container
-        if: matrix.package == 'mesa-aurora-fex-guest'
+        if: steps.reuse.outputs.reused != 'true' && matrix.package == 'mesa-aurora-fex-guest'
         run: |
           set -euo pipefail
           docker run --rm -v "$PWD:/src" -w /src archlinux:base-devel \
             bash scripts/ci-build-fex-guest 2>&1 | tee build.log
       - name: Build the x86_64 Flatpak GL extension in an Arch container
-        if: matrix.package == 'aurora-flatpak-gl-x86_64'
+        if: steps.reuse.outputs.reused != 'true' && matrix.package == 'aurora-flatpak-gl-x86_64'
         run: |
           set -euo pipefail
           # flatpak-builder needs namespaces for its build sandbox.
           docker run --rm --privileged --security-opt apparmor=unconfined \
             -v "$PWD:/src" -w /src archlinux:base-devel \
             bash scripts/ci-build-flatpak-gl-x86_64 2>&1 | tee build.log
-      # Provenance for the exact package bytes; publication verifies it.
+      # Provenance for the exact package bytes; publication verifies it. A pull
+      # request's own lets main reuse the build (scripts/reuse-pr-build.py). A
+      # fork's run has no token to sign with.
       - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
-        if: success() && github.event_name != 'pull_request'
+        if: success() && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
         with:
           subject-path: out/packages/*.pkg.tar.*
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
