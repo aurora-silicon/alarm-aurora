@@ -17,11 +17,11 @@
 # Run by 99-aurora-limine.hook after every kernel, initramfs, command line or limine change.
 # --no-clean is used by image builders and migration. Keep both formats and let the caller clean FAT.
 #
-# With /etc/aurora/keep-previous-kernel, the running kernel is not lost when its package is upgraded: the copy it
-# started from moves to ESP/Aurora/limine/@previous/ (no package can have that name) and is listed after the
+# The running kernel is not lost when its package is upgraded: the copy it started from moves to ESP/Aurora/limine/@previous/ (no package can have that name) and is listed after the
 # installed kernels, never the default. 10-aurora-limine-keep.hook runs --keep-modules before pacman removes its
 # modules; they go back to /usr/lib/modules/<release> without the files that mark an installed kernel. Only a
 # kernel that runs is kept, so one that never started cannot take its place. It gives way when the ESP is short.
+# No failure to keep it stops the new kernel. /etc/aurora/no-previous-kernel turns this off;
 # --forget-previous removes it (aurora-limine-migrate --undo).
 set -uo pipefail
 clean=1; [[ ${1:-} != --no-clean ]] || clean=0
@@ -37,7 +37,7 @@ omarchy_gate=${AURORA_OMARCHY_LIMINE_GATE:-/var/lib/omarchy/limine.enabled}
 monitor_free=${AURORA_LIMINE_MONITOR_FREE:-/usr/share/aura/monitor-free}
 compatible=${AURORA_LIMINE_COMPATIBLE:-/proc/device-tree/compatible}
 uki_stub=${AURORA_LIMINE_UKI_STUB:-/usr/lib/systemd/boot/efi/linuxaa64.efi.stub}
-keep_switch=${AURORA_LIMINE_KEEP_SWITCH:-/etc/aurora/keep-previous-kernel}
+keep_off=${AURORA_LIMINE_KEEP_OFF:-/etc/aurora/no-previous-kernel}
 kept_modules=${AURORA_LIMINE_KEPT_MODULES:-/usr/lib/aurora/previous-modules}
 modules_cleanup=${AURORA_LIMINE_MODULES_CLEANUP:-/usr/lib/systemd/system/linux-modules-cleanup.service}
 running=${AURORA_LIMINE_RUNNING_RELEASE:-$(uname -r)}
@@ -88,20 +88,21 @@ clean_modules() {
   done
 }
 
-# Take the kept kernel off the menu, then off the ESP.
+# Take the kept kernel off the menu, then off the ESP. A full or failing ESP must not stop the new kernel here: the
+# entry is never the default, and the menu written at the end lists only what is there.
 drop_previous() {
   [[ -d $previous ]] || return 0
   if [[ -f $conf ]] && grep -q '/Aurora/limine/@previous/' "$conf"; then
     awk 'BEGIN { RS = ""; ORS = "\n\n" } !/\/Aurora\/limine\/@previous\//' "$conf" > "$conf.new" &&
       sync "$conf.new" && mv -f "$conf.new" "$conf" && sync -f "$ESP" ||
-      { rm -f "$conf.new"; fail "cannot take the previous kernel off $conf"; }
+      { rm -f "$conf.new"; log "cannot take the previous kernel off $conf yet"; }
   fi
-  rm -f "$previous"/{release,linux.efi,Image,initramfs.img}{,.new} && rmdir "$previous" || fail "cannot remove $previous"
+  rm -f "$previous"/{release,linux.efi,Image,initramfs.img}{,.new} && rmdir "$previous" || log "cannot remove $previous"
 }
 
 case ${1:-} in
   --keep-modules)
-    if [[ -e $keep_switch && ! -e $modules_cleanup ]]; then keep_modules; fi
+    if [[ ! -e $keep_off && ! -e $modules_cleanup ]]; then keep_modules; fi
     exit 0 ;;
   --forget-previous)
     drop_previous; clean_modules ''; rm -rf "$kept_modules"
@@ -220,7 +221,7 @@ for k in "${kernels[@]}"; do
     src+=("$boot/vmlinuz-$k" "$boot/initramfs-$k.img"); dst+=("$dir/$k/Image" "$dir/$k/initramfs.img")
   fi
   (( uki )) && { src+=("${built[$k]}"); dst+=("$dir/$k/linux.efi"); }
-  if [[ -e $keep_switch ]]; then
+  if [[ ! -e $keep_off ]]; then
     printf '%s\n%s\n' "${release[$k]}" "$cmdline" > "$labels/$k" || fail "cannot write $labels/$k; $conf is unchanged"
     src+=("$labels/$k"); dst+=("$dir/$k/release")
   fi
@@ -262,17 +263,16 @@ previous_ok() {
 
 # The kernel this boot runs, if the installed one replaces it: its ESP copy is what started.
 replaced=''
-if [[ ! -e $keep_switch ]]; then
+if [[ -e $keep_off ]]; then
   drop_previous
   rm -rf "$kept_modules"
-elif [[ -e $modules_cleanup ]]; then
-  log "not keeping the previous kernel: kernel-modules-hook removes its modules at the next boot"
-  drop_previous
 else
   previous_ok || drop_previous
   for k in "${kernels[@]}"; do
     [[ $(release_of "$dir/$k") == "$running" && ${release[$k]} != "$running" && ! -f $modules/$running/pkgbase ]] || continue
-    if [[ -f $kept_modules/$running/modules.dep ]]; then replaced=$k
+    if [[ -e $modules_cleanup ]]; then
+      log "not keeping $running: kernel-modules-hook removes its modules at the next boot"
+    elif [[ -f $kept_modules/$running/modules.dep ]]; then replaced=$k
     else log "not keeping $running: its modules are gone"; fi
   done
 fi
@@ -289,9 +289,17 @@ if [[ -n $replaced ]]; then
   src=("${old_src[@]}" "${src[@]}") dst=("${old_dst[@]}" "${dst[@]}")
   if ! room_for_copies; then
     log "no room to keep $running on the ESP: $shortage"
-    src=("${all_src[@]}") dst=("${all_dst[@]}") replaced=''
-    rm -rf "$kept_modules"
+    replaced=''
   fi
+  src=("${all_src[@]}") dst=("${all_dst[@]}")
+  # In a subshell, put() fails for this copy only. The label comes last, so a cut-off copy is never offered.
+  if [[ -n $replaced ]] && ! ( install -d "$previous" || exit 1
+                               for i in "${!old_src[@]}"; do put "${old_src[$i]}" "${old_dst[$i]}"; done ); then
+    log "cannot keep $running on the ESP"
+    replaced=''
+    drop_previous
+  fi
+  [[ -n $replaced ]] || rm -rf "$kept_modules"
 elif [[ -d $previous ]] && ! room_for_copies; then
   log "no room to keep $(release_of "$previous") on the ESP any longer: $shortage"
   drop_previous
@@ -355,7 +363,7 @@ can_reclaim() {
 prune_copies() {
   local d k
   for k in "${kernels[@]}"; do
-    [[ -e $keep_switch ]] || rm -f "$dir/$k/release"
+    [[ ! -e $keep_off ]] || rm -f "$dir/$k/release"
     if (( uki_only )); then
       rm -f "$dir/$k/Image" "$dir/$k/initramfs.img" || fail "cannot remove redundant copies for $k"
     elif (( ! uki )); then
@@ -381,13 +389,9 @@ if ! room_for_copies; then
 fi
 
 for k in "${kernels[@]}"; do install -d "$dir/$k"; done
-[[ -z $replaced ]] || install -d "$previous"
 for i in "${!src[@]}"; do
   # A copy that is about to change is no longer the release its label names, until the new label follows it.
-  case ${dst[$i]} in
-    "$previous"/*|*/release) ;;
-    *) cmp -s "${src[$i]}" "${dst[$i]}" || rm -f "${dst[$i]%/*}/release" ;;
-  esac
+  [[ ${dst[$i]} == */release ]] || cmp -s "${src[$i]}" "${dst[$i]}" || rm -f "${dst[$i]%/*}/release"
   put "${src[$i]}" "${dst[$i]}"
 done
 if [[ -n $replaced ]]; then

@@ -18,7 +18,7 @@ ESP/limine.conf                              the menu, written by aurora-limine-
 ESP/Aurora/limine/<pkgbase>/Image            copy of /boot/vmlinuz-<pkgbase>
 ESP/Aurora/limine/<pkgbase>/initramfs.img    copy of /boot/initramfs-<pkgbase>.img
 ESP/Aurora/limine/<pkgbase>/linux.efi        the two as a UKI, on a Mac with a CTXR exec window only
-ESP/Aurora/limine/@previous/                 the previous kernel, only if switched on (below)
+ESP/Aurora/limine/@previous/                 the previous kernel (below)
 ESP/Aurora/limine/state                      pending, switched, or native (absent: not moved)
 ESP/EFI/limine/BOOTAA64.EFI                  Limine while the move is pending
 ESP/EFI/BOOT/BOOTAA64.EFI                    U-Boot's loader slot: GRUB, then Limine once switched
@@ -124,21 +124,17 @@ Aurora's Limine is skipped with exit 0; `--require` makes that a failure.
 ## The previous kernel
 
 pacman removes the old kernel when it installs the new one, so if the new one does not start there is nothing else
-in the menu to start. Off by default for now:
-
-```
-sudo mkdir -p /etc/aurora && sudo touch /etc/aurora/keep-previous-kernel
-sudo /usr/lib/aurora/aurora-limine-update
-```
-
-From then on, an upgrade that replaces the running kernel keeps it: `aurora-limine-update` copies the files it
+in the menu to start. So an upgrade that replaces the running kernel keeps it: `aurora-limine-update` copies the files it
 started from to `Aurora/limine/@previous/` and lists them as `<name> (previous kernel <release>)`, after the
 installed kernels. The default stays the new kernel. `10-aurora-limine-keep.hook` sets the modules aside before the
 transaction, and they go back to `/usr/lib/modules/<release>` without `pkgbase`, `vmlinuz` and the device trees, so
 `update-aura` and `mkinitcpio` do not take them for an installed kernel.
 
 - Only a kernel that is running is kept. After two upgrades without a restart, the entry is still the kernel that runs.
-- The new kernel comes first. When the ESP is short of room, the previous one goes, with a message.
+- The new kernel comes first. When the ESP is short of room, or anything about keeping the old one fails, the old one
+  goes, with a message.
+- It needs this version of `aurora-boot` to be installed before the upgrade starts. The first `pacman -Syu` that brings
+  both does not keep a kernel yet.
 - The device trees are the new kernel's: Stage 2 hands them over, and it follows the installed kernel. If the new
   kernel's trees are what fails, this entry does not help.
 - If its initramfs was rebuilt since the last restart, the copy has the rebuilt one.
@@ -156,7 +152,12 @@ sudo pacman -U --overwrite 'usr/lib/modules/*' linux-aurora-<version>-aarch64.pk
 The next `pacman -Syu` would bring the newer kernel again; `IgnorePkg = linux-aurora linux-aurora-headers aurora-userpages`
 in `/etc/pacman.conf` holds it back until a fixed one is out.
 
-Delete the file and run `aurora-limine-update` again to switch it off; that removes the copy and its modules.
+To switch it off, which also removes the copy and its modules:
+
+```
+sudo mkdir -p /etc/aurora && sudo touch /etc/aurora/no-previous-kernel
+sudo /usr/lib/aurora/aurora-limine-update
+```
 
 ## One-shot boots
 

@@ -169,7 +169,10 @@ class Fixture(unittest.TestCase):
                         AURORA_OMARCHY_LIMINE_GATE=str(r / 'var/lib/omarchy/limine.enabled'),
                         AURORA_LIMINE_MONITOR_FREE=str(r / 'usr/share/aura/monitor-free'),
                         AURORA_LIMINE_COMPATIBLE=str(r / 'proc/device-tree/compatible'),
-                        AURORA_LIMINE_UKI_STUB=str(self.uki_stub))
+                        AURORA_LIMINE_UKI_STUB=str(self.uki_stub),
+                        AURORA_LIMINE_KEEP_OFF=str(r / 'etc/aurora/no-previous-kernel'),
+                        AURORA_LIMINE_KEPT_MODULES=str(r / 'usr/lib/aurora/previous-modules'),
+                        AURORA_LIMINE_MODULES_CLEANUP=str(r / 'usr/lib/systemd/system/linux-modules-cleanup.service'))
 
     def calls(self):
         return self.log.read_text().splitlines() if self.log.exists() else []
