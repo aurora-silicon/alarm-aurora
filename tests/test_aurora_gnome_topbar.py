@@ -60,6 +60,9 @@ class AuroraGnomeTopbarTests(unittest.TestCase):
         build_img = (ROOT / 'scripts' / 'build-image').read_text()
         self.assertIn('aurora-gnome-topbar', build_img)
 
+    def test_monitors_sync_uses_only_the_systems_python(self):
+        self.assertEqual((PKG / 'aurora-gdm-monitors-sync').read_text().splitlines()[0], '#!/usr/bin/python3 -I')
+
     def test_named_pipes_do_not_block(self):
         # GDM waits for this script, so a pipe left by a user must not hang it.
         script = f'''
