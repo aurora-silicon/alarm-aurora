@@ -130,6 +130,9 @@ gnome_apps=(baobab decibels gdm gnome-backgrounds gnome-calculator gnome-calenda
   gst-thumbnailers gvfs gvfs-afc gvfs-dnssd gvfs-goa gvfs-gphoto2 gvfs-mtp gvfs-nfs gvfs-onedrive gvfs-smb gvfs-wsdd
   loupe malcontent nautilus orca papers rygel showtime simple-scan snapshot sushi tecla xdg-desktop-portal-gnome
   xdg-user-dirs-gtk yelp)
+# GNOME's setup offers only languages whose locale is installed, so with
+# en_US.UTF-8 alone it was English or nothing. This has all of them ready-made.
+[[ $profile == arch-minimal ]] || packages+=(glibc-locales)
 case $profile in
   arch-kde) packages+=(kwin-aurora iio-sensor-proxy-aurora plasma-meta plasma-workspace-wallpapers kinfocenter plasma-login-manager konsole dolphin plasma-nm firefox xdg-desktop-portal-kde plasma-setup kdialog plymouth plymouth-theme-aurora aurora-camera-denoise-framing);;
   # Nautilus media properties use GStreamer. Firefox pulls in FFmpeg, but

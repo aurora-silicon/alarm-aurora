@@ -67,6 +67,15 @@ class DesktopFirstBootTests(unittest.TestCase):
         self.assertFalse({'gnome-books', 'gnome-boxes', 'gnome-getting-started-docs', 'gnome-themes-standard',
                           'vino', 'gnome-terminal'} & set(apps + profile_packages('arch-gnome')))
 
+    def test_desktop_setup_can_offer_other_languages(self):
+        # GNOME's setup lists only languages whose locale is installed.
+        start = BUILD_IMAGE.index('\npackages=(base ') + 1
+        end = BUILD_IMAGE.index('\nesac\n', start) + len('\nesac\n')
+        select = 'set -euo pipefail; profile=$1\n' + BUILD_IMAGE[start:end] + 'printf "%s\\n" "${packages[@]}"'
+        for profile, expected in (('arch-gnome', True), ('arch-kde', True), ('arch-minimal', False)):
+            with self.subTest(profile=profile):
+                self.assertEqual('glibc-locales' in bash(select, profile).split(), expected)
+
     def test_gnome_installs_the_gstreamer_ffmpeg_decoder(self):
         self.assertIn('gst-libav', profile_packages('arch-gnome'))
         self.assertNotIn('gst-libav', profile_packages('arch-kde'))
