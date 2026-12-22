@@ -1,18 +1,18 @@
 pkgname=aurora-kbd-light
 pkgver=0.1.0
-pkgrel=10
+pkgrel=11
 pkgdesc='Keyboard backlight and display brightness that follow the ambient light sensor on Apple silicon MacBooks'
 arch=('aarch64')
 groups=('aurora-platform-apple-silicon')
 url='https://github.com/aurora-silicon/kbd-light'
 license=('MIT')
-_commit=7e61ca4a472458c62ce28c306b73ae7058df4d2b
+_commit=919b003d1c7856a61cc6fa13328b236759f92013
 depends=('glibc' 'systemd-libs')
 makedepends=('gcc' 'make' 'pkgconf')
 install=aurora-kbd-light.install
 source=("$pkgname-$_commit.tar.gz::https://codeload.github.com/aurora-silicon/kbd-light/tar.gz/$_commit"
         '90-aurora-kbd-light.rules')
-sha256sums=('56e9ac1af2269e638bcae8e791b03581e6bc46559e7f132dffa28f151e6aa099'
+sha256sums=('ab3d746f1f34b737d7cda59347f2a139625ad29ff6ef39bf71ffbaecb66c1aea'
             '3b5cfed33d60f91b9379ced7fd31cadf7a795df004cbba6e48ecdde709f451d0')
 
 build() {

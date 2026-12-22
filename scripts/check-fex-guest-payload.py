@@ -164,7 +164,7 @@ def check_imports(payload, libdir):
     seen = set()
     errors = []
     directory = payload.path(f'usr/{libdir}')
-    provider_name = f'usr/{libdir}/libdisplay-info.so.3'
+    provider_name = f'usr/{libdir}/libdisplay-info.so.4'
     provider = payload.file(provider_name)
     required = set()
     exported = set()
@@ -180,14 +180,14 @@ def check_imports(payload, libdir):
             raise ValueError(f'{name}: cannot inspect dynamic imports with readelf')
         imports = set()
         lines = result.stdout.decode('utf-8', 'replace').splitlines()
-        if path == provider and not any('(SONAME)' in line and '[libdisplay-info.so.3]' in line
+        if path == provider and not any('(SONAME)' in line and '[libdisplay-info.so.4]' in line
                                         for line in lines):
-            errors.append(f'{provider_name}: expected SONAME libdisplay-info.so.3')
+            errors.append(f'{provider_name}: expected SONAME libdisplay-info.so.4')
         for line in lines:
             if '(NEEDED)' in line:
                 needed = line.partition('[')[2].partition(']')[0]
                 if ((needed == 'libdisplay-info.so' or needed.startswith('libdisplay-info.so.'))
-                        and needed != 'libdisplay-info.so.3'):
+                        and needed != 'libdisplay-info.so.4'):
                     errors.append(f'{name}: unsupported libdisplay-info dependency: {line.strip()}')
             fields = line.split()
             if len(fields) < 8:
@@ -226,7 +226,7 @@ def validate_payload(root):
     check(check_locale)
     for _, arch, libdir, elf_class, machine in ARCHITECTURES:
         check(check_icd, arch, libdir, elf_class, machine)
-        for library in ('libdisplay-info.so.3', 'libEGL_mesa.so.0', 'libGLX_mesa.so.0',
+        for library in ('libdisplay-info.so.4', 'libEGL_mesa.so.0', 'libGLX_mesa.so.0',
                         'libgbm.so.1', 'gbm/dri_gbm.so', 'dri/asahi_dri.so',
                         'dri/zink_dri.so', 'dri/swrast_dri.so'):
             check(Payload.elf, f'usr/{libdir}/{library}', elf_class, machine)

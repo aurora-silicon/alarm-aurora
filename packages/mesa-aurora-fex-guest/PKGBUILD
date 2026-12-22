@@ -1,14 +1,14 @@
 # x86 payload for the aarch64 FEX host. CI builds this recipe on x86_64 Arch.
 pkgname=mesa-aurora-fex-guest
 epoch=1
-pkgver=27.0.0_devel.202612200926.ff856dd1b10
+pkgver=27.0.0_devel.202612220151.ede6b1ff5d1
 pkgrel=1
 pkgdesc='Aurora Mesa x86_64 and i686 graphics layer for the FEX guest'
 arch=('any')
 url='https://github.com/aurora-silicon/mesa'
 license=('MIT')
-_commit=ff856dd1b10b1cb9e487f07a34c029a606217626
-_sha256=6904a36b38ab8eca2c58209dadfaabb0666306f45b2e0104f1b5ffc03fee8f1c
+_commit=ede6b1ff5d1eeb4d61f5219af67cbf8d30f9dca9
+_sha256=2b673f04de80909a9f078f2a743b3a12ca396034b01660679b2293ba14f61bb9
 makedepends=('meson' 'ninja' 'gcc-libs' 'gcc' 'lib32-gcc-libs' 'lib32-glibc' 'clang' 'llvm' 'libclc'
              'spirv-llvm-translator' 'spirv-tools' 'glslang' 'rust' 'rust-bindgen' 'cbindgen'
              'python-mako' 'python-yaml' 'python-packaging' 'python-ply' 'python-pycparser'
@@ -24,7 +24,7 @@ source=("mesa-$_commit.tar.gz::https://codeload.github.com/aurora-silicon/mesa/t
         aurora-fex-mesa.service
         60-aurora-fex-mesa-upgrade.hook
         graphics_provider.json)
-sha256sums=('6904a36b38ab8eca2c58209dadfaabb0666306f45b2e0104f1b5ffc03fee8f1c' 'bb5094ed9c5377aae62925f57c7f3c3f75bd3d64b2cd70647277398bc4aa19f3'
+sha256sums=('2b673f04de80909a9f078f2a743b3a12ca396034b01660679b2293ba14f61bb9' 'bb5094ed9c5377aae62925f57c7f3c3f75bd3d64b2cd70647277398bc4aa19f3'
             'acd1e005a05bd8e229300a846863b6fcb3c29f389d66d9c8b903cb5d70913503'
             'ee9a8cdc6c19a194246c4e8695245ec84a72d85e5c907278a9c82a73cc44c8e7')
 # The embedded x86 layer is not linked against the host's libraries.
@@ -105,7 +105,7 @@ check() {
     [[ -e $vulkan ]] || vulkan=$srcdir/layer/usr/$directory/libvulkan_asahi.so
     for binary in "$srcdir/layer/usr/$directory/"libgallium-*.so \
                   "$vulkan" \
-                  "/usr/$directory/libdisplay-info.so.3"; do
+                  "/usr/$directory/libdisplay-info.so.4"; do
       readelf -h "$binary" | grep -q "Class:.*ELF$bits" || return 1
       if [[ $bits == 64 ]]; then
         readelf -h "$binary" | grep -q 'Machine:.*X86-64' || return 1
@@ -141,8 +141,8 @@ package() {
   cp -a "$srcdir/layer/usr" "$layer/"
   rm -rf "$layer/usr/include" "$layer/usr/lib/pkgconfig" "$layer/usr/lib32/pkgconfig"
   # The guest root has no libdisplay-info, which libvulkan_asahi needs.
-  cp -L /usr/lib/libdisplay-info.so.3 "$layer/usr/lib/"
-  cp -L /usr/lib32/libdisplay-info.so.3 "$layer/usr/lib32/"
+  cp -L /usr/lib/libdisplay-info.so.4 "$layer/usr/lib/"
+  cp -L /usr/lib32/libdisplay-info.so.4 "$layer/usr/lib32/"
   # The guest root links usr/lib32/locale to usr/lib/locale, which holds only
   # C.utf8. x86_64 programs fall back to the host's usr/lib/locale archive
   # through FEX, but the host has no usr/lib32, so i686 glibc finds no locale at

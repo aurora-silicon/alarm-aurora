@@ -1,12 +1,12 @@
 pkgbase=aurora-audio
 pkgname=('aurora-audio' 'aurora-audio-legacy-speakers')
 pkgver=4.1.aurora2
-pkgrel=33
+pkgrel=36
 pkgdesc='Aurora Apple Silicon PipeWire/WirePlumber microphone, jack and card profiles (speakers: speakerguardd v2)'
 arch=('any')
 url='https://github.com/aurora-silicon/asahi-audio'
 license=('MIT')
-_commit=e3cd2ed8b5f059b7c815fe4814878168666b9e39
+_commit=d7bc2c239e20653d3dbcace1bc18f805ee044104
 makedepends=('make' 'patch' 'python')
 # speakerguardd v2 drives every Mac's speakers from the Mac's own tuning:
 # aurora-audio installs no speaker graph, speaker FIR or raw speaker volume
@@ -16,14 +16,14 @@ source=("aurora-audio-${_commit}.tar.gz::https://codeload.github.com/aurora-sili
         90-aurora-audio.conf aurora-audio.hook 0001-install-no-speaker-graphs.patch
         99-aurora-speaker-irq.conf 90-aurora-max-quantum.conf aurora-speaker-stack aurora-speaker-stack.8 README.md
         0002-legacy-speakers-restore-plan-a-boards.patch gen-legacy-speakers.py)
-sha256sums=('1ed44079dc1a48bc85b56b44121976a12ae484e727642aa659400b6a788c3212'
+sha256sums=('63a0721e25c0e3b58ecbbbebce2b6a89df7fc62daf4d9d5f8de2090f326bacb5'
             '51aa32a5520783b65c972e9721a571a7a47b802f0b278b5c9a3ff9fbc4885fa7'
             'a39355d15c1cfd16372d0921313c80def045c6524b6938d3c041551a322e7953'
             '8cf2aac16e328ddc65677806a356e6636ed03926cc3a38f8d5ffd1816667e869'
             '16ab0080f8f57aa0bcd4ea9a4aa3146f8c0db998c0a5dd1f69ce08b07e715910'
             'b8726ca960ab182da1c69578cd9fbf1a9fcab5653a132149a9e388a61d541733'
-            '28111cb1169c939a318b784233f035240e87a9bda9728936341a68ee6fcbe01f'
-            '3de0be93347c72e88c79b28fa4cdb7dd2655faf71880fdcab6211c130cb808d2'
+            '45e9243400410fd5ff5a3c0dc966c7d10469fb4e1ae68659425fd82b8751ce9c'
+            '06227aee86f6065e010b7eb601b8935425e6090d385e96de2bbb117b7cf37127'
             '824b8c84e4bafd9beb38f4b659e68f826b683f76c9aa2ec9f446a74ddf204478'
             '5e4db0c844dd78f87cda25c14e381da160a3e5c3cdf40f201c6769e6455db504'
             '02c0b1f7f239d8237d76ef8123f6f7807c40ffeaad1b7d7f73d52aa2282c20be')
@@ -65,6 +65,7 @@ check() {
   test -s "$root/usr/share/wireplumber/scripts/device/asahi-headphone-law.lua"
   test -s "$root/usr/share/wireplumber/scripts/lib/asahi-headphone-utils.lua"
   test -s "$root/usr/share/wireplumber/scripts/default-nodes/aurora-network-sinks.lua"
+  test -s "$root/usr/share/wireplumber/scripts/default-nodes/aurora-raw-speakers.lua"
   test -s "$root/usr/share/wireplumber/scripts/node/aurora-speaker-default.lua"
   grep -qF 'device.routes.default-sink-volume = 0.125' "$wp"
   test -s "$root/usr/share/asahi-audio/j714/headphones.json"

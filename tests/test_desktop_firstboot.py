@@ -9,16 +9,6 @@ import unittest
 ROOT = Path(__file__).resolve().parents[1]
 BUILD_IMAGE = (ROOT/'scripts/build-image').read_text()
 PROFILES = ('arch-kde', 'arch-gnome', 'arch-minimal')
-# ALARM's gnome group in extra.db on 2026-12-21 (pacman -Sgq gnome).
-GNOME_GROUP = '''baobab decibels epiphany gdm gnome-backgrounds gnome-books gnome-boxes gnome-calculator gnome-calendar
-gnome-characters gnome-clocks gnome-color-manager gnome-connections gnome-console gnome-contacts
-gnome-control-center gnome-disk-utility gnome-font-viewer gnome-getting-started-docs gnome-keyring gnome-logs
-gnome-maps gnome-menus gnome-music gnome-remote-desktop gnome-session gnome-settings-daemon gnome-shell
-gnome-software gnome-system-monitor gnome-text-editor gnome-themes-standard gnome-tour gnome-user-docs
-gnome-user-share gnome-weather grilo-plugins gst-thumbnailers gvfs gvfs-afc gvfs-dnssd gvfs-goa gvfs-gphoto2
-gvfs-mtp gvfs-nfs gvfs-onedrive gvfs-smb gvfs-wsdd loupe malcontent nautilus orca papers rygel showtime
-simple-scan snapshot sushi tecla vino xdg-desktop-portal-gnome xdg-user-dirs-gtk yelp'''.split()
-GNOME_REPLACED = ('gnome-shell', 'gnome-control-center', 'gnome-settings-daemon', 'mutter', 'epiphany')
 
 
 def heredoc(path):
@@ -33,29 +23,64 @@ def profile_packages(profile):
 
 
 def bash(script, *args):
-    return subprocess.run(['bash', '-c', script, 'test', *args], check=True, text=True, capture_output=True,
-                          env={**os.environ, 'LC_ALL': 'C.UTF-8', 'GNOME_GROUP': ' '.join(GNOME_GROUP)}).stdout
+    return subprocess.run(['bash', '-c', script, 'test', *args], check=True, text=True,
+                          capture_output=True, env={**os.environ, 'LC_ALL': 'C.UTF-8'}).stdout
 
 
 class DesktopFirstBootTests(unittest.TestCase):
     def test_each_desktop_installs_its_owner_setup_and_the_splash(self):
         self.assertIn('plasma-setup', profile_packages('arch-kde'))
         self.assertIn('gnome-initial-setup', profile_packages('arch-gnome'))
+        # Aurora's recovery key and first-boot questions open in these.
+        self.assertIn('kdialog', profile_packages('arch-kde'))
+        self.assertIn('zenity', profile_packages('arch-gnome'))
         self.assertIn('gnome-extensions-app', profile_packages('arch-gnome'))
         self.assertNotIn('gnome-extensions-app', profile_packages('arch-kde'))
         self.assertNotIn('gnome-extensions-app', re.search(r'(?s)^packages=\((.*?)\)\n', BUILD_IMAGE, re.M).group(1).split())
         for profile in ('arch-kde', 'arch-gnome'):
             self.assertIn('plymouth', profile_packages(profile))
             self.assertIn('plymouth-theme-aurora', profile_packages(profile))
-            # GameMode with Aurora's settings and Center Stage framing: desktops only, not minimal.
-            self.assertIn('gamemode', profile_packages(profile))
-            self.assertIn('aurora-gamemode', profile_packages(profile))
+            # Aurora's steam brings GameMode; the images don't.
+            self.assertFalse({'gamemode', 'aurora-gamemode'} & set(profile_packages(profile)))
+            # Center Stage framing: desktops only, not minimal.
             self.assertIn('aurora-camera-denoise-framing', profile_packages(profile))
         self.assertEqual(profile_packages('arch-minimal'), [])
         self.assertNotIn('plymouth', re.search(r'(?s)^packages=\((.*?)\)\n', BUILD_IMAGE, re.M).group(1).split())
         self.assertFalse({'gamemode', 'aurora-gamemode', 'aurora-camera-denoise-framing'} & set(re.search(r'(?s)^packages=\((.*?)\)\n', BUILD_IMAGE, re.M).group(1).split()))
         self.assertRegex(BUILD_IMAGE, r'(?m)^  arch-kde\) chroot "\$mountroot" systemctl enable plasmalogin\.service plasma-setup\.service;')
         self.assertNotRegex(BUILD_IMAGE, r'(?m)^  arch-gnome\).*plasma-setup')
+
+    def test_gnome_has_the_distributions_own_apps(self):
+        self.assertIn('"${gnome_apps[@]}"', profile_packages('arch-gnome'))
+        apps = re.search(r'(?ms)^gnome_apps=\((.*?)\)\n', BUILD_IMAGE).group(1).split()
+        self.assertEqual(len(apps), len(set(apps)))
+        self.assertLessEqual({'gnome-console', 'gnome-text-editor', 'gnome-calculator', 'gnome-software', 'showtime',
+                              'loupe', 'papers', 'decibels', 'snapshot', 'nautilus', 'gdm', 'yelp'}, set(apps))
+        # archinstall's GNOME profile is the group and this.
+        self.assertIn('gnome-tweaks', apps)
+        # Aurora's builds replace these; the stock names would conflict with them.
+        self.assertFalse({'gnome-shell', 'gnome-control-center', 'gnome-settings-daemon'} & set(apps))
+        for name in ('gnome-shell-aurora', 'gnome-control-center-aurora', 'gnome-settings-daemon-aurora'):
+            self.assertIn(name, profile_packages('arch-gnome'))
+        # Firefox is the browser. GNOME's defaults would prefer Web.
+        self.assertIn('firefox', profile_packages('arch-gnome'))
+        self.assertNotIn('epiphany', apps + profile_packages('arch-gnome'))
+        # Left over in Arch Linux ARM's group, and a second terminal.
+        self.assertFalse({'gnome-books', 'gnome-boxes', 'gnome-getting-started-docs', 'gnome-themes-standard',
+                          'vino', 'gnome-terminal'} & set(apps + profile_packages('arch-gnome')))
+
+    def test_gnome_dash_has_firefox_and_only_installed_apps(self):
+        # GNOME's own favourites start with Web, which the image leaves out.
+        override = (ROOT/'packages/aurora-gnome-topbar/60_aurora-favorites.gschema.override').read_text()
+        favorites = re.findall(r"'([^']+)'", re.search(r'(?m)^favorite-apps=\[(.*)\]$', override).group(1))
+        self.assertEqual(favorites[0], 'firefox.desktop')
+        packages = {'firefox.desktop': 'firefox', 'org.gnome.Calendar.desktop': 'gnome-calendar',
+                    'org.gnome.Nautilus.desktop': 'nautilus', 'org.gnome.Software.desktop': 'gnome-software',
+                    'org.gnome.TextEditor.desktop': 'gnome-text-editor',
+                    'org.gnome.Calculator.desktop': 'gnome-calculator'}
+        apps = re.search(r'(?ms)^gnome_apps=\((.*?)\)\n', BUILD_IMAGE).group(1).split()
+        for favorite in favorites:
+            self.assertIn(packages[favorite], apps + profile_packages('arch-gnome'))
 
     def test_gnome_installs_the_gstreamer_ffmpeg_decoder(self):
         self.assertIn('gst-libav', profile_packages('arch-gnome'))
@@ -73,60 +98,16 @@ profile=$1
 mountroot=/fixture
 packages=(base)
 chroot() {
-    case $* in
-        "/fixture pacman -Slq aurora") printf '%s\\n' "$snapshot" ;;
-        "/fixture pacman -Sgq gnome") printf '%s\\n' $GNOME_GROUP ;;
-        *) return 2 ;;
-    esac
+    [[ $* == "/fixture pacman -Slq aurora" ]] || return 2
+    printf '%s\\n' "$snapshot"
 }
 snapshot=$2
 ''' + BUILD_IMAGE[start:end] + 'printf "%s\\n" "${packages[@]}"'
-        gnome = [p for p in GNOME_GROUP if p not in GNOME_REPLACED] + ['gnome-tweaks']
         for profile in PROFILES:
             with self.subTest(profile=profile):
-                extra = gnome if profile == 'arch-gnome' else []
-                self.assertEqual(bash(selector, profile, 'xorg-xwayland-aurora-debug').split(), ['base'] + extra)
+                self.assertEqual(bash(selector, profile, 'xorg-xwayland-aurora-debug').split(), ['base'])
                 expected = ['base'] if profile == 'arch-minimal' else ['base', 'aurora/xorg-xwayland-aurora']
-                self.assertEqual(bash(selector, profile, 'aura\nxorg-xwayland-aurora\nzlib').split(), expected + extra)
-
-    def test_gnome_installs_the_stock_gnome_group(self):
-        # archinstall's GNOME profile installs the gnome group and gnome-tweaks.
-        # Aurora's forks replace the group's shell, Settings and settings daemon,
-        # and Aurora's Firefox replaces Epiphany; everything else is stock.
-        block = BUILD_IMAGE[BUILD_IMAGE.index('if [[ $profile == arch-gnome ]]; then\n  mapfile -t gnome_group'):]
-        block = block[:block.index('\nfi\n') + 4]
-        script = 'set -euo pipefail\nprofile=$1\nmountroot=/fixture\npackages=()\nchroot() { printf "%s\\n" $GNOME_GROUP; }\n' + block + 'printf "%s\\n" "${packages[@]}"'
-        got = bash(script, 'arch-gnome').split()
-        self.assertEqual(got, [p for p in GNOME_GROUP if p not in GNOME_REPLACED] + ['gnome-tweaks'])
-        for name in ('gnome-software', 'gnome-text-editor', 'gnome-calculator', 'loupe', 'papers', 'gnome-console',
-                     'gnome-system-monitor', 'gnome-disk-utility', 'gvfs-mtp', 'gnome-calendar'):
-            self.assertIn(name, got)
-        self.assertFalse(set(GNOME_REPLACED) & set(got))
-        self.assertEqual(bash(script, 'arch-kde').split(), [])
-        # A broken or empty group fails the build instead of shipping a bare desktop.
-        with self.assertRaises(subprocess.CalledProcessError):
-            subprocess.run(['bash', '-c', script, 'test', 'arch-gnome'], check=True, capture_output=True,
-                           env={**os.environ, 'GNOME_GROUP': 'baobab nautilus'})
-        # One terminal, as stock GNOME: Console, not gnome-terminal beside it.
-        self.assertNotIn('gnome-terminal', profile_packages('arch-gnome'))
-        self.assertIn('gnome-console', profile_packages('arch-gnome'))
-
-    def test_gnome_dash_pins_installed_apps_with_firefox(self):
-        override = (ROOT/'packages/aurora-gnome-topbar/60_aurora-favorites.gschema.override').read_text()
-        favorites = re.search(r"(?m)^favorite-apps=\[(.*)\]$", override).group(1)
-        apps = re.findall(r"'([^']+)'", favorites)
-        self.assertEqual(apps[0], 'firefox.desktop')
-        self.assertNotIn('org.gnome.Epiphany.desktop', apps)
-        desktop_ids = {'firefox': 'firefox.desktop', 'gnome-calendar': 'org.gnome.Calendar.desktop',
-                       'nautilus': 'org.gnome.Nautilus.desktop', 'gnome-software': 'org.gnome.Software.desktop',
-                       'gnome-text-editor': 'org.gnome.TextEditor.desktop',
-                       'gnome-calculator': 'org.gnome.Calculator.desktop'}
-        installed = set(profile_packages('arch-gnome')) | (set(GNOME_GROUP) - set(GNOME_REPLACED))
-        for app in apps:
-            self.assertIn(app, desktop_ids.values(), app)
-            self.assertIn(next(p for p, d in desktop_ids.items() if d == app), installed, app)
-        pkgbuild = (ROOT/'packages/aurora-gnome-topbar/PKGBUILD').read_text()
-        self.assertIn('/usr/share/glib-2.0/schemas/60_aurora-favorites.gschema.override', pkgbuild)
+                self.assertEqual(bash(selector, profile, 'aura\nxorg-xwayland-aurora\nzlib').split(), expected)
 
     def test_splash_and_hook_are_configured_before_the_initramfs(self):
         initramfs = BUILD_IMAGE.index('chroot "$mountroot" mkinitcpio -P')
@@ -136,11 +117,33 @@ snapshot=$2
         self.assertLess(hook, initramfs)
         self.assertIn('if [[ $profile != arch-minimal ]]; then\n  # The splash theme', BUILD_IMAGE)
 
-    def test_desktop_initramfs_compression(self):
+    def test_aurora_boot_initramfs_compression(self):
         common = ROOT/'packages/aurora-boot/90-aurora.conf'
-        dropin = heredoc('etc/mkinitcpio.conf.d/95-aurora-plymouth.conf')
-        show = 'source "$1"; eval "$2"; printf "%s\\n" "$COMPRESSION" "${COMPRESSION_OPTIONS[@]}"'
-        self.assertEqual(bash(show, str(common), dropin).splitlines(), ['zstd', '-12', '-T2'])
+        show = 'source "$1"; printf "%s\\n" "$COMPRESSION" "${COMPRESSION_OPTIONS[@]}"'
+        self.assertEqual(bash(show, str(common)).splitlines(), ['zstd', '-12', '-T2'])
+
+    def test_all_images_override_older_aurora_boot_compression(self):
+        # Run the builder's drop-in setup, then read the files in mkinitcpio order.
+        start = BUILD_IMAGE.index('\nfi\n', BUILD_IMAGE.index('plymouth-quit.service.d/aurora-firstboot.conf')) + 4
+        end = BUILD_IMAGE.index('root_uuid=$(blkid', start)
+        self.assertLess(end, BUILD_IMAGE.index('chroot "$mountroot" mkinitcpio -P'))
+        setup = """
+set -euo pipefail
+profile=$1
+mountroot=$2
+chroot() { [[ $* == "$mountroot plymouth-set-default-theme aurora" ]]; }
+""" + BUILD_IMAGE[start:end] + """
+for conf in "$mountroot"/etc/mkinitcpio.conf.d/*.conf; do source "$conf"; done
+printf '%s\\n' "$COMPRESSION" "${COMPRESSION_OPTIONS[@]}"
+"""
+        for profile in PROFILES:
+            with self.subTest(profile=profile), tempfile.TemporaryDirectory() as mountroot:
+                configs = Path(mountroot, 'etc/mkinitcpio.conf.d')
+                configs.mkdir(parents=True)
+                (configs/'90-aurora.conf').write_text(
+                    'HOOKS=(base systemd block)\nCOMPRESSION=zstd\nCOMPRESSION_OPTIONS=(-1 -T0)\n')
+                self.assertEqual(bash(setup, profile, mountroot).splitlines(), ['zstd', '-12', '-T2'])
+                self.assertEqual((configs/'95-aurora-plymouth.conf').exists(), profile != 'arch-minimal')
 
     def test_plymouth_follows_systemd_and_keeps_the_aurora_hook_order(self):
         common = ROOT/'packages/aurora-boot/90-aurora.conf'

@@ -159,6 +159,9 @@ class ArchUpdate(bootchain.Update):
         elif previous != payload and (hold := self.stage2_hold(target, payload)):
             self.keep(selected, target, hold)
         elif previous != payload:
+            # The same SEP identity check bootchain.Update.apply() makes before
+            # a direct write (stage_trial() makes it for the trial path).
+            self.verify_sep_identity_mirror(target)
             # Finish and sync the candidate before changing even the backup.
             fd, name = tempfile.mkstemp(prefix=f'.{target.name}.', dir=target.parent)
             staged = Path(name)

@@ -12,6 +12,9 @@ Target = usr/lib/firmware/regulatory.db
 Target = usr/lib/firmware/regulatory.db.p7s
 
 [Action]
+# Omarchy (limine-mkinitcpio) and other loaders that build their own
+# initramfs have no mkinitcpio presets, and `mkinitcpio -P` there fails the
+# transaction's hooks with "No presets found". Their own hook rebuilds it.
 Description = Updating the Aurora vendor firmware initramfs...
 When = PostTransaction
-Exec = /usr/bin/mkinitcpio -P
+Exec = /usr/bin/sh -c 'for preset in /etc/mkinitcpio.d/*.preset; do [ -e "$preset" ] && exec /usr/bin/mkinitcpio -P; done; echo "No mkinitcpio presets: this system rebuilds its initramfs through its own boot loader hook."'

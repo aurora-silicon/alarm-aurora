@@ -1,13 +1,13 @@
 # Aurora bootloader; ordinary updates refresh ESP Stage 2, never enroll Stage 1.
 pkgname=aura
-pkgver=1.0.0b23
+pkgver=1.0.0b23.1
 pkgrel=1
 pkgdesc='Aurora Silicon bootloader for Apple Silicon'
 arch=('aarch64')
 groups=('aurora-platform-apple-silicon')
 url='https://github.com/aurora-silicon/aura'
 license=('MIT' 'GPL-2.0-only')
-_commit=11f47bfdc777da4dbbc44524ffe83883099c4c5e
+_commit=0941b16483614897eaa40525ea19d15421e9be48
 _stage1_commit=11f47bfdc777da4dbbc44524ffe83883099c4c5e
 # 1 once the pinned source has no monitor (aura#77); prepare() checks it. Such an
 # aura moves the kernel into the CTXR window, so it requires a kernel built with
@@ -33,7 +33,7 @@ source=("aura::git+$url.git#commit=$_commit"
         "$_stage1_release_zip::$url/releases/download/$_stage1_release_tag/$_stage1_release_zip"
         build-qualification.json
         validate-qualification.py)
-sha256sums=('SKIP' 'SKIP' '90902aa61de9605018638f7d6c4b18e8e8f1afc72775f70621278c319962a2e4' '5f5845c70e2f620c373e061a4feca5e07504e82e8873ddcac22ff4357d4ab055' 'd89f89a68105e4663bdf14bf9d4d70f3fad79538a4c566e8fae73c0b40a9be26')
+sha256sums=('SKIP' 'SKIP' '90902aa61de9605018638f7d6c4b18e8e8f1afc72775f70621278c319962a2e4' '7d08ee74c8de97b65b88b9a8736d4fa689a3f7d45e3fb81437aad9ef03229e08' 'd89f89a68105e4663bdf14bf9d4d70f3fad79538a4c566e8fae73c0b40a9be26')
 prepare() {
   rustup toolchain install stable --profile minimal --target aarch64-unknown-none-softfloat
   [[ $(git -C aura rev-parse HEAD) == "$_commit" ]]
@@ -94,7 +94,7 @@ package() {
   # Required on the installed system, not to build the bootloader. A Mach-O Mac
   # needs the update-aura that leaves boot.bin alone, or this aura could overwrite it.
   # A new aura reaches Stage 2 through the updater's aura-try trial.
-  depends=('update-aura>=20261023-21' 'aurora-stage2-ctxr-slot' 'aurora-stage2-trial' 'uboot-aurora' "${_ctxr_kernel[@]}")
+  depends=('update-aura>=20261023-21' 'aurora-stage2-ctxr-slot' 'aurora-stage2-trial' 'uboot-aurora>=2026.07.aurora15' "${_ctxr_kernel[@]}")
   # Building a PR candidate does not assert release/hardware qualification.
   install -Dm644 aura/build/aura.bin "$pkgdir/usr/lib/aurora-boot/aura.bin"
   # LEGACY-ASAHI(2027-02-28): keep legacy payload paths while updaters migrate.

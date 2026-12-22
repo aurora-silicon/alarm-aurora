@@ -1,6 +1,6 @@
 pkgname=aurora-system-fixes
 pkgver=1
-pkgrel=28
+pkgrel=31
 pkgdesc='Aurora systemd drop-ins awaiting named upstream fixes'
 arch=('any')
 url='https://github.com/aurora-silicon/alarm-aurora'
@@ -32,7 +32,7 @@ sha256sums=('d4e37dcfda529120f3a0e24e8b60fea6e16e4fb115a91e77bf1d03565f2621c5' '
             '290e49ac91460cf801e49ffc0233efca075e0305855fa8ef81e90262d7ed1fcc'
             'faa2b065fd84a14cf1e106eec88fb337b2b787fd9d08e58301f85a3288e685cc'
             'feeb17ec5c2c7400d55b1611e75d7e0c7a1b7919c72d9a268631b4ecf2cb7092'
-            '9918f2149f39949a87dec085e4ee980fbe372e10c977ba12a42643f4aa4bd71f'
+            'ddb992c74fbf572dcbbcae619d7494621ea967e555b476fb36aea449202c3b62'
             '0be29e0fa34810c330a19fce2fbcd15e38892f8c7b7087f1d70887fc05c9ba93'
             '3b56dc068cde8dc880a10e4fb3ecb0202a7486e30dc1b9dec0751bfdca802810'
             '63ff486b0b413a27da093e16f61c22c31f76b4429877980e4f8b0789c86828a9'
@@ -51,12 +51,12 @@ sha256sums=('d4e37dcfda529120f3a0e24e8b60fea6e16e4fb115a91e77bf1d03565f2621c5' '
             '6dd1ff47f6be56252c0ae27e031e608527d10367795bf23839997eb2bc7bb194'
             '5fe7231752174a2cbc6e4918296e735eadd51d9a6d57226788da8be334f35eed'
             '8fec9c26c85e51145caf67625e20c0986983563793a7fa3199e7eeb786777e81'
-            'a55eea0bedafd732febbe0d0aee51be381dbab7f2d00d180cc2d84f19dfc1391' '77ecd5e506958b91ad8befacb87114c947d7babf0c8ba2c230b99a5f155758ae'
+            'd904787e41f6256748c04b8d0351b00fd23a6df7a9e2f5bdfa50eecafe9c3280' '77ecd5e506958b91ad8befacb87114c947d7babf0c8ba2c230b99a5f155758ae'
             'c11fa14914c190656f8c8f73742f81e95abbb4c88a7e3d435c73095dceffc01a')
 
 package() {
   # Built in this repository, so not a build-time dependency.
-  depends+=('aurora-panel-nits' 'aurora-nvram' 'aurora-btsync' 'aurora-wifisync')
+  depends+=('aurora-panel-nits' 'aurora-nvram' 'aurora-btsync' 'aurora-wifisync' 'aurora-control')
   install -Dm644 50-after-swapfile.conf \
     "$pkgdir/usr/lib/systemd/system/var-swap-swapfile2.swap.d/50-after-swapfile.conf"
   install -Dm644 61-aurora-dmi-id.rules "$pkgdir/usr/lib/udev/rules.d/61-aurora-dmi-id.rules"

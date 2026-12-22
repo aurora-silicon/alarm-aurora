@@ -89,6 +89,46 @@ class SpeakerStackTests(unittest.TestCase):
         with self.assertRaises(RuntimeError):
             self.mod.read_selection(self.cfg)
 
+    def test_no_switch_only_stages_unit_files_on_a_running_system(self):
+        for stack, masked, enabled in (
+            ("speakersafetyd", "speakerguardd-v2.service", "speakersafetyd.service"),
+            ("sgv2", "speakersafetyd.service", "speakerguardd-v2.service"),
+        ):
+            with self.subTest(stack=stack), \
+                 mock.patch("os.geteuid", return_value=0), \
+                 mock.patch.object(self.mod, "systemd_running", return_value=True), \
+                 mock.patch.object(self.mod.shutil, "which", return_value="/usr/bin/systemctl"), \
+                 mock.patch.object(self.mod, "dropin_path", return_value=self.root / "dropin"), \
+                 mock.patch.object(self.mod, "switch_kernel_interlock") as interlock, \
+                 mock.patch.object(self.mod, "run_cmd") as run, \
+                 mock.patch.object(self.mod.subprocess, "run") as direct:
+                rc = self.mod.main([
+                    "--config", str(self.cfg), "--distro", "fedora",
+                    "select", stack, "--no-install", "--no-switch",
+                ])
+                self.assertEqual(rc, 0)
+                self.assertEqual(self.mod.read_selection(self.cfg), (stack, True))
+                interlock.assert_not_called()
+                direct.assert_not_called()
+                commands = [call.args[0] for call in run.call_args_list]
+                for cmd in commands:
+                    self.assertEqual(cmd[:2], ["systemctl", "--no-reload"], cmd)
+                    self.assertIn(cmd[2], ("mask", "unmask", "enable", "--preset-mode=enable-only"))
+                self.assertIn(["systemctl", "--no-reload", "mask", masked], commands)
+                self.assertIn(["systemctl", "--no-reload", "unmask", enabled], commands)
+                self.assertTrue(any(enabled in cmd and ("enable" in cmd or "preset" in cmd)
+                                    for cmd in commands))
+
+    def test_live_mask_still_stops_the_old_service(self):
+        with mock.patch.object(self.mod, "systemd_running", return_value=True), \
+             mock.patch.object(self.mod.shutil, "which", return_value="/usr/bin/systemctl"), \
+             mock.patch.object(self.mod, "run_cmd") as run:
+            self.mod.mask_units(("speakersafetyd.service",))
+        self.assertEqual(run.call_args_list, [
+            mock.call(["systemctl", action, "speakersafetyd.service"])
+            for action in ("stop", "disable", "mask")
+        ])
+
     def test_select_speakersafetyd_installs_dropin_masks_v2_and_survives_upgrade(self):
         rc = self.mod.main([
             "--config", str(self.cfg),

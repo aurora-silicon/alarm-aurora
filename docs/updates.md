@@ -9,7 +9,7 @@ This page is the ALARM runbook.
 `scripts/build-image` adds `[aurora]` before `[core]` in `/etc/pacman.conf` with
 `SigLevel = Required DatabaseRequired`, builds from the immutable snapshot release, then points the
 section at `https://aurorasilicon.org/alarm-aurora/<channel>/aarch64`. `<channel>` is the `images.yml`
-input; the default, `testing`, is today's URL. The Aurora key is locally signed in the image and shipped
+input; the default, `testing`, is today's URL and the only feed served today (installs from the Beta and Nightly installer channels follow it too). `stable` and the Edge overlay are not served yet. The Aurora key is locally signed in the image and shipped
 by `aurora-keyring`, whose install script imports added keys on every upgrade.
 
 On a kernel, aura or U-Boot update (and after a kernel removal), the `95-update-aura-install.hook` pacman hook
@@ -70,6 +70,12 @@ the running Stage 2's is not written either (`sudo env AURORA_STAGE2_ALLOW_DOWNG
 to allow it). In both cases pacman's kernel update still completes, and the updater names the file Stage 1
 loads, for example `Stage 1 loads aura/stage2.bin, not m1n1/boot-ctxr.bin: not touching the boot chain`.
 A trial this updater armed that never booted is withdrawn when it fails either check.
+
+Each aura release has a minimum U-Boot source (`UBOOT_MINIMUMS` in `bootchain.py`); the aura
+package guards the same pairing with a versioned `uboot-aurora` dependency. Aura 1.0.0b23 needs `e03891d1`: with a U-Boot from before the MTP live handoff,
+the J516s has no built-in keyboard or trackpad. If a partial upgrade left an older U-Boot installed,
+the updater keeps the live Stage 2, arms no trial and names both sources; upgrade the whole system.
+`sudo update-aura --allow-downgrade` overrides this once.
 
 ### DT ABI generations
 
