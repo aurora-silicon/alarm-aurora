@@ -30,11 +30,19 @@ jobs:
       packages: ${{ steps.plan.outputs.packages }}
       kernel: ${{ steps.plan.outputs.kernel }}
       touchid: ${{ steps.plan.outputs.touchid }}
+      reuse-source: ${{ steps.reuse-source.outputs.source }}
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
           fetch-depth: 0
           persist-credentials: false
+      - name: Find the merged pull request's build
+        id: reuse-source
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/reuse-pr-build.py --find >> "$GITHUB_OUTPUT"
       - id: plan
         run: |
           python3 - <<'PY' >> "$GITHUB_OUTPUT"
@@ -231,6 +239,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           PACKAGE: ${{ matrix.package }}
+          REUSE_SOURCE: ${{ needs.metadata.outputs.reuse-source }}
         run: |
           set -euo pipefail
           python3 scripts/reuse-pr-build.py --package "$PACKAGE" > reuse.txt 2> >(tee build.log >&2)
@@ -355,6 +364,8 @@ jobs:
       # fork's run has no token to sign with.
       - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         if: success() && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
+        # Without one, main builds the package itself. That must not fail the pull request.
+        continue-on-error: ${{ github.event_name == 'pull_request' }}
         with:
           subject-path: out/packages/*.pkg.tar.*
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
