@@ -1,7 +1,7 @@
 pkgbase=aurora-audio
 pkgname=('aurora-audio' 'aurora-audio-legacy-speakers')
 pkgver=4.1.aurora2
-pkgrel=35
+pkgrel=36
 pkgdesc='Aurora Apple Silicon PipeWire/WirePlumber microphone, jack and card profiles (speakers: speakerguardd v2)'
 arch=('any')
 url='https://github.com/aurora-silicon/asahi-audio'
@@ -22,8 +22,8 @@ sha256sums=('63a0721e25c0e3b58ecbbbebce2b6a89df7fc62daf4d9d5f8de2090f326bacb5'
             '8cf2aac16e328ddc65677806a356e6636ed03926cc3a38f8d5ffd1816667e869'
             '16ab0080f8f57aa0bcd4ea9a4aa3146f8c0db998c0a5dd1f69ce08b07e715910'
             'b8726ca960ab182da1c69578cd9fbf1a9fcab5653a132149a9e388a61d541733'
-            '28111cb1169c939a318b784233f035240e87a9bda9728936341a68ee6fcbe01f'
-            '3de0be93347c72e88c79b28fa4cdb7dd2655faf71880fdcab6211c130cb808d2'
+            '45e9243400410fd5ff5a3c0dc966c7d10469fb4e1ae68659425fd82b8751ce9c'
+            '06227aee86f6065e010b7eb601b8935425e6090d385e96de2bbb117b7cf37127'
             '824b8c84e4bafd9beb38f4b659e68f826b683f76c9aa2ec9f446a74ddf204478'
             '5e4db0c844dd78f87cda25c14e381da160a3e5c3cdf40f201c6769e6455db504'
             '02c0b1f7f239d8237d76ef8123f6f7807c40ffeaad1b7d7f73d52aa2282c20be')
