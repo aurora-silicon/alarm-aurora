@@ -354,6 +354,8 @@ class WorkflowGcpWiringTests(unittest.TestCase):
         self.assertNotIn('runner.environment', workflow)
         self.assertIn('namespace-profile-linux-arm64-8x16', workflow)
         self.assertEqual(workflow.count("vars.AURORA_NAMESPACE_ALARM_ARM64 == 'on'"), 2)
+        # Firefox needs swap, which Namespace machines refuse.
+        self.assertRegex(workflow, r"AURORA_NAMESPACE_ALARM_ARM64 == 'on' &&\s+matrix\.package != 'firefox' &&")
         self.assertIn("github.event.pull_request.head.repo.full_name == github.repository", workflow)
         self.assertIn('bash scripts/ci-build-package', workflow)
         self.assertIn('cache/base', workflow)
