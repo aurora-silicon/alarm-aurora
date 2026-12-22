@@ -40,15 +40,29 @@ class DesktopFirstBootTests(unittest.TestCase):
         for profile in ('arch-kde', 'arch-gnome'):
             self.assertIn('plymouth', profile_packages(profile))
             self.assertIn('plymouth-theme-aurora', profile_packages(profile))
-            # GameMode with Aurora's settings and Center Stage framing: desktops only, not minimal.
-            self.assertIn('gamemode', profile_packages(profile))
-            self.assertIn('aurora-gamemode', profile_packages(profile))
+            # Aurora's steam brings GameMode; the images don't.
+            self.assertFalse({'gamemode', 'aurora-gamemode'} & set(profile_packages(profile)))
+            # Center Stage framing: desktops only, not minimal.
             self.assertIn('aurora-camera-denoise-framing', profile_packages(profile))
         self.assertEqual(profile_packages('arch-minimal'), [])
         self.assertNotIn('plymouth', re.search(r'(?s)^packages=\((.*?)\)\n', BUILD_IMAGE, re.M).group(1).split())
         self.assertFalse({'gamemode', 'aurora-gamemode', 'aurora-camera-denoise-framing'} & set(re.search(r'(?s)^packages=\((.*?)\)\n', BUILD_IMAGE, re.M).group(1).split()))
         self.assertRegex(BUILD_IMAGE, r'(?m)^  arch-kde\) chroot "\$mountroot" systemctl enable plasmalogin\.service plasma-setup\.service;')
         self.assertNotRegex(BUILD_IMAGE, r'(?m)^  arch-gnome\).*plasma-setup')
+
+    def test_gnome_has_the_distributions_own_apps(self):
+        self.assertIn('"${gnome_apps[@]}"', profile_packages('arch-gnome'))
+        apps = re.search(r'(?ms)^gnome_apps=\((.*?)\)\n', BUILD_IMAGE).group(1).split()
+        self.assertEqual(len(apps), len(set(apps)))
+        self.assertLessEqual({'gnome-console', 'gnome-text-editor', 'gnome-calculator', 'gnome-software', 'showtime',
+                              'loupe', 'papers', 'decibels', 'snapshot', 'nautilus', 'gdm', 'yelp'}, set(apps))
+        # Aurora's builds replace these; the stock names would conflict with them.
+        self.assertFalse({'gnome-shell', 'gnome-control-center', 'gnome-settings-daemon'} & set(apps))
+        for name in ('gnome-shell-aurora', 'gnome-control-center-aurora', 'gnome-settings-daemon-aurora'):
+            self.assertIn(name, profile_packages('arch-gnome'))
+        # Left over in Arch Linux ARM's group, and a second terminal.
+        self.assertFalse({'gnome-books', 'gnome-boxes', 'gnome-getting-started-docs', 'gnome-themes-standard',
+                          'vino', 'gnome-terminal'} & set(apps + profile_packages('arch-gnome')))
 
     def test_gnome_installs_the_gstreamer_ffmpeg_decoder(self):
         self.assertIn('gst-libav', profile_packages('arch-gnome'))
