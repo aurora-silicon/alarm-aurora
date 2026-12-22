@@ -60,6 +60,9 @@ class DesktopFirstBootTests(unittest.TestCase):
         self.assertFalse({'gnome-shell', 'gnome-control-center', 'gnome-settings-daemon'} & set(apps))
         for name in ('gnome-shell-aurora', 'gnome-control-center-aurora', 'gnome-settings-daemon-aurora'):
             self.assertIn(name, profile_packages('arch-gnome'))
+        # Firefox is the browser. GNOME's defaults would prefer Web.
+        self.assertIn('firefox', profile_packages('arch-gnome'))
+        self.assertNotIn('epiphany', apps + profile_packages('arch-gnome'))
         # Left over in Arch Linux ARM's group, and a second terminal.
         self.assertFalse({'gnome-books', 'gnome-boxes', 'gnome-getting-started-docs', 'gnome-themes-standard',
                           'vino', 'gnome-terminal'} & set(apps + profile_packages('arch-gnome')))

@@ -121,8 +121,9 @@ packages=(base sudo bash python btrfs-progs dosfstools cryptsetup networkmanager
 # stock gnome-shell, gnome-control-center and gnome-settings-daemon, which
 # Aurora's builds replace, and Arch Linux ARM's group still lists five packages
 # Arch dropped (gnome-books, gnome-boxes, gnome-getting-started-docs,
-# gnome-themes-standard, vino).
-gnome_apps=(baobab decibels epiphany gdm gnome-backgrounds gnome-calculator gnome-calendar gnome-characters
+# gnome-themes-standard, vino). epiphany stays out: GNOME's defaults would open
+# links in it instead of in Firefox.
+gnome_apps=(baobab decibels gdm gnome-backgrounds gnome-calculator gnome-calendar gnome-characters
   gnome-clocks gnome-color-manager gnome-connections gnome-console gnome-contacts gnome-disk-utility gnome-font-viewer
   gnome-keyring gnome-logs gnome-maps gnome-menus gnome-music gnome-remote-desktop gnome-session gnome-software
   gnome-system-monitor gnome-text-editor gnome-tour gnome-user-docs gnome-user-share gnome-weather grilo-plugins
