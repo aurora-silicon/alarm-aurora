@@ -535,11 +535,11 @@ class Recipes(unittest.TestCase):
 
     def test_the_kernel_ships_its_dt_abi_generation(self):
         kernel = (ROOT / 'packages/linux-aurora/PKGBUILD').read_text()
-        self.assertRegex(kernel.split('sha256sums=', 1)[0], r'(?m)^\s+required-config .* dtb-abi\)$')
+        self.assertRegex(kernel.split('sha256sums=', 1)[0], r'(?m)^\s+dtb-abi\)$')
         self.assertIn(hashlib.sha256((ROOT / 'packages/linux-aurora/dtb-abi').read_bytes()).hexdigest(), kernel)
         install = '  install -m644 "$srcdir/dtb-abi" "$modulesdir/dtb-abi"\n'
         self.assertIn(install, kernel)
-        self.assertLess(kernel.index('local modulesdir="$pkgdir/usr/lib/modules/$_release"'), kernel.index(install))
+        self.assertLess(kernel.index('local modulesdir="$pkgdir/usr/lib/modules/$kernver"'), kernel.index(install))
         self.assertRegex((ROOT / 'packages/linux-aurora/dtb-abi').read_text(), r'\A(0|[1-9][0-9]*)\n\Z')
 
     def flag(self, recipe, name):
@@ -565,7 +565,7 @@ class Recipes(unittest.TestCase):
         ctxr_execmem = self.flag('linux-aurora', '_ctxr_execmem')
         if monitor_free:
             self.assertEqual(ctxr_execmem, 1, 'aura without the monitor needs CONFIG_ARM64_CTXR_EXECMEM=y')
-        config = (ROOT / 'packages/linux-aurora/required-config').read_text().splitlines()
+        config = (ROOT / 'packages/linux-aurora/config').read_text().splitlines()
         self.assertIn('CONFIG_ARM64_CTXR_EXECMEM=y', config)
 
     def test_the_flags_become_the_requirement_and_its_provider(self):
@@ -585,7 +585,8 @@ class Recipes(unittest.TestCase):
                                ('CONFIG_ARM64_CTXR_EXECMEM=y', 0, False), ('', 1, False)):
             with self.subTest(line=line, flag=flag), tempfile.TemporaryDirectory() as temporary:
                 root = Path(temporary)
-                (root / 'config').write_text(line + '\n')
+                (root / 'build/base').mkdir(parents=True)
+                (root / 'build/base/.config').write_text(line + '\n')
                 result = subprocess.run(['bash', '-c', f'_ctxr_execmem={flag}; f() {{\n{check}\n}}; f'],
                                         cwd=root, capture_output=True, text=True)
                 self.assertEqual(result.returncode == 0, ok, result.stderr)

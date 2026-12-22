@@ -70,8 +70,7 @@
     "kernel-aurora": {
       "repository": "aurora-silicon/linux",
       "branch": "main",
-      "merge": "auto-same-version",
-      "published": true
+      "merge": "auto-same-version"
     },
     "mesa-aurora": {
       "repository": "aurora-silicon/mesa",

@@ -19,8 +19,8 @@ WORKFLOW_ID = 388352247
 GCP_LABEL = 'aurora-gcp-arm64'
 GCP_PACKAGES = frozenset({'aura', 'linux-aurora', 'mesa-aurora'})
 NAMESPACE_ARM64_LABEL = 'namespace-profile-linux-arm64-8x16'
-# The 32-vCPU size compiled the kernel before aurora-silicon/linux built it once
-# for every distribution. It stays valid for those kernels in older snapshots.
+# The kernel uses the 32-vCPU size when Ubicloud is switched off. The 8-vCPU
+# label stays valid for kernels built before that.
 NAMESPACE_KERNEL_LABEL = 'nscloud-ubuntu-24.04-arm64-32x64'
 NAMESPACE_AMD64_LABEL = 'namespace-profile-linux-amd64-build'
 NAMESPACE_AMD64_PACKAGES = frozenset({'mesa-aurora-fex-guest', 'aurora-flatpak-gl-x86_64'})
