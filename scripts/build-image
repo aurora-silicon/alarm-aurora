@@ -130,6 +130,8 @@ gnome_apps=(baobab decibels gdm gnome-backgrounds gnome-calculator gnome-calenda
   gst-thumbnailers gvfs gvfs-afc gvfs-dnssd gvfs-goa gvfs-gphoto2 gvfs-mtp gvfs-nfs gvfs-onedrive gvfs-smb gvfs-wsdd
   loupe malcontent nautilus orca papers rygel showtime simple-scan snapshot sushi tecla xdg-desktop-portal-gnome
   xdg-user-dirs-gtk yelp)
+# The command-line tools archinstall adds to every desktop it installs.
+[[ $profile == arch-minimal ]] || packages+=(nano vim openssh htop wget smartmontools xdg-utils)
 case $profile in
   arch-kde) packages+=(kwin-aurora iio-sensor-proxy-aurora plasma-meta plasma-workspace-wallpapers kinfocenter plasma-login-manager konsole dolphin plasma-nm firefox xdg-desktop-portal-kde plasma-setup kdialog plymouth plymouth-theme-aurora aurora-camera-denoise-framing);;
   # Nautilus media properties use GStreamer. Firefox pulls in FFmpeg, but
