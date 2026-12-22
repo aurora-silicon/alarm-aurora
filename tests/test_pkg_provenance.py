@@ -354,6 +354,8 @@ class WorkflowGcpWiringTests(unittest.TestCase):
         self.assertNotIn('runner.environment', workflow)
         self.assertIn('namespace-profile-linux-arm64-8x16', workflow)
         self.assertEqual(workflow.count("vars.AURORA_NAMESPACE_ALARM_ARM64 == 'on'"), 1)
+        # Firefox needs swap, which Namespace machines refuse.
+        self.assertRegex(workflow, r"AURORA_NAMESPACE_ALARM_ARM64 == 'on' &&\s+matrix\.package != 'firefox' &&")
         self.assertIn("github.event.pull_request.head.repo.full_name == github.repository", workflow)
         self.assertIn('bash scripts/ci-build-package', workflow)
         self.assertIn('cache/base', workflow)
@@ -371,14 +373,16 @@ class WorkflowGcpWiringTests(unittest.TestCase):
                       {'runner_name': 'unrecognized'}, {'conclusion': 'failure'}, {'run_id': 0}):
             self.assertFalse(verify(jobs=[managed | delta]))
 
-        # Only the kernel may also come from the 32-vCPU size, which compiled it before the shared build.
+        # Only Mesa builds on the 32-vCPU size; the kernel did before the shared build.
         big = managed | {'labels': ['nscloud-ubuntu-24.04-arm64-32x64']}
-        self.assertNotIn(big['labels'][0], workflow)
+        self.assertEqual(workflow.count(big['labels'][0]), 1)
+        self.assertIn(f"(matrix.package == 'mesa-aurora' && '{big['labels'][0]}' || ", workflow)
         self.assertTrue(verify(jobs=[big]))
         for delta in ({'labels': [*big['labels'], 'self-hosted']}, {'labels': []}, {'runner_group_id': 2},
                       {'runner_group_name': 'other'}, {'runner_name': 'unrecognized'}, {'conclusion': 'failure'}):
             self.assertFalse(verify(jobs=[big | delta]))
-        for other in ('mesa-aurora', 'aurora-cec', 'mesa-aurora-fex-guest'):
+        self.assertTrue(verify('mesa-aurora', jobs=[big | {'name': 'build (mesa-aurora)'}]))
+        for other in ('aurora-cec', 'mesa-aurora-fex-guest'):
             self.assertFalse(verify(other, jobs=[big | {'name': f'build ({other})'}]))
 
         # Non-GCP arm64 packages (e.g. aurora-cec) and amd64 packages routed to

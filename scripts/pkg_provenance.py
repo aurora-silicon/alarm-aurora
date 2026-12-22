@@ -19,9 +19,11 @@ WORKFLOW_ID = 388352247
 GCP_LABEL = 'aurora-gcp-arm64'
 GCP_PACKAGES = frozenset({'aura', 'linux-aurora', 'mesa-aurora'})
 NAMESPACE_ARM64_LABEL = 'namespace-profile-linux-arm64-8x16'
-# The 32-vCPU size compiled the kernel before aurora-silicon/linux built it once
-# for every distribution. It stays valid for those kernels in older snapshots.
+# Mesa uses the 32-vCPU size when Ubicloud is switched off. The kernel did until
+# aurora-silicon/linux built it once for every distribution. Both sizes stay valid
+# for the packages in older snapshots.
 NAMESPACE_KERNEL_LABEL = 'nscloud-ubuntu-24.04-arm64-32x64'
+NAMESPACE_LARGE_PACKAGES = frozenset({'linux-aurora', 'mesa-aurora'})
 NAMESPACE_AMD64_LABEL = 'namespace-profile-linux-amd64-build'
 NAMESPACE_AMD64_PACKAGES = frozenset({'mesa-aurora-fex-guest', 'aurora-flatpak-gl-x86_64'})
 # Ubicloud registers one just-in-time runner per job in the repository's
@@ -117,7 +119,7 @@ def gcp_build_invocations(metadata, repository, package, *, jobs=None, api=None,
         jobs = (job for page in pages for job in page['jobs'])
     job_name = f'build ({pkg})'
     ns_labels = [NAMESPACE_AMD64_LABEL if pkg in NAMESPACE_AMD64_PACKAGES else NAMESPACE_ARM64_LABEL]
-    if pkg == 'linux-aurora':
+    if pkg in NAMESPACE_LARGE_PACKAGES:
         ns_labels.append(NAMESPACE_KERNEL_LABEL)
     return {
         f'https://github.com/{repository}/actions/runs/{run}/attempts/{job["run_attempt"]}': job['id']

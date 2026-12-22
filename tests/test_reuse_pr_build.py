@@ -1,4 +1,5 @@
 """main takes over a pull request's packages only when they are provably the same build."""
+import datetime
 import hashlib
 import importlib.util
 import io
@@ -42,12 +43,18 @@ class ReuseTests(unittest.TestCase):
         self.pull = {'number': 7, 'merged_at': '2026-12-22T00:00:00Z', 'merge_commit_sha': self.merge,
                      'base': {'ref': 'main', 'repo': repository}, 'head': {'sha': self.head, 'repo': repository}}
         self.run_data = {'id': RUN, 'head_sha': self.head, 'event': 'pull_request', 'path': reuse.WORKFLOW,
-                         'status': 'completed', 'conclusion': 'success', 'head_repository': repository}
+                         'status': 'completed', 'conclusion': 'success', 'head_repository': repository,
+                         'created_at': self.ago(hours=23)}
         self.certificate = {
             'sourceRepositoryRef': 'refs/pull/7/merge', 'githubWorkflowTrigger': 'pull_request',
             'runInvocationURI': f'https://github.com/{REPO}/actions/runs/{RUN}/attempts/1',
             'sourceRepositoryDigest': self.test_merge, 'buildSignerDigest': self.test_merge}
         self.digest = None
+
+    @staticmethod
+    def ago(**delta):
+        time = datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(**delta)
+        return time.strftime('%Y-%m-%dT%H:%M:%SZ')
 
     def git(self, *args):
         return subprocess.check_output(['git', '-C', str(self.root), '-c', 'user.name=Fixture',
@@ -135,6 +142,10 @@ class ReuseTests(unittest.TestCase):
                 good, self.certificate = self.certificate, {**self.certificate, **change}
                 self.refused('no attestation')
                 self.certificate = good
+
+    def test_a_build_older_than_a_day_is_refused(self):
+        self.run_data['created_at'] = self.ago(hours=25)
+        self.refused('more than a day old')
 
     def test_a_missing_attestation_is_refused(self):
         self.certificate = None

@@ -12,6 +12,8 @@ A build is taken over only if all of this holds:
   - this commit is the merge of a pull request from this repository;
   - the newest successful packages.yml run of that pull request's final head
     holds the package;
+  - that run is at most a day old, so it used nearly the same distribution
+    packages;
   - every package carries an attestation from that run, made by packages.yml at
     the pull request's test merge;
   - the test merge has exactly the tree of this commit. So the workflow, the
@@ -22,6 +24,7 @@ Packages that restore a compiler cache are always built here. A pull request
 can write to its own cache, so its objects are not covered by the tree.
 """
 import argparse
+import datetime
 import hashlib
 import json
 import os
@@ -38,6 +41,8 @@ WORKFLOW = '.github/workflows/packages.yml'
 # Keep in step with the "Restore compiler cache" step of packages.yml.
 COMPILER_CACHE = frozenset({'mesa-aurora'})
 LIMIT = 2_000_000_000
+# The distribution's own packages, which a build also uses, are not in the tree.
+MAX_AGE = datetime.timedelta(days=1)
 
 
 class NotReusable(Exception):
@@ -75,7 +80,11 @@ def newest_run(repository, head):
             and (run.get('head_repository') or {}).get('full_name') == repository]
     if not runs:
         raise NotReusable('the pull request has no successful build of its final commit')
-    return max(runs, key=lambda run: run['id'])
+    run = max(runs, key=lambda run: run['id'])
+    created = datetime.datetime.fromisoformat(run['created_at'].replace('Z', '+00:00'))
+    if datetime.datetime.now(datetime.timezone.utc) - created > MAX_AGE:
+        raise NotReusable("the pull request's build is more than a day old")
+    return run
 
 
 def download(repository, run, name, target):
