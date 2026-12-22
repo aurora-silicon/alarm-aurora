@@ -136,7 +136,8 @@ transaction, and they go back to `/usr/lib/modules/<release>` without `pkgbase`,
 - It needs this version of `aurora-boot` to be installed before the upgrade starts. The first `pacman -Syu` that brings
   both does not keep a kernel yet.
 - The device trees are the new kernel's: Stage 2 hands them over, and it follows the installed kernel. If the new
-  kernel's trees are what fails, this entry does not help.
+  kernel's trees are what fails, this entry does not help. A kernel whose `dtb-abi` generation is lower than every
+  installed kernel's could not start with those trees, so it is not kept.
 - If its initramfs was rebuilt since the last restart, the copy has the rebuilt one.
 - `kernel-modules-hook` deletes modules no package owns at the next boot, so with it installed nothing is kept.
 

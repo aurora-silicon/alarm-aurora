@@ -32,9 +32,11 @@ class PreviousKernelTests(lb.Fixture):
         write(self.dir / 'state', 'native\n')
         self.install(OLD)
 
-    def install(self, release):
+    def install(self, release, generation=None):
         """What the kernel package and mkinitcpio leave behind."""
         d = self.modules / release
+        if generation:
+            write(d / 'dtb-abi', f'{generation}\n')
         write(d / 'pkgbase', 'linux-aurora\n')
         write(d / 'vmlinuz', f'IMAGE {release}')
         write(d / 'dtbs/t6040.dtb', 'DTB')
@@ -46,7 +48,7 @@ class PreviousKernelTests(lb.Fixture):
     def remove(self, release):
         """pacman removes the files it owns, and the directory if nothing else is in it."""
         d = self.modules / release
-        for f in ('pkgbase', 'vmlinuz', 'dtbs/t6040.dtb', 'modules.dep', 'kernel/wifi.ko'):
+        for f in ('pkgbase', 'vmlinuz', 'dtb-abi', 'dtbs/t6040.dtb', 'modules.dep', 'kernel/wifi.ko'):
             (d / f).unlink(missing_ok=True)
         for sub in ('dtbs', 'kernel', ''):
             if (d / sub).is_dir() and not list((d / sub).iterdir()):
@@ -55,10 +57,10 @@ class PreviousKernelTests(lb.Fixture):
     def update(self, *args, check=True):
         return run([UPDATE, *args], self.env, check=check)
 
-    def upgrade(self, old, new, check=True):
+    def upgrade(self, old, new, check=True, generation=None):
         self.update('--keep-modules')
         self.remove(old)
-        self.install(new)
+        self.install(new, generation)
         result = self.update(check=check)
         return result
 
@@ -252,6 +254,28 @@ class PreviousKernelTests(lb.Fixture):
         self.update()
         self.assertEqual(self.titles(), ['/Aurora Linux (linux-aurora)'])
         self.assertEqual(list(self.previous.iterdir()), [stray])
+
+    def test_a_kernel_that_needs_older_device_trees_is_not_offered(self):
+        # (old kernel's dtb-abi, new kernel's, offered); no file is generation 1, an unreadable one suits nothing.
+        for old, new, offered in ((None, 1, True), (1, 1, True), (2, 2, True), (2, 1, True),
+                                  (None, 2, False), (1, 2, False), (9, 10, False), ('x', 1, False)):
+            with self.subTest(old=old, new=new):
+                shutil.rmtree(self.modules)
+                self.boot(OLD)
+                self.install(OLD, old)
+                self.update()
+                result = self.upgrade(OLD, NEW, generation=new)
+                self.assertEqual(len(self.titles()), 1 + offered)
+                self.assertEqual((self.modules / OLD).exists(), offered)
+                self.assertEqual('older device trees' in result.stdout, not offered)
+
+    def test_a_later_upgrade_to_newer_device_trees_takes_the_kept_kernel_off_the_menu(self):
+        self.update()
+        self.upgrade(OLD, NEW, generation=1)
+        self.assertEqual(len(self.titles()), 2)
+        self.upgrade(NEW, NEWER, generation=2)       # still running OLD
+        self.assertEqual(self.titles(), ['/Aurora Linux (linux-aurora)'])
+        self.assertFalse(self.previous.exists())
 
     def test_without_its_modules_the_replaced_kernel_is_not_offered(self):
         self.update()
