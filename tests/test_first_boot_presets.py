@@ -5,6 +5,7 @@ from pathlib import Path
 import os
 import re
 import subprocess
+import tempfile
 import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -87,6 +88,14 @@ class ImagePresetTests(unittest.TestCase):
                                                                BUILD_IMAGE))
         self.assertGreater(GATE.start(), last_unit)
         self.assertLess(GATE.start(), BUILD_IMAGE.index('scripts/check-basics.py" --profile "${profile#arch-}" --root'))
+
+    def test_resolved_does_not_announce_a_name(self):
+        # With a repeater on the network it renamed the Mac without end.
+        steps = '\n'.join(line for line in BUILD_IMAGE.splitlines() if 'resolved.conf.d' in line)
+        with tempfile.TemporaryDirectory() as root:
+            subprocess.run(['bash', '-euc', steps], check=True, env={**os.environ, 'mountroot': root})
+            files = list(Path(root).glob('etc/systemd/resolved.conf.d/*.conf'))
+            self.assertEqual([file.read_text() for file in files], ['[Resolve]\nMulticastDNS=resolve\n'])
 
     def test_gate_refuses_an_image_a_first_boot_would_change(self):
         # Run build-image's own gate with chroot answering as systemctl would.
