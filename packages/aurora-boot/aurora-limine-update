@@ -16,6 +16,13 @@
 # EFI/BOOT/BOOTAA64.EFI after it. Every file is staged beside its target and renamed over it.
 # Run by 99-aurora-limine.hook after every kernel, initramfs, command line or limine change.
 # --no-clean is used by image builders and migration. Keep both formats and let the caller clean FAT.
+#
+# With /etc/aurora/keep-previous-kernel, the running kernel is not lost when its package is upgraded: the copy it
+# started from moves to ESP/Aurora/limine/@previous/ (no package can have that name) and is listed after the
+# installed kernels, never the default. 10-aurora-limine-keep.hook runs --keep-modules before pacman removes its
+# modules; they go back to /usr/lib/modules/<release> without the files that mark an installed kernel. Only a
+# kernel that runs is kept, so one that never started cannot take its place. It gives way when the ESP is short.
+# --forget-previous removes it (aurora-limine-migrate --undo).
 set -uo pipefail
 clean=1; [[ ${1:-} != --no-clean ]] || clean=0
 ESP=${ESP:-/boot/efi}
@@ -30,8 +37,13 @@ omarchy_gate=${AURORA_OMARCHY_LIMINE_GATE:-/var/lib/omarchy/limine.enabled}
 monitor_free=${AURORA_LIMINE_MONITOR_FREE:-/usr/share/aura/monitor-free}
 compatible=${AURORA_LIMINE_COMPATIBLE:-/proc/device-tree/compatible}
 uki_stub=${AURORA_LIMINE_UKI_STUB:-/usr/lib/systemd/boot/efi/linuxaa64.efi.stub}
+keep_switch=${AURORA_LIMINE_KEEP_SWITCH:-/etc/aurora/keep-previous-kernel}
+kept_modules=${AURORA_LIMINE_KEPT_MODULES:-/usr/lib/aurora/previous-modules}
+modules_cleanup=${AURORA_LIMINE_MODULES_CLEANUP:-/usr/lib/systemd/system/linux-modules-cleanup.service}
+running=${AURORA_LIMINE_RUNNING_RELEASE:-$(uname -r)}
 state=$ESP/Aurora/limine/state
 dir=$ESP/Aurora/limine
+previous=$dir/@previous
 conf=$ESP/limine.conf
 HEADER='# Written by aurora-limine-update from /etc/default/grub, /etc/default/grub.d and /etc/fstab; edits are replaced.'
 
@@ -42,6 +54,59 @@ fail() { echo "aurora-limine-update: $*" >&2; exit 1; }
 [[ ! -e $omarchy_gate ]] || exit 0
 [[ -f $state ]] || exit 0
 phase=$(<"$state")
+
+# The release a copy on the ESP holds: the first line of its `release` file, written after the copy.
+release_of() {
+  local r=''
+  [[ ! -f $1/release ]] || read -r r < "$1/release" || true
+  [[ ! $r =~ ^[A-Za-z0-9][A-Za-z0-9._+-]*$ ]] || printf '%s' "$r"
+}
+
+# Before the transaction: hard-link the running kernel's modules aside, if the ESP copy is that kernel.
+keep_modules() {
+  local from=$modules/$running k f
+  rm -rf "$kept_modules"
+  [[ -f $from/pkgbase && -f $from/modules.dep ]] || return 0
+  k=$(<"$from/pkgbase"); [[ $k =~ ^[A-Za-z0-9._+-]+$ && $(release_of "$dir/$k") == "$running" ]] || return 0
+  if ! { install -d "$kept_modules" && cp -al "$from" "$kept_modules/$running"; }; then
+    rm -rf "$kept_modules"
+    log "cannot keep the modules of $running; it leaves the menu if this transaction replaces it"
+    return 0
+  fi
+  # Without these the directory is no installed kernel to update-aura, mkinitcpio or this script.
+  for f in pkgbase vmlinuz dtbs dtb-abi build source; do rm -rf "${kept_modules:?}/$running/$f"; done
+}
+
+# Remove kept module directories other than RELEASE's. One a package owns again, or the running kernel's, stays.
+clean_modules() {
+  local f d
+  for f in "$modules"/*/.aurora-previous; do
+    [[ -f $f ]] || continue
+    d=${f%/*}
+    if [[ -f $d/pkgbase ]]; then rm -f "$f"
+    elif [[ ${d##*/} != "$1" && ${d##*/} != "$running" ]]; then rm -rf "$d"; fi
+  done
+}
+
+# Take the kept kernel off the menu, then off the ESP.
+drop_previous() {
+  [[ -d $previous ]] || return 0
+  if [[ -f $conf ]] && grep -q '/Aurora/limine/@previous/' "$conf"; then
+    awk 'BEGIN { RS = ""; ORS = "\n\n" } !/\/Aurora\/limine\/@previous\//' "$conf" > "$conf.new" &&
+      sync "$conf.new" && mv -f "$conf.new" "$conf" && sync -f "$ESP" ||
+      { rm -f "$conf.new"; fail "cannot take the previous kernel off $conf"; }
+  fi
+  rm -f "$previous"/{release,linux.efi,Image,initramfs.img}{,.new} && rmdir "$previous" || fail "cannot remove $previous"
+}
+
+case ${1:-} in
+  --keep-modules)
+    if [[ -e $keep_switch && ! -e $modules_cleanup ]]; then keep_modules; fi
+    exit 0 ;;
+  --forget-previous)
+    drop_previous; clean_modules ''; rm -rf "$kept_modules"
+    exit 0 ;;
+esac
 
 # Stage FILE as TARGET.new, flush it, and rename it over TARGET, unless TARGET already matches.
 put() {
@@ -139,7 +204,8 @@ fi
 
 # Build the UKIs first, off the ESP, so the space check below knows their real size.
 declare -A built=()
-trap 'rm -f "${built[@]}"' EXIT
+labels=$(mktemp -d) || fail "cannot create a temporary directory; $conf is unchanged"
+trap 'rm -f "${built[@]}"; rm -rf "$labels"' EXIT
 if (( uki )); then
   for k in "${kernels[@]}"; do
     built[$k]=$(mktemp) || fail "cannot build the UKI of $k; $conf is unchanged"
@@ -154,6 +220,10 @@ for k in "${kernels[@]}"; do
     src+=("$boot/vmlinuz-$k" "$boot/initramfs-$k.img"); dst+=("$dir/$k/Image" "$dir/$k/initramfs.img")
   fi
   (( uki )) && { src+=("${built[$k]}"); dst+=("$dir/$k/linux.efi"); }
+  if [[ -e $keep_switch ]]; then
+    printf '%s\n%s\n' "${release[$k]}" "$cmdline" > "$labels/$k" || fail "cannot write $labels/$k; $conf is unchanged"
+    src+=("$labels/$k"); dst+=("$dir/$k/release")
+  fi
 done
 
 # Room: put() stages each file beside its target and renames it over the target, one file at a time. So each
@@ -180,6 +250,53 @@ room_for_copies() {
   return 0
 }
 
+# Whether the kept kernel can be offered: a whole copy this Mac can boot, its modules, and no package of that release.
+previous_ok() {
+  local r k
+  r=$(release_of "$previous")
+  [[ -n $r && -f $modules/$r/modules.dep ]] || return 1
+  for k in "${kernels[@]}"; do [[ ${release[$k]} != "$r" ]] || return 1; done
+  if (( uki )); then [[ -s $previous/linux.efi ]]
+  else [[ -s $previous/Image && -s $previous/initramfs.img ]]; fi
+}
+
+# The kernel this boot runs, if the installed one replaces it: its ESP copy is what started.
+replaced=''
+if [[ ! -e $keep_switch ]]; then
+  drop_previous
+  rm -rf "$kept_modules"
+elif [[ -e $modules_cleanup ]]; then
+  log "not keeping the previous kernel: kernel-modules-hook removes its modules at the next boot"
+  drop_previous
+else
+  previous_ok || drop_previous
+  for k in "${kernels[@]}"; do
+    [[ $(release_of "$dir/$k") == "$running" && ${release[$k]} != "$running" && ! -f $modules/$running/pkgbase ]] || continue
+    if [[ -f $kept_modules/$running/modules.dep ]]; then replaced=$k
+    else log "not keeping $running: its modules are gone"; fi
+  done
+fi
+if [[ -n $replaced ]]; then
+  keep=(Image initramfs.img); (( ! uki )) || keep=(linux.efi)
+  for f in "${keep[@]}"; do
+    [[ -s $dir/$replaced/$f ]] || { log "not keeping $running: no $dir/$replaced/$f"; replaced=''; break; }
+  done
+fi
+if [[ -n $replaced ]]; then
+  drop_previous
+  all_src=("${src[@]}") all_dst=("${dst[@]}") old_src=() old_dst=()
+  for f in "${keep[@]}" release; do old_src+=("$dir/$replaced/$f"); old_dst+=("$previous/$f"); done
+  src=("${old_src[@]}" "${src[@]}") dst=("${old_dst[@]}" "${dst[@]}")
+  if ! room_for_copies; then
+    log "no room to keep $running on the ESP: $shortage"
+    src=("${all_src[@]}") dst=("${all_dst[@]}") replaced=''
+    rm -rf "$kept_modules"
+  fi
+elif [[ -d $previous ]] && ! room_for_copies; then
+  log "no room to keep $(release_of "$previous") on the ESP any longer: $shortage"
+  drop_previous
+fi
+
 # Menu: GRUB's timeout and hidden style carry over.
 read -r timeout style < <(env -i PATH=/usr/bin:/bin "$BASH" -c '
   [[ -r $1 ]] && . "$1"; for d in "$2"/*.cfg; do [[ -r $d ]] && . "$d"; done
@@ -203,6 +320,15 @@ publish_menu() {
         printf '\n/%s (%s)\n  protocol: linux\n  path: boot():/Aurora/limine/%s/Image\n' "$name" "$k" "$k"
         printf '  module_path: boot():/Aurora/limine/%s/initramfs.img\n  cmdline: %s\n' "$k" "$cmdline"
       done
+    fi
+    if previous_ok; then
+      printf '\n/%s (previous kernel %s)\n' "$name" "$(release_of "$previous")"
+      if (( uki )); then
+        printf '  protocol: efi\n  path: boot():/Aurora/limine/@previous/linux.efi\n'
+      else
+        printf '  protocol: linux\n  path: boot():/Aurora/limine/@previous/Image\n'
+        printf '  module_path: boot():/Aurora/limine/@previous/initramfs.img\n  cmdline: %s\n' "$(sed -n 2p "$previous/release")"
+      fi
     fi
     if [[ -n $grub_efi ]]; then
       printf '\n/GRUB (previous boot menu)\n  protocol: efi\n  path: boot():%s\n' "$grub_efi"
@@ -229,6 +355,7 @@ can_reclaim() {
 prune_copies() {
   local d k
   for k in "${kernels[@]}"; do
+    [[ -e $keep_switch ]] || rm -f "$dir/$k/release"
     if (( uki_only )); then
       rm -f "$dir/$k/Image" "$dir/$k/initramfs.img" || fail "cannot remove redundant copies for $k"
     elif (( ! uki )); then
@@ -238,9 +365,10 @@ prune_copies() {
   for d in "$dir"/*; do
     [[ -d $d && ! -L $d ]] || continue
     k=${d##*/}
+    [[ $k != @previous ]] || continue
     # FAT ignores case. Keep installed kernels even during an initramfs rebuild.
     [[ -z ${installed[${k,,}]+x} ]] || continue
-    rm -f "$d/Image" "$d/initramfs.img" "$d/linux.efi" || fail "cannot prune $k"
+    rm -f "$d/Image" "$d/initramfs.img" "$d/linux.efi" "$d/release" || fail "cannot prune $k"
     rmdir --ignore-fail-on-non-empty "$d" || fail "cannot remove $d"
   done
 }
@@ -253,7 +381,26 @@ if ! room_for_copies; then
 fi
 
 for k in "${kernels[@]}"; do install -d "$dir/$k"; done
-for i in "${!src[@]}"; do put "${src[$i]}" "${dst[$i]}"; done
+[[ -z $replaced ]] || install -d "$previous"
+for i in "${!src[@]}"; do
+  # A copy that is about to change is no longer the release its label names, until the new label follows it.
+  case ${dst[$i]} in
+    "$previous"/*|*/release) ;;
+    *) cmp -s "${src[$i]}" "${dst[$i]}" || rm -f "${dst[$i]%/*}/release" ;;
+  esac
+  put "${src[$i]}" "${dst[$i]}"
+done
+if [[ -n $replaced ]]; then
+  # Whatever still stands there (a module built outside the package) stays; the package's files are gone.
+  if install -d "$modules/$running" && cp -aln "$kept_modules/$running/." "$modules/$running/" &&
+     touch "$modules/$running/.aurora-previous"; then
+    log "kept $running as the previous kernel"
+  else
+    log "cannot put the modules of $running back; it leaves the menu"
+    drop_previous
+  fi
+  rm -rf "$kept_modules"
+fi
 
 # In pending, copy the trial EFI binary before publishing the menu so a failed write leaves no menu behind.
 if [[ $phase == pending ]]; then
@@ -270,6 +417,7 @@ fi
 
 # Only retire copies after publishing the menu that no longer references them.
 prune_copies
+clean_modules "$(release_of "$previous")"
 
 # The vfat driver sets the FAT dirty bit while the ESP is mounted read-write; clear it.
 if (( clean )) && mountpoint -q "$ESP"; then
