@@ -107,6 +107,14 @@ class AlarmAutoChainTests(unittest.TestCase):
         self.assertIn("vars.AUTO_BUILD_IMAGES == 'true'", payload['jobs']['resolve']['if'])
         self.assertIn("github.event.workflow_run.head_branch == 'main'", payload['jobs']['resolve']['if'])
 
+    def test_only_runs_of_this_repository_start_or_queue_a_publication(self):
+        # The repository and the event of the finished run count, not only its branch.
+        # The group matters too: a waiting run is cancelled when another one arrives.
+        publish = yaml.load((WORKFLOWS / 'publish.yml').read_text(), Loader=yaml.BaseLoader)
+        for gate in (publish['concurrency']['group'], publish['jobs']['plan']['if']):
+            self.assertIn('github.event.workflow_run.head_repository.full_name == github.repository', gate)
+            self.assertIn("github.event.workflow_run.event != 'pull_request'", gate)
+
     def test_resolve_nightly_builds_variants_without_a_payload_since_the_newest_snapshot(self):
         releases = [
             {'tag_name': 'testing-20261220.1', 'published_at': '2026-12-20T02:00:20Z'},
