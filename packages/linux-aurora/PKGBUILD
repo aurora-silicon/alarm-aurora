@@ -151,7 +151,9 @@ _package() {
 
 _package-headers() {
   pkgdesc="Headers and scripts for building modules for the $pkgdesc kernel"
-  depends=(pahole)
+  # The kernel is built with clang, and DKMS calls clang for it: gcc rejects
+  # flags of this configuration.
+  depends=(pahole clang llvm lld)
   provides=(linux-asahi-headers=${pkgver})
   conflicts=(linux-asahi-headers)
 
