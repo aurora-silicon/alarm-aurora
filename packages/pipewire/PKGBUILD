@@ -174,6 +174,9 @@ source=(
   1020-module-raop-discover-keep-a-sink-while-any-mDNS-entr.patch
   # Retry a receiver that refuses this computer every 10 minutes, not every minute.
   1021-module-raop-back-off-from-a-receiver-that-refuses-th.patch
+  # Start the session also when the receiver answers before the stream runs, or
+  # the stream restarts before TEARDOWN is answered.
+  1022-module-raop-sink-always-start-the-session-of-a-running-s.patch
 )
 b2sums=('2763249fa5180ea2deb65959586733abfd19b3f36c0d7e17f5f686dd9331c45f10cf9252c72dc1ed4d51d14f5476be61d2a598a6200a82f1c996f39ea417c081'
         'ea19c2cd60b7b9773b48b2a044c764fbec260ec356d4a0f66a31737015dad5f1509145bf97094988fc2ea55282e98d52df4448a80e46b9e3c2fef57345b87846'
@@ -198,7 +201,8 @@ b2sums=('2763249fa5180ea2deb65959586733abfd19b3f36c0d7e17f5f686dd9331c45f10cf925
         '088fb661e57ceb66b77e15db88fbab222ebe8eb3054e218c12c1106fe7350c3bd9e6b3f00251de47c38717583f73c1e8ef84177b907edccb597b206fbb9d319c'
         '1fe04d7039852530a05b8d0ba68c19a2c9b61192d369e099541358bf6d0f2c4e994f09e7ae29143a083db4aea83332c9ba89fe64b70988e7840bb1b1e10234ef'
         'de3c8caa0e18c75a740f30a64e4e826d10cb1977310ecd8a3ab4d967e38ac0f0f6fcd222cd16ffb8e1d4f75a71ccb6e20bfa51aa71e76690c7e9cefad34134d3'
-        'a7662d07fbf4287631dab99f3a11e153a4971f3a3d71dbd85c3a606250304de5be5910b56c71e51f0466379f1acbed2b2d917abaa9c567403a1beb136442e2f6')
+        'a7662d07fbf4287631dab99f3a11e153a4971f3a3d71dbd85c3a606250304de5be5910b56c71e51f0466379f1acbed2b2d917abaa9c567403a1beb136442e2f6'
+        '58e3ea9f72e07ca9b9c5dfc30c10ceb7742faf9e588711cc109889870520a93af13d34e8678e5f69b5db86f0b60c7b4fe3c7b4fe6f78fd4a7e320e8566cb6cfc')
 
 prepare() {
   cd pipewire
