@@ -177,6 +177,10 @@ source=(
   # Start the session also when the receiver answers before the stream runs, or
   # the stream restarts before TEARDOWN is answered.
   1022-module-raop-sink-always-start-the-session-of-a-running-s.patch
+  # Look a receiver up again when the link in use went away.
+  1023-module-raop-discover-look-a-receiver-up-again-when-it.patch
+  # Recover from a missed TEARDOWN answer or a hang-up; back off from a wrong password.
+  1024-module-raop-sink-end-sessions-the-receiver-does-not-e.patch
 )
 b2sums=('2763249fa5180ea2deb65959586733abfd19b3f36c0d7e17f5f686dd9331c45f10cf9252c72dc1ed4d51d14f5476be61d2a598a6200a82f1c996f39ea417c081'
         'ea19c2cd60b7b9773b48b2a044c764fbec260ec356d4a0f66a31737015dad5f1509145bf97094988fc2ea55282e98d52df4448a80e46b9e3c2fef57345b87846'
@@ -202,7 +206,9 @@ b2sums=('2763249fa5180ea2deb65959586733abfd19b3f36c0d7e17f5f686dd9331c45f10cf925
         '1fe04d7039852530a05b8d0ba68c19a2c9b61192d369e099541358bf6d0f2c4e994f09e7ae29143a083db4aea83332c9ba89fe64b70988e7840bb1b1e10234ef'
         'de3c8caa0e18c75a740f30a64e4e826d10cb1977310ecd8a3ab4d967e38ac0f0f6fcd222cd16ffb8e1d4f75a71ccb6e20bfa51aa71e76690c7e9cefad34134d3'
         'a7662d07fbf4287631dab99f3a11e153a4971f3a3d71dbd85c3a606250304de5be5910b56c71e51f0466379f1acbed2b2d917abaa9c567403a1beb136442e2f6'
-        '58e3ea9f72e07ca9b9c5dfc30c10ceb7742faf9e588711cc109889870520a93af13d34e8678e5f69b5db86f0b60c7b4fe3c7b4fe6f78fd4a7e320e8566cb6cfc')
+        '58e3ea9f72e07ca9b9c5dfc30c10ceb7742faf9e588711cc109889870520a93af13d34e8678e5f69b5db86f0b60c7b4fe3c7b4fe6f78fd4a7e320e8566cb6cfc'
+        'bebec4e1acce57376115d4d04cb71250fb446b3fac6aaa81dd7e9c324ac8df8594273265c6136128fa276245d6903d265f47192ee89b30eac8d9776b27778018'
+        'a0338e57ce69077aca2e470ccf0aa40676c5cec6806e25749d9bd013806289466db6747fe8318a02af67108ff67c0c5fc7b1b07f3ee67b6c6660011b89b3caaf')
 
 prepare() {
   cd pipewire
