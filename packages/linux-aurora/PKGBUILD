@@ -5,16 +5,16 @@
 # (.github/workflows/kernel-dist.yml there). This recipe packages that build:
 # uname -r, the modules and their signatures are the same on each of them.
 
-_auroraver=7.4.0
-_aurorarel=3
-pkgrel=1
+_auroraver=7.3.0
+_aurorarel=0
+pkgrel=100
 
 # The published build: dist-<version>-aurora<N>, made from this commit on
 # aurora-silicon/linux main. Every bump is a PR that moves these values; its
 # cold-boot qualification is recorded in the PR's attached qualification
 # evidence before channel publication.
-_commit=c9eed8d04a73efb5f102187a7a062a5683936902
-_sha256=cfe10af443840e6a55811d3dc12154ec95a41b380ec0abb38c2e99ba01b4f874
+_commit=94f58732cb79117754645fb77f3030b9629fbf6b
+_sha256=7be0bcedbeda872738a7a3c637fc89db1fdfb0d573f35a4432c010962ab322a5
 _release=${_auroraver/rc/-rc}-aurora${_aurorarel}
 
 # 1 with a kernel pin whose configuration resolves CONFIG_ARM64_CTXR_EXECMEM=y
@@ -58,7 +58,7 @@ license=('GPL2')
 
 makedepends=(kmod xz)
 options=('!strip')
-source=("kernel-dist-${_release}.tar.xz::https://github.com/aurora-silicon/linux/releases/download/dist-${_release}/kernel-dist-${_release}.tar.xz"
+source=("kernel-dist-${_release}.tar.xz::https://github.com/aurora-silicon/linux/releases/download/dist-release-${_release}/kernel-dist-${_release}.tar.xz"
         required-config 48-aurora-lsm.cfg 50-aurora-user4k.cfg aurora-userpages.hook dtb-abi)
 sha256sums=("$_sha256"
             '3e75d2cfc54c546694329170012a9922b4903e803a98822efa9ba9c6c253addf'
