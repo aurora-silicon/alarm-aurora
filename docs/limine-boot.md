@@ -153,6 +153,9 @@ sudo pacman -U --overwrite 'usr/lib/modules/*' linux-aurora-<version>-aarch64.pk
   linux-aurora-headers-<version>-aarch64.pkg.tar.xz aurora-userpages-<version>-aarch64.pkg.tar.xz
 ```
 
+The next `pacman -Syu` would bring the newer kernel again; `IgnorePkg = linux-aurora linux-aurora-headers aurora-userpages`
+in `/etc/pacman.conf` holds it back until a fixed one is out.
+
 Delete the file and run `aurora-limine-update` again to switch it off; that removes the copy and its modules.
 
 ## One-shot boots
@@ -170,6 +173,8 @@ and its CRC unchanged, reads it back, and renames it over the original.
 - The menu keyboard works under U-Boot; `LoaderEntryOneShot` selects an entry once.
 - U-Boot's `BootNext` to a short-form `File()` path starts Limine with GRUB not involved; the store editor
   round-trips U-Boot's file byte-identical.
+- Previous kernel, in QEMU with edk2 and Limine 12.12.0: with a new kernel that hangs at its first instruction, the
+  entry in `@previous` started 7.3 up to its initramfs, as a UKI and as `protocol: linux`. Not yet on a Mac.
 - Not yet run on hardware: the packaged scripts themselves, and Limine in `EFI/BOOT/BOOTAA64.EFI` permanently.
 
 ## Later
