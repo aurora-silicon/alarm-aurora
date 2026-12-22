@@ -4,13 +4,15 @@
 # (fedora-aurora networkmanager-aurora, nixos-aurora system-fixes: same patch).
 # With the iwd backend, an activation requested before iwd's first scan has
 # listed the network waits for the scan instead of failing at once.
+# 0002 and 0003 are upstream's nm-1-58 fixes for CVE-2026-132787 (DHCPv4) and
+# CVE-2026-135229 (DHCPv6); drop them with 1.58.2.
 # Only the daemon package is replaced; libnm, nm-cloud-setup and the docs stay
 # Arch's (the files _pick moves aside are not packaged).
 
 pkgname=networkmanager-aurora
 _pkgname=NetworkManager
 pkgver=1.58.1
-pkgrel=5
+pkgrel=6
 pkgdesc='Network connection manager, keeping Wake-on-LAN devices that stay activated across sleep and waiting for iwd scans'
 url='https://networkmanager.dev/'
 arch=('aarch64')
@@ -109,10 +111,14 @@ checkdepends=(
 # sources file); this repository's build root carries no upstream PGP keys.
 source=("https://gitlab.freedesktop.org/NetworkManager/NetworkManager/-/releases/$pkgver/downloads/$_pkgname-$pkgver.tar.xz"
         0001-libnm-glib-aux-rename-_s1-variable-to-avoid-shadowing.patch
+        0002-n-dhcp4-probe-only-raise-lease-events-once-the-lease-is-valid.patch
+        0003-dhcp-fix-use-after-free-after-repeated-DHCPv6-leases-with-DAD-pending.patch
         0101-manager-keep-wake-on-lan-devices-that-are-still-activated-after-wake.patch
         0102-iwd-wait-for-the-first-scan-instead-of-failing-an-activation.patch)
 sha256sums=('262864cfd198123d3e5dbe91937441b97ee9059d6d712e1a5bfbb1c54668d14d'
             '0292ac92c2a965e26e2399bb74f75f577858c91afb1e801b78184c09f20e0893'
+            'a9052692e063f6f4ce79b0d3af958e2e31fad9c9e552d266710997be12c4b0dd'
+            'ab8d525a73eb023037e3f2a1f6c145057176befb89bfd0fdfbe07968bb71e7f5'
             'ee1bf902acb123ca9104fdc8ebead779793e146d23f6e0567d482ba17fbe11b3'
             'a8109cc9cb65a7da53a2c3964b6103e4d5d94b31afd4e4d0f557e610b157622e')
 
@@ -120,6 +126,10 @@ prepare() {
   cd $_pkgname-$pkgver
   # Arch: fix test variable shadowing with newer GLib (MR 2548)
   patch -Np1 -i ../0001-libnm-glib-aux-rename-_s1-variable-to-avoid-shadowing.patch
+  # Upstream nm-1-58 aa781b388f76: DHCPv4 lease events need a valid lease (CVE-2026-132787)
+  patch -Np1 -i ../0002-n-dhcp4-probe-only-raise-lease-events-once-the-lease-is-valid.patch
+  # Upstream nm-1-58 77b4c0168a9f: stop the previous DHCPv6 DAD timer (CVE-2026-135229)
+  patch -Np1 -i ../0003-dhcp-fix-use-after-free-after-repeated-DHCPv6-leases-with-DAD-pending.patch
   # Aurora: keep Wake-on-LAN devices that are still activated after wake
   patch -Np1 -i ../0101-manager-keep-wake-on-lan-devices-that-are-still-activated-after-wake.patch
   # Aurora: with iwd, wait for the first scan instead of failing an activation
