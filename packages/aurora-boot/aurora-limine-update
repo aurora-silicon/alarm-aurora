@@ -100,7 +100,7 @@ cmdline=$("$cmdline_tool") || fail "no kernel command line; $conf is unchanged"
 
 # Kernels: every /usr/lib/modules/<release>/pkgbase whose vmlinuz and initramfs are in /boot.
 kernels=()
-declare -A release=() installed=()
+declare -A release=() installed=() matched=()
 for f in "$modules"/*/pkgbase; do
   [[ -f $f ]] || continue
   pkgbase=$(<"$f"); [[ $pkgbase =~ ^[A-Za-z0-9._+-]+$ ]] || continue
@@ -109,7 +109,11 @@ for f in "$modules"/*/pkgbase; do
   fi
   [[ -f $boot/vmlinuz-$pkgbase && -f $boot/initramfs-$pkgbase.img ]] || continue
   [[ " ${kernels[*]-} " == *" $pkgbase "* ]] || kernels+=("$pkgbase")
-  release[$pkgbase]=$(basename "$(dirname "$f")")
+  # kernel-modules-hook puts the replaced kernel's directory back under the same name: the release is the
+  # one whose vmlinuz is in /boot. Without a match, the last directory names it.
+  [[ -z ${matched[$pkgbase]:-} ]] || continue
+  release[$pkgbase]=$(basename "${f%/*}")
+  ! cmp -s "${f%/*}/vmlinuz" "$boot/vmlinuz-$pkgbase" || matched[$pkgbase]=1
 done
 # linux-aurora first, then the others by name.
 IFS=$'\n' read -r -d '' -a kernels < <(printf '%s\n' "${kernels[@]-}" | awk 'NF' | sort | awk '$0 == "linux-aurora" { print; next } { rest = rest $0 "\n" } END { printf "%s", rest }') || true

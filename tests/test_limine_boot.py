@@ -409,6 +409,20 @@ remember_last_entry: no
 ''')
         self.assertEqual(list(self.esp.rglob('*.new')), [])
 
+    def test_a_uki_names_the_kernel_in_boot_beside_restored_modules(self):
+        # kernel-modules-hook puts the replaced kernel's directory back under the same package name.
+        self.ctxr('apple,j704', 'apple,t8142', 'apple,arm-platform')
+        modules = self.root / 'usr/lib/modules'
+        shutil.rmtree(modules / '7.3.0')
+        for installed, restored in (('7.4.0-aurora3', '7.3.0-1-90-ARCH'), ('7.3.0-1-90-ARCH', '7.4.0-aurora3')):
+            with self.subTest(installed=installed):
+                for rel, image in ((installed, b'IMAGE linux-aurora'), (restored, b'IMAGE replaced')):
+                    write(modules / rel / 'pkgbase', 'linux-aurora\n')
+                    write(modules / rel / 'vmlinuz', image)
+                self.update()
+                uki = (self.esp / 'Aurora/limine/linux-aurora/linux.efi').read_bytes()
+                self.assertIn(b'|.uname@0x7000|' + installed.encode() + b'|', uki)
+
     def test_an_image_build_without_a_devicetree_boots_ukis(self):
         self.ctxr()
         self.update()
