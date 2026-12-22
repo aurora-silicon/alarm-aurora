@@ -9,6 +9,9 @@ Conflicts=shutdown.target
 [Service]
 Type=oneshot
 RemainAfterExit=yes
+# Other tools use the same mount folder, and any of them can unmount it while
+# the commit runs. Keep this mount private to the service.
+PrivateMounts=yes
 ExecStart=/usr/libexec/aurora/aurora-stage2-commit
 
 [Install]
