@@ -36,7 +36,7 @@ import zipfile
 ROOT = Path(__file__).resolve().parents[1]
 WORKFLOW = '.github/workflows/packages.yml'
 # Keep in step with the "Restore compiler cache" step of packages.yml.
-COMPILER_CACHE = frozenset({'linux-aurora', 'mesa-aurora'})
+COMPILER_CACHE = frozenset({'mesa-aurora'})
 LIMIT = 2_000_000_000
 
 
