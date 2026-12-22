@@ -39,7 +39,9 @@ if (( _ctxr_execmem )); then _ctxr_provides=('aurora-ctxr-execmem'); fi
 # needs aura/pull/544; b18 in turn hands the DCP over with a byte-sized OSLog
 # buffer that only kernels with linux#3689 accept. 1.0.0b19: Aurora Nightly
 # 2026-12-03 trio (aura#652, incl. #650 ANS cold-start fix on J713).
-_aura_version=1.0.0b19
+# 1.0.0b23.1: the release this kernel is tested with; the M5 Ultra's device
+# tree (linux#7682) loses a monitor port under anything before 1.0.0b18.
+_aura_version=1.0.0b23.1
 
 # The DT ABI generation this kernel's trees use and need (dtb-abi, installed as
 # /usr/lib/modules/<release>/dtb-abi). update-m1n1 refuses to put newer-
