@@ -1,13 +1,13 @@
 pkgname=aurora-boot
 pkgver=20261018
-pkgrel=43
+pkgrel=44
 pkgdesc='Aurora Alarm boot integration'
 arch=('any')
 license=('MIT')
 url='https://github.com/aurora-silicon/alarm-aurora'
 source=('90-aurora.conf' 'initialize-keyring' 'aurora-alarm-keyring.service' 'aurora-boot.hook' '80-aurora-image.preset' 'aurora-usb4.install' 'aurora-display.install' 'aurora-early-kms.install' 'aurora-early-kms' 'aurora-early-kms.service' '40-aurora-console.cfg' 'aurora-grub.hook' 'aurora-early-kms-wait' 'aurora-kms-handover.service' '45-aurora-mte.cfg' '10-aurora-kmod-static-nodes.conf' 'aurora-limine-migrate' 'aurora-limine-update' 'aurora-limine-cmdline' 'aurora-ubootvar' 'aurora-limine-oneshot' 'aurora-limine.hook' 'aurora-limine-confirm.service' 'aurora-limine.initcpio-post' 'aurora-limine-check' 'aurora-lib-guard.install' 'aurora-lib-guard.hook' 'aurora-lib-guard' 'aurora-lib-guard.service' 'aurora-install-modules')
 sha256sums=('50b7a7a281eec75ee350db73052d35377c0298340fd185ee1bb1721189d3f657'
-            '6acabc8e3aceb74725a82d4488ec81382bf77fe4baa86cb407a4014985837b66'
+            'd48870e0eb131c58b92147cd99663fd731ef3c956540b48e598e5c7989123fdd'
             'd1abff109369303df4e5ead2977d2642e0c13ce8a43a8841b97f9625aed6b59c'
             '688defe44569a6f6a1da85bb8ee0db46d5dcd6cd663f5aca483cca30db65bfb4'
             '92eddf89ceab1c399a7601d16571d6b22f515b6a7148fd25300dcdb9f4ea6ec2'
