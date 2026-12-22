@@ -227,6 +227,8 @@ printf 'uninitialized\n' > "$mountroot/etc/machine-id"
 # systemd). Apply them here, so the image already has what they enable.
 chroot "$mountroot" systemctl preset-all --preset-mode=enable-only
 chroot "$mountroot" systemctl enable NetworkManager.service bluetooth.service aurora-peripherals.service aurora-alarm-keyring.service aurora-fex-mesa.service
+# Weekly TRIM, as archinstall sets up. No preset enables it on Arch.
+chroot "$mountroot" systemctl enable fstrim.timer
 # asahi-scripts' generic first-boot rewrites fstab to its @/@home layout and
 # randomizes the ESP ID. Aurora seals both filesystem layout and EFI identity.
 chroot "$mountroot" systemctl mask first-boot.service
