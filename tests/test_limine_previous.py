@@ -225,6 +225,19 @@ class PreviousKernelTests(lb.Fixture):
         self.assertEqual(self.titles(), ['/Aurora Linux (linux-aurora)'])
         self.assertFalse(self.previous.exists())
 
+    def test_a_stray_file_beside_the_kept_kernel_stops_nothing(self):
+        self.update()
+        self.upgrade(OLD, NEW)
+        stray = write(self.previous / '._Image', b'macOS')
+        self.boot(NEW)
+        self.upgrade(NEW, NEWER)
+        self.assertEqual((self.dir / 'linux-aurora/Image').read_text(), f'IMAGE {NEWER}')
+        self.assertEqual(self.titles()[1:], [f'/Aurora Linux (previous kernel {NEW})'])
+        write(self.off, '')
+        self.update()
+        self.assertEqual(self.titles(), ['/Aurora Linux (linux-aurora)'])
+        self.assertEqual(list(self.previous.iterdir()), [stray])
+
     def test_without_its_modules_the_replaced_kernel_is_not_offered(self):
         self.update()
         self.remove(OLD)             # no hook ran before the transaction

@@ -97,7 +97,8 @@ drop_previous() {
       sync "$conf.new" && mv -f "$conf.new" "$conf" && sync -f "$ESP" ||
       { rm -f "$conf.new"; log "cannot take the previous kernel off $conf yet"; }
   fi
-  rm -f "$previous"/{release,linux.efi,Image,initramfs.img}{,.new} && rmdir "$previous" || log "cannot remove $previous"
+  rm -f "$previous"/{release,linux.efi,Image,initramfs.img}{,.new} &&
+    rmdir --ignore-fail-on-non-empty "$previous" || log "cannot remove $previous"
 }
 
 case ${1:-} in
