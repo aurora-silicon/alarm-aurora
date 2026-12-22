@@ -301,9 +301,13 @@ if [[ -n $replaced ]]; then
     drop_previous
   fi
   [[ -n $replaced ]] || rm -rf "$kept_modules"
-elif [[ -d $previous ]] && ! room_for_copies; then
+fi
+# Also after the copy above: FAT clusters take a little more than the sizes the first check adds up.
+if [[ -d $previous ]] && ! room_for_copies; then
   log "no room to keep $(release_of "$previous") on the ESP any longer: $shortage"
   drop_previous
+  replaced=''
+  rm -rf "$kept_modules"
 fi
 
 # Menu: GRUB's timeout and hidden style carry over.

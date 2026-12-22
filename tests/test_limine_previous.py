@@ -172,6 +172,21 @@ class PreviousKernelTests(lb.Fixture):
         self.assertFalse(self.previous.exists())
         self.assertFalse((self.modules / OLD).exists())
 
+    def test_room_lost_to_fat_clusters_gives_up_the_previous_kernel(self):
+        self.update()
+        self.update('--keep-modules')
+        self.remove(OLD)
+        self.install(NEW)
+        # Enough for both by size; once the old kernel is copied, less is left than the new one needs.
+        write(self.bin / 'df', f'#!/bin/sh\necho Avail\n[ -e "{self.previous}/release" ] && echo 4194304 || echo 4195000\n', 0o755)
+        result = self.update()
+        self.assertIn('no room to keep', result.stdout)
+        self.assertEqual((self.dir / 'linux-aurora/Image').read_text(), f'IMAGE {NEW}')
+        self.assertEqual(self.titles(), ['/Aurora Linux (linux-aurora)'])
+        self.assertFalse(self.previous.exists())
+        self.assertFalse((self.modules / OLD).exists())
+        self.assertFalse(self.kept.exists())
+
     def test_a_kept_kernel_makes_way_when_the_new_one_needs_its_space(self):
         self.update()
         self.upgrade(OLD, NEW)
