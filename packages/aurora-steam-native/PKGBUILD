@@ -4,14 +4,14 @@
 pkgbase=aurora-steam-native
 pkgname=(aurora-steam-native steam)
 epoch=1
-pkgver=0.r202612202008.048670c2edc
-pkgrel=2
+pkgver=0.r202612220152.7bec4f582d9
+pkgrel=1
 pkgdesc="Valve's native ARM64 Steam client in a 4 KiB page process tree"
 arch=('aarch64')
 url='https://github.com/aurora-silicon/aurora-steam-native'
 license=('MIT')
-_commit=048670c2edc9e220a12d503079c1d89843ef4973
-_sha256=46be386010e2fcde1ab4f4ae03d1d4d016580749a3a38db7b6d82460d1f33740
+_commit=7bec4f582d95d266be343339aa74dc8735aa16d0
+_sha256=fcc7117e243e97549682829aabcdf16f6d44d3b029574510ea3fe5f00349a82a
 _lib=/usr/lib/aurora-steam-native
 _proton=/usr/share/aurora-proton/current
 makedepends=('ffmpeg' 'libva' 'pkgconf')
@@ -59,7 +59,8 @@ check() {
   local t
   for t in tests/test-steam-native4k-launch-env.py tests/test-offline-installer.py \
            tests/test-aurora-play-settings.py tests/test-aurora-core-pinner.py \
-           tests/test-aurora-fex-vk.py tests/test-steam-helper-modes.py; do
+           tests/test-aurora-fex-vk.py tests/test-steam-helper-modes.py \
+           tests/test-steam-default-proton.py; do
     python3 -I "$t"
   done
   python3 -I "$srcdir/test-play.py" bin/aurora-play
