@@ -1,11 +1,17 @@
 #!/usr/bin/env python3
 """On main, take over the packages a merged pull request already built.
 
+    reuse-pr-build.py --find
     reuse-pr-build.py --package NAME [--out out]
 
-Prints `reused=true` when out/ holds the pull request's packages.
-Prints `reused=false`, and the reason on stderr, in every other case:
-the caller then builds the package as usual.
+--find runs once, in the metadata job, and prints `source=JSON`: the pull
+request, its run and that run's artifacts. The package jobs read it from
+REUSE_SOURCE. All jobs of the repository share GitHub's limit of about 1,000
+API calls an hour, so each job makes only two.
+
+With --package it prints `reused=true` when out/ holds the pull request's
+packages. It prints `reused=false`, and the reason on stderr, in every other
+case: the caller then builds the package as usual.
 
 A build is taken over only if all of this holds:
 
@@ -87,12 +93,24 @@ def newest_run(repository, head):
     return run
 
 
-def download(repository, run, name, target):
-    artifacts = api(f'repos/{repository}/actions/runs/{run["id"]}/artifacts?name={name}&per_page=100')['artifacts']
-    artifacts = [item for item in artifacts if item['name'] == name and not item['expired']]
-    if not artifacts:
-        raise NotReusable('the pull request did not build this package')
-    artifact = max(artifacts, key=lambda item: item['id'])
+def find(repository, commit):
+    """What the package jobs need to know about the merged pull request's build."""
+    pull = merged_pull(repository, commit)
+    run = newest_run(repository, pull['head']['sha'])
+    artifacts, page = {}, 1
+    while True:
+        batch = api(f'repos/{repository}/actions/runs/{run["id"]}/artifacts?per_page=100&page={page}')['artifacts']
+        for item in batch:
+            # A job that ran again leaves two artifacts of one name; the newest counts.
+            if not item['expired'] and item['id'] > artifacts.get(item['name'], {'id': 0})['id']:
+                artifacts[item['name']] = {'id': item['id'], 'digest': item['digest']}
+        if len(batch) < 100:
+            break
+        page += 1
+    return {'pull': pull['number'], 'run': run['id'], 'artifacts': artifacts}
+
+
+def download(repository, artifact, target):
     data = gh('api', f'repos/{repository}/actions/artifacts/{artifact["id"]}/zip', binary=True)
     if 'sha256:' + hashlib.sha256(data).hexdigest() != artifact.get('digest'):
         raise NotReusable('the artifact does not match its digest')
@@ -118,16 +136,27 @@ def download(repository, run, name, target):
     return files
 
 
-def attested_commit(path, repository, pull, run):
-    """The commit GitHub's certificate names as the source of this file's build in `run`."""
-    ref = f'refs/pull/{pull["number"]}/merge'
+def attestation(path, repository, target):
+    """Fetch the attestations of one file. A build attests all its files together, so they cover the others."""
     try:
-        verified = json.loads(gh('attestation', 'verify', str(path), '--repo', repository,
+        subprocess.run(['gh', 'attestation', 'download', str(path.resolve()), '--repo', repository, '--limit', '1000'],
+                       check=True, cwd=target, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, timeout=120)
+        bundle, = target.glob('sha256*.jsonl')
+    except (subprocess.SubprocessError, ValueError) as error:
+        raise NotReusable(f'{path.name} has no attestation') from error
+    return bundle
+
+
+def attested_commit(path, bundle, repository, pull, run):
+    """The commit GitHub's certificate names as the source of this file's build in `run`."""
+    ref = f'refs/pull/{pull}/merge'
+    try:
+        verified = json.loads(gh('attestation', 'verify', str(path), '--bundle', str(bundle), '--repo', repository,
                                  '--signer-workflow', f'{repository}/{WORKFLOW}', '--source-ref', ref,
-                                 '--limit', '1000', '--format', 'json'))
+                                 '--format', 'json'))
     except subprocess.SubprocessError as error:
         raise NotReusable(f'{path.name} has no attestation from the pull request') from error
-    invocation = re.compile(re.escape(f'https://github.com/{repository}/actions/runs/{run["id"]}/attempts/')
+    invocation = re.compile(re.escape(f'https://github.com/{repository}/actions/runs/{run}/attempts/')
                             + r'[0-9]+')
     commits = set()
     for entry in verified:
@@ -142,22 +171,28 @@ def attested_commit(path, repository, pull, run):
     return commits.pop()
 
 
-def reuse(repository, commit, package, out):
+def reuse(repository, commit, source, package, out):
     if package in COMPILER_CACHE:
         raise NotReusable('packages with a compiler cache are always built on main')
     if git(ROOT, 'rev-parse', 'HEAD') != commit:
         raise NotReusable('the checkout is another commit')
-    pull = merged_pull(repository, commit)
-    run = newest_run(repository, pull['head']['sha'])
+    if not source:
+        raise NotReusable('this commit has no pull request build to take over')
+    source = json.loads(source)
+    pull, run = int(source['pull']), int(source['run'])
+    name = 'alarm-' + package
+    if name not in source['artifacts']:
+        raise NotReusable('the pull request did not build this package')
     with tempfile.TemporaryDirectory(dir=os.environ.get('RUNNER_TEMP')) as directory:
-        files = download(repository, run, 'alarm-' + package, Path(directory))
-        sources = {attested_commit(item, repository, pull, run) for item in files}
-        if len(sources) != 1:
+        files = download(repository, source['artifacts'][name], Path(directory))
+        bundle = attestation(files[0], repository, Path(directory))
+        commits = {attested_commit(item, bundle, repository, pull, run) for item in files}
+        if len(commits) != 1:
             raise NotReusable('the packages come from different commits')
-        source = sources.pop()
+        built_from = commits.pop()
         git(ROOT, 'fetch', '--quiet', '--no-tags', '--depth=1',
-            f'https://github.com/{repository}.git', source)
-        if git(ROOT, 'rev-parse', source + '^{tree}') != git(ROOT, 'rev-parse', commit + '^{tree}'):
+            f'https://github.com/{repository}.git', built_from)
+        if git(ROOT, 'rev-parse', built_from + '^{tree}') != git(ROOT, 'rev-parse', commit + '^{tree}'):
             raise NotReusable('main changed after the pull request was built')
         (out / 'packages').mkdir(parents=True, exist_ok=True)
         for item in files:
@@ -165,21 +200,33 @@ def reuse(repository, commit, package, out):
     return run, pull
 
 
+ERRORS = (NotReusable, subprocess.SubprocessError, OSError, KeyError, TypeError, ValueError, zipfile.BadZipFile)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument('--package', required=True)
+    parser.add_argument('--find', action='store_true')
+    parser.add_argument('--package')
     parser.add_argument('--out', type=Path, default=ROOT / 'out')
     args = parser.parse_args()
-    recipe = ROOT / 'packages' / args.package / 'PKGBUILD'
-    if not re.fullmatch('[a-z0-9][a-z0-9._+-]*', args.package) or not recipe.is_file():
+    repository, commit = os.environ['GITHUB_REPOSITORY'], os.environ['GITHUB_SHA']
+    if args.find:
+        try:
+            print('source=' + json.dumps(find(repository, commit), separators=(',', ':')))
+        except ERRORS as error:
+            print(f'Building every package here: {error}', file=sys.stderr)
+            print('source=')
+        return
+    recipe = ROOT / 'packages' / (args.package or '') / 'PKGBUILD'
+    if not re.fullmatch('[a-z0-9][a-z0-9._+-]*', args.package or '') or not recipe.is_file():
         parser.error('unknown package')
     try:
-        run, pull = reuse(os.environ['GITHUB_REPOSITORY'], os.environ['GITHUB_SHA'], args.package, args.out)
-    except (NotReusable, subprocess.SubprocessError, OSError, KeyError, ValueError, zipfile.BadZipFile) as error:
+        run, pull = reuse(repository, commit, os.environ.get('REUSE_SOURCE', ''), args.package, args.out)
+    except ERRORS as error:
         print(f'Building {args.package}: {error}', file=sys.stderr)
         print('reused=false')
         return
-    print(f'::notice::{args.package}: reused the build of pull request #{pull["number"]} (run {run["id"]})',
+    print(f'::notice::{args.package}: reused the build of pull request #{pull} (run {run})',
           file=sys.stderr)
     print('reused=true')
 

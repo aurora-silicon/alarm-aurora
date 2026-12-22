@@ -1,6 +1,6 @@
 pkgname=aurora-system-fixes
 pkgver=1
-pkgrel=32
+pkgrel=33
 pkgdesc='Aurora systemd drop-ins awaiting named upstream fixes'
 arch=('any')
 url='https://github.com/aurora-silicon/alarm-aurora'
@@ -23,7 +23,9 @@ source=(malcontent-signal.conf malcontent-webd-update-signal.conf LICENSE 50-aft
         66-aurora-ddc-i2c.rules
         binfmt-eager-mount.conf
         90-aurora-shutdown-timeouts.conf 90-aurora-user-shutdown-timeouts.conf
-        90-aurora-mount-ratelimit.conf zram-generator.conf)
+        90-aurora-mount-ratelimit.conf
+        aurora-install-keys aurora-install-keys.service
+        zram-generator.conf)
 sha256sums=('d4e37dcfda529120f3a0e24e8b60fea6e16e4fb115a91e77bf1d03565f2621c5' '866a2b6a4d7c7408a0a3b9d33a932c548c4fedec6917d414f237f0064e7aa6f1' '811207d92b81da5b5e97cdfa52542769d8783325da5b422262ccecfa2d23c5a9'
             '47f566640dbb31023b46db86695608adea7782e00f49f622e50be21491455a10'
             'bfc15b89689f807c5e66bae31359c2842b28af57b73f0fde6f9396c7ad0ac54c'
@@ -53,6 +55,8 @@ sha256sums=('d4e37dcfda529120f3a0e24e8b60fea6e16e4fb115a91e77bf1d03565f2621c5' '
             '8fec9c26c85e51145caf67625e20c0986983563793a7fa3199e7eeb786777e81'
             'd904787e41f6256748c04b8d0351b00fd23a6df7a9e2f5bdfa50eecafe9c3280' '77ecd5e506958b91ad8befacb87114c947d7babf0c8ba2c230b99a5f155758ae'
             'c11fa14914c190656f8c8f73742f81e95abbb4c88a7e3d435c73095dceffc01a'
+            '6fac400c63bdbb9c0f7a053c392a5c3a77dfa97800a3d7a3cc609479b32f895b'
+            '77951ce4812bf05853165926833b239f3e23ee0656dfaef0d8c703d9fca56d43'
             '334d0a4842b302a6c157fe996d0f3a4fd98e95b51cdb6e99f109080345df9513')
 
 package() {
@@ -115,6 +119,11 @@ package() {
   install -Dm644 aurora-power-defaults.service "$pkgdir/usr/lib/systemd/system/aurora-power-defaults.service"
   install -d "$pkgdir/usr/lib/systemd/system/sysinit.target.wants"
   ln -s ../aurora-power-defaults.service "$pkgdir/usr/lib/systemd/system/sysinit.target.wants/aurora-power-defaults.service"
+  # The BrlAPI key is made on each Mac, once, before anything uses it. Wanted by
+  # sysinit.target from the package itself, so upgrades get it too.
+  install -Dm755 aurora-install-keys "$pkgdir/usr/lib/aurora/aurora-install-keys"
+  install -Dm644 aurora-install-keys.service "$pkgdir/usr/lib/systemd/system/aurora-install-keys.service"
+  ln -s ../aurora-install-keys.service "$pkgdir/usr/lib/systemd/system/sysinit.target.wants/aurora-install-keys.service"
   # Enable 802.11 power save on Apple Broadcom (brcmfmac) radios.
   install -Dm644 85-aurora-brcmfmac-powersave.conf \
     "$pkgdir/usr/lib/NetworkManager/conf.d/85-aurora-brcmfmac-powersave.conf"
