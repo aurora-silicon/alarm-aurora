@@ -25,12 +25,12 @@ class ReuseTests(unittest.TestCase):
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
         self.root = Path(temporary.name) / 'repo'
-        recipe = self.root / 'packages/kwin-aurora/PKGBUILD'
+        recipe = self.root / 'packages/libinput/PKGBUILD'
         recipe.parent.mkdir(parents=True)
-        recipe.write_text('pkgname=kwin-aurora\n')
+        recipe.write_text('pkgname=libinput\n')
         self.git('init', '-q', '-b', 'main')
         self.base = self.commit('base')
-        recipe.write_text('pkgname=kwin-aurora\npkgrel=2\n')
+        recipe.write_text('pkgname=libinput\npkgrel=2\n')
         self.head = self.commit('change')
         tree = self.git('rev-parse', 'HEAD^{tree}')
         # GitHub's test merge and the merge on main: two commits, one tree.
@@ -38,7 +38,7 @@ class ReuseTests(unittest.TestCase):
         self.merge = self.git('commit-tree', tree, '-p', self.base, '-p', self.head, '-m', 'merge')
         self.git('reset', '-q', '--hard', self.merge)
         self.out = Path(temporary.name) / 'out'
-        self.files = {'kwin-aurora-1-2-aarch64.pkg.tar.xz': b'binary', 'kwin-aurora-doc-1:1-2-any.pkg.tar.xz': b'docs'}
+        self.files = {'libinput-1-2-aarch64.pkg.tar.xz': b'binary', 'libinput-doc-1:1-2-any.pkg.tar.xz': b'docs'}
         repository = {'full_name': REPO}
         self.pull = {'number': 7, 'merged_at': '2026-12-22T00:00:00Z', 'merge_commit_sha': self.merge,
                      'base': {'ref': 'main', 'repo': repository}, 'head': {'sha': self.head, 'repo': repository}}
@@ -85,14 +85,14 @@ class ReuseTests(unittest.TestCase):
             return json.dumps({'workflow_runs': [self.run_data]})
         self.assertIn(f'/runs/{RUN}/artifacts?per_page=100&page=1', route)
         return json.dumps({'artifacts': [
-            {'id': 9, 'name': 'alarm-kwin-aurora', 'expired': False, 'digest': self.digest},
-            {'id': 8, 'name': 'alarm-kwin-aurora', 'expired': False, 'digest': 'sha256:older'}]})
+            {'id': 9, 'name': 'alarm-libinput', 'expired': False, 'digest': self.digest},
+            {'id': 8, 'name': 'alarm-libinput', 'expired': False, 'digest': 'sha256:older'}]})
 
     def attestation(self, path, repository, target):
         self.calls.append(('attestation', 'download', path.name))
         return target / 'bundle.jsonl'
 
-    def attempt(self, package='kwin-aurora'):
+    def attempt(self, package='libinput'):
         stream = io.BytesIO()
         with zipfile.ZipFile(stream, 'w') as archive:
             archive.writestr('build.log', 'log')
@@ -125,7 +125,7 @@ class ReuseTests(unittest.TestCase):
     def test_a_commit_without_a_pull_request_build_is_refused(self):
         for source in ('', '{}'):
             with mock.patch.object(reuse, 'ROOT', self.root), self.assertRaises((reuse.NotReusable, KeyError)):
-                reuse.reuse(REPO, self.merge, source, 'kwin-aurora', self.out)
+                reuse.reuse(REPO, self.merge, source, 'libinput', self.out)
         self.assertFalse(self.out.exists())
 
     def test_the_same_tree_is_reused(self):
@@ -133,7 +133,7 @@ class ReuseTests(unittest.TestCase):
         self.assertEqual({path.name: path.read_bytes() for path in (self.out / 'packages').iterdir()}, self.files)
 
     def test_main_that_moved_since_the_pull_request_was_built_is_refused(self):
-        # Another recipe changed, not this one: kwin-aurora could build against it.
+        # Another recipe changed, not this one: libinput could build against it.
         (self.root / 'other').write_text('moved')
         self.merge = self.pull['merge_commit_sha'] = self.commit('main moved')
         self.refused('main changed')
@@ -221,7 +221,8 @@ class WorkflowTests(unittest.TestCase):
 
     def test_every_package_with_a_compiler_cache_is_excluded(self):
         condition, = [line for line in self.step('id: ccache\n').splitlines() if line.strip().startswith('if:')]
-        self.assertEqual(set(re.findall(r"matrix\.package == '([^']+)'", condition)), reuse.COMPILER_CACHE)
+        cached = json.loads(re.search(r"fromJSON\('(\[[^']+\])'\), matrix\.package", condition).group(1))
+        self.assertEqual(set(cached), reuse.COMPILER_CACHE)
 
     def test_a_failed_attestation_fails_main_but_not_a_pull_request(self):
         self.assertIn("continue-on-error: ${{ github.event_name == 'pull_request' }}\n",
