@@ -6,6 +6,7 @@
 # as in fedora-aurora's kwin.
 # Also stops repeating wl_surface.frame callback timestamps while a previous
 # page flip is still pending, avoiding dropped vsyncs in Firefox.
+# Let planes without KMS color pipelines, as on Apple displays, scan out video.
 # Keep fractional-scale viewport sizes stable and adjacent windows off the output edge.
 # Maintainer: Felix Yan <felixonmars@archlinux.org>
 # Maintainer: Antonio Rojas <arojas@archlinux.org>
@@ -16,7 +17,7 @@ _pkgname=kwin
 _tag=6.8.4
 pkgver=6.8.4.aurora1
 _dirver=$(echo $_tag | cut -d. -f1-3)
-pkgrel=6
+pkgrel=7
 pkgdesc='An easy to use, but flexible, Wayland compositor, with an ambient white point'
 arch=(aarch64)
 url='https://kde.org/plasma-desktop/'
@@ -116,6 +117,7 @@ source=(
   0006-output-boundary.patch
   0007-map-xf86info.patch
   0008-drm-bound-presentation-repair.patch
+  0009-drm-scan-out-yuv-without-color-pipelines.patch
 )
 sha256sums=('f5aab060c861f0961b747585da631d7bd781052d5096335af2afbec535daad2b'
             '82e522e47e8eb316a6a4c75c602c32226687678d21267889bf6066900022c8f2'
@@ -126,7 +128,8 @@ sha256sums=('f5aab060c861f0961b747585da631d7bd781052d5096335af2afbec535daad2b'
             '535375c4b3bb7cefcac4698fe2329cb21bea87ee51be32d663bc24241853d644'
             '8c7551b917b6b76162251b267a6207da28a5fa2c03999a07b6934eabd64e8422'
             '4e6bd45a87b1e155d9be5ff414269140cc3f59a14caadd907e0cc2ba7eefb7c7'
-            '3662d3a8d4bf2191e7071c81d5c94fb9567dbda8e2f6fef40f123e78e0589d0f')
+            '3662d3a8d4bf2191e7071c81d5c94fb9567dbda8e2f6fef40f123e78e0589d0f'
+            'dcd5655b9333beb935422e63358f3a49ae4fd1994acd909c62cbdf0ee33b382b')
 prepare() {
   cd $_pkgname-$_tag
   patch -Np1 -i ../610e4f3b0fa4c97838f28c981321e8ec2068aef2.patch
@@ -138,6 +141,7 @@ prepare() {
   patch -Np1 -F0 -i ../0006-output-boundary.patch
   patch -Np1 -F0 -i ../0007-map-xf86info.patch
   patch -Np1 -F0 -i ../0008-drm-bound-presentation-repair.patch
+  patch -Np1 -F0 -i ../0009-drm-scan-out-yuv-without-color-pipelines.patch
 }
 
 build() {
