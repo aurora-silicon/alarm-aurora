@@ -9,15 +9,18 @@ repository, so `pacman -S fex-emu` and `pacman -S FEX-Emu` both install it.
 FEX needs a 4 KiB page size. Aurora kernels use 16 KiB pages but can give a
 process tree 4 KiB pages when the kernel is booted with `user4k=on` (the
 default on Aurora images; `aurora-userpages` adds it to the GRUB command line).
-Start x86 programs inside a 4 KiB tree:
+FEX, FEXBash and FEXGetConfig ask the kernel for 4 KiB pages when they start,
+so they work from an ordinary terminal, and so do x86 programs that
+binfmt_misc hands to FEX:
 
-    userpages 4k FEXBash
-    userpages 4k FEX ./program
+    FEXBash
+    FEX ./program
 
-Programs started from a 4 KiB tree inherit it, including x86 programs that
-binfmt_misc hands to FEX. Started from an ordinary 16 KiB process,
-FEX runs with 16 KiB pages and x86 programs fail. `userpages --status` shows
-the current page size. Aurora's Steam launcher starts Steam in a 4 KiB tree.
+The programs they start inherit the 4 KiB pages. FEX keeps the page size it
+was started with if it runs with elevated credentials (a setuid program), and
+without `user4k=on` it stays at 16 KiB pages and x86 programs fail.
+`userpages 4k COMMAND` starts any program in a 4 KiB tree, as Aurora's Steam
+launcher does for Steam, and `userpages --status` shows the current page size.
 
 ## Hardware TSO
 
@@ -41,10 +44,10 @@ global config, /usr/share/fex-emu/Config.json, sets RootFS to
 /usr/share/fex-emu/RootFS/default.erofs, the image from fex-emu-rootfs-arch
 (a dependency of fex-emu). FEXServer mounts the image with erofsfuse when FEX
 starts, and runs erofsfuse with native pages (a 4 KiB page process can't
-serve a FUSE mount on Aurora's kernels), so `userpages 4k FEXBash` works
-without setup. To see the RootFS in use:
+serve a FUSE mount on Aurora's kernels), so `FEXBash` works without setup.
+To see the RootFS in use:
 
-    userpages 4k FEXGetConfig --current-rootfs
+    FEXGetConfig --current-rootfs
 
 If the image is missing, FEX's error names the package to install:
 
