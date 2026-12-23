@@ -250,12 +250,13 @@ jobs:
         with:
           path: cache/base
           key: alarm-base-v1-${{ hashFiles('images/base.json', 'keys/archlinuxarm-build-system.asc') }}
-      # Compiler cache for the two long C/C++ builds. The key changes only when
+      # Compiler cache for the long C/C++ builds. The key changes only when
       # the recipe (and so the source pin) or the build root changes; PRs and
       # main restore the newest entry, and only main saves.
+      # reuse-pr-build.py has the same list: main always builds these itself.
       - name: Restore compiler cache
         id: ccache
-        if: matrix.package == 'linux-aurora' || matrix.package == 'mesa-aurora'
+        if: contains(fromJSON('["kwin-aurora","linux-aurora","mesa-aurora"]'), matrix.package)
         uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: cache/ccache
@@ -282,17 +283,23 @@ jobs:
           case '${{ matrix.package }}' in
             linux-aurora) ccache_size=5G ;;
             mesa-aurora) ccache_size=2G ;;
+            # The kernel recipe and Meson call ccache themselves. KWin gets
+            # Arch's links to it first in PATH, which ci-build-package passes on.
+            kwin-aurora)
+              ccache_size=1G
+              ccache_args=(-e PATH=/usr/lib/ccache/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin)
+              ;;
           esac
           if [[ -n $ccache_size ]]; then
             mkdir -p cache/ccache
-            ccache_args=(
+            ccache_args+=(
               -e CCACHE_DIR=/src/cache/ccache
               -e CCACHE_MAXSIZE="$ccache_size"
               -e CCACHE_COMPRESSION=true
               -e CCACHE_COMPRESSIONLEVEL=6
               -e CCACHE_COMPILERCHECK=content
               -e CCACHE_NOHASHDIR=true
-              -e "CCACHE_SLOPPINESS=time_macros,include_file_mtime,include_file_ctime,random_seed"
+              -e "CCACHE_SLOPPINESS=time_macros,file_macro,locale,pch_defines,include_file_ctime,include_file_mtime,random_seed"
             )
           fi
           docker run --rm --privileged \
@@ -388,7 +395,7 @@ jobs:
           retention-days: 30
       - name: Save compiler cache
         if: >-
-          success() && (matrix.package == 'linux-aurora' || matrix.package == 'mesa-aurora') &&
+          success() && steps.ccache.outcome == 'success' &&
           steps.ccache.outputs.cache-hit != 'true' &&
           github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
         uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
