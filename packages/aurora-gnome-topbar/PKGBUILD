@@ -1,6 +1,6 @@
 pkgname=aurora-gnome-topbar
 pkgver=44.92
-pkgrel=1
+pkgrel=2
 pkgdesc='Split GNOME top bar around Apple silicon display cutouts'
 arch=('any')
 url='https://github.com/aurora-silicon/alarm-aurora'
@@ -32,7 +32,7 @@ sha256sums=(
   '9665b88151007bd1573b5b8321f074d62f51630de812074d78a764fddd5d4208'
   '135fb51b6cf29de10d221b15dfdbbb1bfc0878ad57b38f1e546df987b5f83422'
   '8b28f1cdd3ee5860287160b663cc0ff842407bcb4fd85fbffd5b713ef1ebafb3'
-  '4f743e305f1ef6be562c35235dd3823c8a0d91d99db6d15ad91f9c809963f814'
+  'ba6b80d63e279a88a2351cbaeb7897bb510e0afc5750f99c91e09086c03cab1d'
   'e309a5dc389c2b899b7ae7b36870fc1d804a0295f6b14e5fdc2debcfa9d236ca'
   'f2ccce935ae3716c6c1724c24a320c67143720e235e3aaad1bb03b9031002e69'
 )

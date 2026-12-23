@@ -187,6 +187,8 @@ jobs:
   build:
     needs: metadata
     if: needs.metadata.outputs.packages != '[]'
+    # Firefox needs 24 GB of swap to link, and Namespace machines refuse swapon:
+    # it always builds on GitHub's machine.
     runs-on: >-
       ${{ (matrix.package == 'mesa-aurora-fex-guest' || matrix.package == 'aurora-flatpak-gl-x86_64') &&
           ((vars.AURORA_NAMESPACE_CI == 'on' && github.repository == 'aurora-silicon/alarm-aurora' &&
@@ -198,10 +200,11 @@ jobs:
             (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.type == 'User' && github.actor != 'dependabot[bot]')) &&
            (matrix.package == 'mesa-aurora' && 'ubicloud-standard-30-arm' || matrix.package == 'kwin-aurora' && 'ubicloud-standard-16-arm')) ||
           (vars.AURORA_NAMESPACE_CI == 'on' && vars.AURORA_NAMESPACE_ALARM_ARM64 == 'on' &&
+           matrix.package != 'firefox' &&
            github.repository == 'aurora-silicon/alarm-aurora' &&
            ((github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')) ||
             (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.type == 'User' && github.actor != 'dependabot[bot]')) &&
-           'namespace-profile-linux-arm64-8x16' || 'ubuntu-24.04-arm') }}
+           (matrix.package == 'mesa-aurora' && 'nscloud-ubuntu-24.04-arm64-32x64' || 'namespace-profile-linux-arm64-8x16') || 'ubuntu-24.04-arm') }}
     timeout-minutes: 360
     permissions:
       contents: read
