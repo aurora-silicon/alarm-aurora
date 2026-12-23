@@ -29,6 +29,7 @@ PATCHES = [
     '1016-impl-node-preserve-async-slot-parity-on-driver-change.patch',
     '1017-filter-graph-connect-a-NULL-process-buffer-like-an-u.patch',
     '1018-gst-report-incompatible-source-caps.patch',
+    '1019-alsa-acp-don-t-keep-a-UCM-verb-active-that-failed-to.patch',
 ]
 
 
