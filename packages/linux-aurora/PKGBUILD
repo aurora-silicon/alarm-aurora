@@ -6,13 +6,13 @@
 
 _auroraver=7.3.0
 _aurorarel=1
-pkgrel=92
+pkgrel=93
 
 # Immutable pin on aurora-silicon/linux main. Every bump is a
 # PR that moves _commit; its cold-boot qualification is recorded in
 # the PR's attached qualification evidence before channel publication.
-_commit=ecade607cd56e743f4e6bb733fad46c7d9b37754
-_sha256=6e363013b17e1e7c98c781630e9b12bc68811abff70a08f8969035fb65be64aa
+_commit=e2f7134a7ffa557baa608147d3d01559245e2bf8
+_sha256=a76cd8d52f78a725a7694162430cc4d66c0e497c8bca46a03afe0fdf124e2031
 
 # APFS (aurora-silicon/apfs kmod/) is built with this kernel and installed
 # with its modules, so modules_install signs it with this build's key and
