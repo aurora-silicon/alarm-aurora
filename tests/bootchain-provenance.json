@@ -1,11 +1,11 @@
 {
   "repository": "https://github.com/aurora-silicon/fedora-aurora",
-  "commit": "181885ddc4ea7b10fe46a3cb650202aaf38dd908",
+  "commit": "627eaa13e4ceb9c791afaf39a0e7c7a98950a40c",
   "source_directory": "packages/update-aura",
   "copy_directory": "packages/update-aura",
   "upstream_files_sha256": {
     "bootchain.py": "f1bf50a255b38917d86dbad44e12b6df135aaa7902b0b0845c2ec6eaa864cb6f",
     "test_bootchain.py": "4fbc6d4eab709becb2f1d115ec611006126fad054e1230763930d14ddce672a2"
   },
-  "adaptations": "None in these files: change them in fedora-aurora first and copy them here. Arch-specific paths are handled in bootchain_arch.py. Vendored from fedora-aurora#1135 (181885ddc4ea): one automatic second try after an interrupted trial start, and a later update replaces a waiting one."
+  "adaptations": "None in these files: change them in fedora-aurora first and copy them here. Arch-specific paths are handled in bootchain_arch.py. Vendored from fedora-aurora#1135 (627eaa13e4ce): one automatic second try after an interrupted trial start, and a later update replaces a waiting one."
 }
