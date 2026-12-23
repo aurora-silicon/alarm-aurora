@@ -1,0 +1,319 @@
+From: DjDeveloperr <hey@djdev.me>
+Subject: [PATCH] drm: scan out YUV on planes without KMS color pipelines
+
+ColorPipeline::create() starts the pipeline of a YUV buffer with a
+ColorYuvConversion, so it is never an identity. A plane without KMS color
+pipelines only accepts an identity: earlyScanoutChecks() refuses the
+buffer, and prepareAtomicPlane() would return an error before it reaches
+the code that sets COLOR_ENCODING and COLOR_RANGE. Every NV12 and P010
+video is composited on such drivers, also in fullscreen.
+
+These planes convert YUV to RGB before anything else. Leave that step out
+of the pipeline when the plane has the two properties with the needed
+values, and keep the rest. A video that still needs a gamut, transfer
+function or luminance change is composited as before.
+
+COLOR_ENCODING only names the matrix. KMS can't tell the driver the
+primaries and transfer function of a plane, and some drivers take the
+ones that usually go with the matrix. BT.2020 coefficients without color
+management, which means sRGB primaries here, would then change colors on
+scanout. Only leave the step out if the coefficients belong to the
+primaries of the buffer, and never for PQ and HLG.
+
+Signed-off-by: DjDeveloperr <hey@djdev.me>
+---
+ autotests/drm/mockDrmTest.cpp     | 46 ++++++++++++++++++++++++++++++++++
+ src/backends/drm/drm_layer.cpp    |  5 ++++
+ src/backends/drm/drm_layer.h      |  1 +
+ src/backends/drm/drm_pipeline.cpp | 23 +++--------------
+ src/backends/drm/drm_plane.cpp    | 52 +++++++++++++++++++++++++++++++++++++++
+ src/backends/drm/drm_plane.h      | 14 +++++++++++
+ src/compositor.cpp                |  8 +++++-
+ src/core/outputlayer.cpp          |  5 ++++
+ src/core/outputlayer.h            |  5 ++++
+ 9 files changed, 139 insertions(+), 20 deletions(-)
+
+diff --git a/autotests/drm/mockDrmTest.cpp b/autotests/drm/mockDrmTest.cpp
+index c5d1aba..3029643 100644
+--- a/autotests/drm/mockDrmTest.cpp
++++ b/autotests/drm/mockDrmTest.cpp
+@@ -89,6 +89,7 @@ private Q_SLOTS:
+     void testModeset_data();
+     void testModeset();
+     void testVrrChange();
++    void testYuvConversion();
+     void testLeaseDisconnectReconnect();
+     void testLeaseAvailableWhenClientExitsBeforeQueuedReoffer();
+ };
+@@ -610,6 +611,51 @@ void DrmTest::testVrrChange()
+     QVERIFY(output->capabilities() & BackendOutput::Capability::Vrr);
+ }
+ 
++void DrmTest::testYuvConversion()
++{
++    const auto mockGpu = findPrimaryDevice(0);
++    const auto mockPlane = std::make_shared<MockPlane>(mockGpu.get(), PlaneType::Primary, 0);
++    mockPlane->props.emplace_back(mockPlane.get(), QStringLiteral("COLOR_ENCODING"), 0, DRM_MODE_PROP_ATOMIC | DRM_MODE_PROP_ENUM,
++                                  QList<QByteArray>{"ITU-R BT.601 YCbCr", "ITU-R BT.709 YCbCr", "ITU-R BT.2020 YCbCr"});
++    mockPlane->props.emplace_back(mockPlane.get(), QStringLiteral("COLOR_RANGE"), 0, DRM_MODE_PROP_ATOMIC | DRM_MODE_PROP_ENUM,
++                                  QList<QByteArray>{"YCbCr limited range", "YCbCr full range"});
++    mockGpu->planes << mockPlane;
++
++    const auto session = Session::create(Session::Type::Noop);
++    const auto backend = std::make_unique<DrmBackend>(session.get());
++    const auto gpu = std::make_unique<DrmGpu>(backend.get(), mockGpu->fd, DrmDevice::open(mockGpu->devNode));
++    DrmPlane plane(gpu.get(), mockPlane->id);
++    QVERIFY(plane.init());
++
++    using enum YUVMatrixCoefficients;
++    const auto conversion = [&plane](const Colorimetry &primaries, TransferFunction::Type tf, YUVMatrixCoefficients coefficients, EncodingRange range = EncodingRange::Limited) {
++        return plane.yuvConversion(ColorDescription(primaries, TransferFunction(tf), coefficients, range));
++    };
++    const auto isEncoding = [&conversion](const Colorimetry &primaries, TransferFunction::Type tf, YUVMatrixCoefficients coefficients, DrmPlane::ColorEncoding encoding) {
++        const auto limited = conversion(primaries, tf, coefficients, EncodingRange::Limited);
++        const auto full = conversion(primaries, tf, coefficients, EncodingRange::Full);
++        return limited && limited->encoding == encoding && limited->range == DrmPlane::ColorRange::Limited_YCbCr
++            && full && full->encoding == encoding && full->range == DrmPlane::ColorRange::Full_YCbCr;
++    };
++
++    // the coefficients belong to the primaries
++    QVERIFY(isEncoding(Colorimetry::BT709, TransferFunction::gamma22, BT709, DrmPlane::ColorEncoding::BT709_YCbCr));
++    QVERIFY(isEncoding(Colorimetry::BT709, TransferFunction::BT1886, BT709, DrmPlane::ColorEncoding::BT709_YCbCr));
++    QVERIFY(isEncoding(Colorimetry::BT2020, TransferFunction::gamma22, BT2020, DrmPlane::ColorEncoding::BT2020_YCbCr));
++    QVERIFY(isEncoding(Colorimetry::PAL, TransferFunction::gamma22, BT601, DrmPlane::ColorEncoding::BT601_YCbCr));
++    QVERIFY(isEncoding(Colorimetry::NTSC, TransferFunction::gamma22, BT601, DrmPlane::ColorEncoding::BT601_YCbCr));
++
++    // they don't, for example with BT.2020 coefficients but no color management
++    QVERIFY(!plane.yuvConversion(*ColorDescription::sRGB->withYuvCoefficients(BT2020, EncodingRange::Limited)));
++    QVERIFY(!conversion(Colorimetry::BT709, TransferFunction::gamma22, BT601));
++    QVERIFY(!conversion(Colorimetry::BT2020, TransferFunction::gamma22, BT709));
++
++    // HDR and RGB buffers
++    QVERIFY(!conversion(Colorimetry::BT2020, TransferFunction::PerceptualQuantizer, BT2020));
++    QVERIFY(!conversion(Colorimetry::BT2020, TransferFunction::HLG, BT2020));
++    QVERIFY(!plane.yuvConversion(*ColorDescription::sRGB));
++}
++
+ void DrmTest::testLeaseDisconnectReconnect()
+ {
+     const auto mockGpu = findPrimaryDevice(1);
+diff --git a/src/backends/drm/drm_layer.cpp b/src/backends/drm/drm_layer.cpp
+index 8638df4..d556a8c 100644
+--- a/src/backends/drm/drm_layer.cpp
++++ b/src/backends/drm/drm_layer.cpp
+@@ -94,6 +94,11 @@ DrmPipelineLayer::DrmPipelineLayer(DrmPlane::TypeIndex type)
+ {
+ }
+ 
++bool DrmPipelineLayer::convertsYuv(const ColorDescription &description) const
++{
++    return m_plane && m_plane->yuvConversion(description).has_value();
++}
++
+ DrmPlane *DrmPipelineLayer::plane() const
+ {
+     return m_plane;
+diff --git a/src/backends/drm/drm_layer.h b/src/backends/drm/drm_layer.h
+index c5129c9..9114454 100644
+--- a/src/backends/drm/drm_layer.h
++++ b/src/backends/drm/drm_layer.h
+@@ -40,6 +40,7 @@ public:
+     FormatModifierMap supportedDrmFormats() const override;
+     QList<QSize> recommendedSizes() const override;
+     FormatModifierMap supportedAsyncDrmFormats() const override;
++    bool convertsYuv(const ColorDescription &description) const override;
+ 
+     virtual std::shared_ptr<DrmFramebuffer> currentBuffer() const = 0;
+ 
+diff --git a/src/backends/drm/drm_pipeline.cpp b/src/backends/drm/drm_pipeline.cpp
+index 3a69f8d..d78bde3 100644
+--- a/src/backends/drm/drm_pipeline.cpp
++++ b/src/backends/drm/drm_pipeline.cpp
+@@ -239,12 +239,6 @@ std::expected<void, OutputError> DrmPipeline::prepareAtomicPresentation(DrmAtomi
+     return {};
+ }
+ 
+-static const std::map<YUVMatrixCoefficients, DrmPlane::ColorEncoding> s_coefficientsToEncoding = {
+-    std::make_pair(YUVMatrixCoefficients::BT601, DrmPlane::ColorEncoding::BT601_YCbCr),
+-    std::make_pair(YUVMatrixCoefficients::BT709, DrmPlane::ColorEncoding::BT709_YCbCr),
+-    std::make_pair(YUVMatrixCoefficients::BT2020, DrmPlane::ColorEncoding::BT2020_YCbCr),
+-};
+-
+ std::expected<void, OutputError> DrmPipeline::prepareAtomicPlane(DrmAtomicCommit *commit, DrmPlane *plane, DrmPipelineLayer *layer, const std::shared_ptr<OutputFrame> &frame)
+ {
+     if (!layer->isEnabled()) {
+@@ -335,24 +329,15 @@ std::expected<void, OutputError> DrmPipeline::prepareAtomicPlane(DrmAtomicCommit
+         return {};
+     }
+ 
+-    const auto it = s_coefficientsToEncoding.find(layer->colorDescription()->yuvCoefficients());
+-    Q_ASSERT(it != s_coefficientsToEncoding.end());
+-    const DrmPlane::ColorEncoding encoding = it->second;
+-
+-    DrmPlane::ColorRange range = DrmPlane::ColorRange::Limited_YCbCr;
+-    if (layer->colorDescription()->range() == EncodingRange::Full) {
+-        range = DrmPlane::ColorRange::Full_YCbCr;
+-    }
+-
+-    if (!plane->colorEncoding.isValid() || !plane->colorRange.isValid()
+-        || !plane->colorEncoding.hasEnum(encoding) || !plane->colorRange.hasEnum(range)) {
++    const auto yuvConversion = plane->yuvConversion(*layer->colorDescription());
++    if (!yuvConversion) {
+         return std::unexpected(OutputError{
+             .code = OutputErrorCode::ColorPipeline,
+             .message = QStringLiteral("Plane doesn't support configuring YCbCr encoding"),
+         });
+     }
+-    commit->addEnum(plane->colorEncoding, encoding);
+-    commit->addEnum(plane->colorRange, range);
++    commit->addEnum(plane->colorEncoding, yuvConversion->encoding);
++    commit->addEnum(plane->colorRange, yuvConversion->range);
+     return {};
+ }
+ 
+diff --git a/src/backends/drm/drm_plane.cpp b/src/backends/drm/drm_plane.cpp
+index ca2104a..2e5916b 100644
+--- a/src/backends/drm/drm_plane.cpp
++++ b/src/backends/drm/drm_plane.cpp
+@@ -309,6 +309,58 @@ QList<DrmColorOp *> DrmPlane::colorPipelines() const
+     return m_colorPipelines;
+ }
+ 
++static bool coefficientsMatchPrimaries(const ColorDescription &description)
++{
++    const Colorimetry &primaries = description.containerColorimetry();
++    switch (description.yuvCoefficients()) {
++    case YUVMatrixCoefficients::Identity:
++        return false;
++    case YUVMatrixCoefficients::BT601:
++        return primaries == Colorimetry::PAL || primaries == Colorimetry::NTSC;
++    case YUVMatrixCoefficients::BT709:
++        return primaries == Colorimetry::BT709;
++    case YUVMatrixCoefficients::BT2020:
++        return primaries == Colorimetry::BT2020;
++    }
++    Q_UNREACHABLE();
++}
++
++std::optional<DrmPlane::YuvConversion> DrmPlane::yuvConversion(const ColorDescription &description) const
++{
++    if (colorPipeline.isValid() || !colorEncoding.isValid() || !colorRange.isValid()) {
++        return std::nullopt;
++    }
++    // KMS can't tell the driver the primaries and transfer function of a plane, and drivers
++    // may assume the ones that usually go with COLOR_ENCODING. Only use it where they agree
++    const auto transferFunction = description.transferFunction().type;
++    if (!coefficientsMatchPrimaries(description)
++        || transferFunction == TransferFunction::PerceptualQuantizer
++        || transferFunction == TransferFunction::HLG) {
++        return std::nullopt;
++    }
++    YuvConversion ret{
++        .encoding = ColorEncoding::BT709_YCbCr,
++        .range = description.range() == EncodingRange::Full ? ColorRange::Full_YCbCr : ColorRange::Limited_YCbCr,
++    };
++    switch (description.yuvCoefficients()) {
++    case YUVMatrixCoefficients::Identity:
++        return std::nullopt;
++    case YUVMatrixCoefficients::BT601:
++        ret.encoding = ColorEncoding::BT601_YCbCr;
++        break;
++    case YUVMatrixCoefficients::BT709:
++        ret.encoding = ColorEncoding::BT709_YCbCr;
++        break;
++    case YUVMatrixCoefficients::BT2020:
++        ret.encoding = ColorEncoding::BT2020_YCbCr;
++        break;
++    }
++    if (!colorEncoding.hasEnum(ret.encoding) || !colorRange.hasEnum(ret.range)) {
++        return std::nullopt;
++    }
++    return ret;
++}
++
+ }
+ 
+ #include "moc_drm_plane.cpp"
+diff --git a/src/backends/drm/drm_plane.h b/src/backends/drm/drm_plane.h
+index 80f5602..6af63e9 100644
+--- a/src/backends/drm/drm_plane.h
++++ b/src/backends/drm/drm_plane.h
+@@ -19,6 +19,7 @@
+ #include <QSize>
+ #include <deque>
+ #include <memory>
++#include <optional>
+ #include <qobjectdefs.h>
+ 
+ namespace KWin
+@@ -86,6 +87,19 @@ public:
+         Full_YCbCr,
+     };
+ 
++    struct YuvConversion
++    {
++        ColorEncoding encoding;
++        ColorRange range;
++    };
++    /**
++     * @returns the COLOR_ENCODING and COLOR_RANGE values with which this plane converts
++     *          buffers with @p description to RGB. This is std::nullopt if the plane can't do
++     *          that conversion, if it's part of KMS color pipelines instead, or if the matrix
++     *          coefficients don't belong to the primaries and an SDR transfer function.
++     */
++    std::optional<YuvConversion> yuvConversion(const ColorDescription &description) const;
++
+     DrmEnumProperty<TypeIndex> type;
+     DrmProperty srcX;
+     DrmProperty srcY;
+diff --git a/src/compositor.cpp b/src/compositor.cpp
+index 25d96f2..991ae21 100644
+--- a/src/compositor.cpp
++++ b/src/compositor.cpp
+@@ -525,7 +525,13 @@ static bool prepareDirectScanout(RenderView *view, LogicalOutput *logicalOutput,
+     layer->setSourceRect(candidate->bufferSourceBox());
+     layer->setBufferTransform(candidate->bufferTransform());
+     layer->setOffloadTransform(candidate->bufferTransform().combine(backendOutput->transform().inverted()));
+-    layer->setColor(candidate->colorDescription(), candidate->renderingIntent(), ColorPipeline::create(candidate->colorDescription(), backendOutput->layerBlendingColor(), candidate->renderingIntent(), bufferType));
++    // planes without KMS color pipelines convert YUV to RGB on their own,
++    // so only what has to happen after that belongs in the pipeline
++    auto pipelineInput = candidate->colorDescription();
++    if (layer->convertsYuv(*pipelineInput)) {
++        pipelineInput = pipelineInput->withYuvCoefficients(YUVMatrixCoefficients::Identity, EncodingRange::Full);
++    }
++    layer->setColor(candidate->colorDescription(), candidate->renderingIntent(), ColorPipeline::create(pipelineInput, backendOutput->layerBlendingColor(), candidate->renderingIntent(), bufferType));
+     if (!layer->earlyScanoutChecks()) {
+         return false;
+     }
+diff --git a/src/core/outputlayer.cpp b/src/core/outputlayer.cpp
+index 4c6e719..b6462e4 100644
+--- a/src/core/outputlayer.cpp
++++ b/src/core/outputlayer.cpp
+@@ -219,6 +219,11 @@ void OutputLayer::setColor(const std::shared_ptr<ColorDescription> &color, Rende
+     m_colorPipeline = pipeline;
+ }
+ 
++bool OutputLayer::convertsYuv(const ColorDescription &description) const
++{
++    return false;
++}
++
+ bool OutputLayer::preparePresentationTest()
+ {
+     return true;
+diff --git a/src/core/outputlayer.h b/src/core/outputlayer.h
+index c4ecad8..7597518 100644
+--- a/src/core/outputlayer.h
++++ b/src/core/outputlayer.h
+@@ -144,6 +144,11 @@ public:
+     const std::shared_ptr<ColorDescription> &colorDescription() const;
+     RenderingIntent renderIntent() const;
+     void setColor(const std::shared_ptr<ColorDescription> &color, RenderingIntent intent, const ColorPipeline &pipeline);
++    /**
++     * Returns whether the layer converts YUV buffers with this color description to RGB by itself.
++     * That conversion must then not be part of the color pipeline
++     */
++    virtual bool convertsYuv(const ColorDescription &description) const;
+ 
+     /**
+      * Set the required bits for compositing on this plane. Direct scanout is not affected.
