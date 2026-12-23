@@ -2,15 +2,25 @@
   "channels": {
     "testing": {
       "actor": "RyanTheTide",
-      "commit": "3f39cec091fb9dd5b82fc860d9ca802e39eb4cdd",
-      "deployed_at": "2026-12-23T18:32:28Z",
+      "commit": "ed9f827da62a96c5a568b99c6398f0e9af86e1fd",
+      "deployed_at": "2026-12-23T20:31:32Z",
       "provenance": "verified",
-      "released_at": "2026-12-23T18:02:46Z",
-      "run_id": "51404138774",
-      "tag": "testing-20261223.13"
+      "released_at": "2026-12-23T20:13:21Z",
+      "run_id": "51428779622",
+      "tag": "testing-20261223.14"
     }
   },
   "history": [
+    {
+      "actor": "RyanTheTide",
+      "channel": "testing",
+      "commit": "ed9f827da62a96c5a568b99c6398f0e9af86e1fd",
+      "deployed_at": "2026-12-23T20:31:32Z",
+      "provenance": "verified",
+      "released_at": "2026-12-23T20:13:21Z",
+      "run_id": "51428779622",
+      "tag": "testing-20261223.14"
+    },
     {
       "actor": "RyanTheTide",
       "channel": "testing",
