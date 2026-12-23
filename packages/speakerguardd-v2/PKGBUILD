@@ -7,16 +7,16 @@
 pkgbase=speakerguardd-v2
 pkgname=('speakerguardd-v2')
 pkgver=1.0.0alpha.2
-pkgrel=45
+pkgrel=46
 # Pin (speakerguardd main after v1.0.0-alpha.2: speakerguardd#200, #212, #213,
 # #215, #225, #226, #228, #229, #231, #232, #234, #236, #238, #239, #240,
 # #241, #242, #243, #244, #246, #248, #249, #250, #251, #252, #218, #262, #265, #266, #268, #270, #324, #325, #269, #326, #327, #328, #329, #331, #333, #332, #330, #336, #337, #338, #340, #345, #348, #350, #347, #301, #353, #342, #357, #354, #359, #204, #356, #362, #366, #364, #367, #368, #369, #370, #372, #373, #374, #375, #376, #377, #384, #382, #385, #399, #409, #411, #413, #410, #398, #289, #418, #419, #396, #421, #422, #424,
 # #439, #443, #440, #441, #442, #444, #445, #451, #447, #448, #449,
 # #450, #455, #456, #457, #461, #462, #463, #464, #466, #459, #473, #479,
 # #476, #472, #469, #471, #475, #477,
-# #481, #482, #483, #485): update the first sha256sums entry and the
+# #481, #482, #483, #485, #486, #487, #489): update the first sha256sums entry and the
 # speakerguardd-v2 pin in sources.json with this commit.
-_commit=2bf3e5ed9dc91cd5b550046af8b17669a11a199d
+_commit=f0fb8c1485c06b6731fe08159d87db87dde746ef
 _src=speakerguardd-$_commit
 pkgdesc='In-graph speaker protection for Apple Silicon Macs (speakerguardd 1.0)'
 arch=('aarch64')
@@ -27,7 +27,7 @@ makedepends=('rust' 'cargo' 'python')
 install=speakerguardd-v2.install
 source=("$pkgbase-$_commit.tar.gz::https://codeload.github.com/aurora-silicon/speakerguardd/tar.gz/$_commit"
         README.md)
-sha256sums=('17169d20c049794bcc04b56df79389dec9ac8a4ec314da9f4c02013f0518fde6'
+sha256sums=('3ba596f59289dc2c5f14709971bcf73befa27926c7b34ffa2c78b2115eb99b58'
             'da2d4dcf2999ada7753dd64ed01574f80490c8bcb031f94a0765ca7b20ca3590')
 # The crates this package ships; the rig and benchmark crates stay out.
 _crates=(-p sgv2-core -p sgv2-lv2 -p sgv2-supervisor -p aurora-speaker-tuning)
