@@ -12,7 +12,7 @@ set -euo pipefail
 gnupg=/etc/pacman.d/gnupg
 keyringdir=/usr/share/pacman/keyrings
 keyrings=()
-for name in archlinuxarm asahi-alarm aurora; do
+for name in archlinuxarm asahi-alarm aurora omarchy; do
   [ -f "$keyringdir/$name.gpg" ] && keyrings+=("$name")
 done
 
@@ -74,7 +74,15 @@ done
 missing=$(missing_trusted)
 if [ "$changed" = 1 ] || [ -n "$missing" ]; then
   [ -z "$missing" ] || echo "initialize-keyring: not trusted yet: $(tr '\n' ' ' <<<"$missing")"
-  pacman-key --populate "${keyrings[@]}"
+  # What counts is the check of the keys below, not this exit status.
+  pacman-key --populate "${keyrings[@]}" || echo "initialize-keyring: pacman-key --populate reported an error" >&2
+  missing=$(missing_trusted)
+  if [ -n "$missing" ]; then
+    # Signed keys can stay untrusted when gpg lost its note to recalculate the
+    # trust: populating again changes nothing then. --yes forces it.
+    echo "initialize-keyring: recalculating the trust"
+    gpg --homedir "$gnupg" --no-permission-warning --batch --yes --check-trustdb || true
+  fi
   changed=1
 fi
 
