@@ -3,7 +3,7 @@
 pkgname=plasma-login-manager
 pkgver=6.8.4
 _dirver=$(echo $pkgver | cut -d. -f1-3)
-pkgrel=1.1
+pkgrel=1.2
 arch=(aarch64)
 pkgdesc='Plasma Login Manager'
 url='https://kde.org/plasma-desktop/'
@@ -36,15 +36,18 @@ makedepends=(extra-cmake-modules
 groups=(plasma)
 source=(https://download.kde.org/stable/plasma/$_dirver/$pkgname-$pkgver.tar.xz
         0001-greeter-keep-user-selection.patch
+        0002-greeter-no-letter-shortcuts.patch
         SessionManagementScreen.qml
         tst_selection.qml)
 sha256sums=('992ccbe561d4128250a0ebb6305688c0a8132829a1e7a86da7fd684249da04b3'
             '0f5b7c4158459e208f9604c77e2f3517ee07b7ebb279e4b27737f1c7257c139f'
+            '157045976aa155a6cbf197bee5e2587d99f73b656b25617253cbed7c06854d48'
             'e2fb09cc2e4e5239337e237f7c390d1f1ff4297174026d31ff8506a89c2408b2'
             '241fa47e572bbc7c832500b3d09fa374821cdd48351ef70433cdd5f396f31450')
 
 prepare() {
   patch -d "$pkgname-$pkgver" -p1 --fuzz=0 < 0001-greeter-keep-user-selection.patch
+  patch -d "$pkgname-$pkgver" -p1 --fuzz=0 < 0002-greeter-no-letter-shortcuts.patch
 }
 
 build() {
@@ -56,6 +59,9 @@ build() {
 }
 
 check() {
+  # Every button at the bottom has its letter shortcut off (0002), new ones too.
+  qml=$pkgname-$pkgver/src/frontend/greeter/qml/Main.qml
+  [ "$(grep -c 'ActionButton {' "$qml")" -eq "$(grep -c 'Kirigami.MnemonicData.enabled: false' "$qml")" ]
   # Keep the greeter logic and Qt controls, substitute the desktop services.
   mkdir -p selection-test
   cp tst_selection.qml SessionManagementScreen.qml selection-test/
