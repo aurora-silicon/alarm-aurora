@@ -1,15 +1,15 @@
 pkgname=aurora-control
-pkgver=1.0
-pkgrel=2
+pkgver=1.1
+pkgrel=1
 pkgdesc='Change Aurora settings of this Mac, such as the notch area'
 arch=('any')
 license=('MIT')
 url='https://github.com/aurora-silicon/aurora-platform'
 depends=('python' 'polkit' 'systemd')
 makedepends=('make')
-_commit=efb2b498a27276dbfa2acbba962b257168090e15
+_commit=213ce7f2f7413a62473f63b199e1eb85019057fb
 source=("$pkgname-$_commit.tar.gz::https://codeload.github.com/aurora-silicon/aurora-platform/tar.gz/$_commit")
-sha256sums=('08e6d7b87f48364583ed917c177371b26006fb28b2fe2151e50bdefe4563abf6')
+sha256sums=('5d0ca87d63fab42d6598eb8c19eca902447ddfaef3e26170486c6041e7a18102')
 
 check() {
   cd "aurora-platform-$_commit"
