@@ -362,12 +362,21 @@ class ArchTrial(unittest.TestCase):
             self.guard()
         command.assert_not_called()
 
-    def test_fallback_keeps_the_live_image_and_never_rearms_this_kernel(self):
+    def second_try_then_spend(self):
+        """The first fallback rearms by itself; that second boot is spent too."""
+        with patch('builtins.print'):
+            self.commit()
+        self.assertEqual(self.marker.read_bytes(), b'armed\nm1n1/boot.bin.next\n')
+        self.assertEqual(self.target.read_bytes(), b'GOOD-STAGE2')
+        self.marker.write_bytes(b'spent\nm1n1/boot.bin.next\n')
+
+    def test_fallback_keeps_the_live_image_and_rearms_this_kernel_only_once(self):
         self.trial_setup()
         self.apply()
         payload = self.candidate.read_bytes()
         # aura spent the try, the candidate failed, the configured image booted.
         self.marker.write_bytes(b'spent\nm1n1/boot.bin.next\n')
+        self.second_try_then_spend()
         with patch('builtins.print') as log:
             self.commit()
         self.assertIn('previous Stage 2 verified on disk', log.call_args[0][0])
@@ -386,6 +395,7 @@ class ArchTrial(unittest.TestCase):
         payload = self.candidate.read_bytes()
         # Trial was spent (e.g. powered off at the LUKS prompt) and booted back into live Stage 2.
         self.marker.write_bytes(b'spent\nm1n1/boot.bin.next\n')
+        self.second_try_then_spend()
         with patch('builtins.print'):
             self.commit()
         with patch('builtins.print') as log:
@@ -404,6 +414,7 @@ class ArchTrial(unittest.TestCase):
         self.trial_setup()
         self.apply()
         self.marker.write_bytes(b'spent\nm1n1/boot.bin.next\n')
+        self.second_try_then_spend()
         with patch('builtins.print'):
             self.commit()
         self.put('/proc/cmdline', ArchLayout.PIN)

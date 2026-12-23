@@ -805,6 +805,13 @@ class TrialTests(unittest.TestCase):
     def commit(self):
         bootchain.Update(self.root, self.env).commit()
 
+    def interrupted_twice(self):
+        """Stage 1 spent the first trial and the automatic second one; neither reached the commit."""
+        self.marker.write_bytes(b'spent\nm1n1/boot.bin.next\n')
+        self.commit()
+        self.assertEqual(self.marker.read_bytes(), b'armed\nm1n1/boot.bin.next\n')
+        self.marker.write_bytes(b'spent\nm1n1/boot.bin.next\n')
+
     def ordinary_boot(self):
         (self.root / 'proc/device-tree/chosen/aurora,trial').unlink(missing_ok=True)
 
@@ -1720,7 +1727,7 @@ class TrialTests(unittest.TestCase):
         self.trial_setup()
         self.apply()
         payload = self.candidate.read_bytes()
-        self.marker.write_bytes(b'spent\nm1n1/boot.bin.next\n')
+        self.interrupted_twice()
         with patch('builtins.print') as log:
             self.commit()
         self.assertEqual(log.call_count, 1)
@@ -1791,8 +1798,7 @@ class TrialTests(unittest.TestCase):
         self.apply()
         self.assertEqual(self.marker.read_bytes(), b'armed\nm1n1/boot.bin.next\n')
         self.assertTrue(self.candidate.read_bytes().startswith(b'AURA-2'))
-        saved = self.target.with_name('boot.bin.failed-' + hashlib.sha256(failed).hexdigest())
-        self.assertEqual(saved.read_bytes(), failed)
+        self.assertNotIn('result', json.loads(self.attempt(failed).read_text()))
         self.marker.write_bytes(b'spent\nm1n1/boot.bin.next\n')
         self.put('/usr/lib64/m1n1/m1n1.bin', b'AURA')
         with patch('builtins.print') as log:
@@ -1818,8 +1824,12 @@ class TrialTests(unittest.TestCase):
         self.apply()  # A repeated trigger with the same inputs changes nothing.
         self.assertEqual(self.candidate.read_bytes(), staged)
         self.put('/usr/lib64/m1n1/m1n1.bin', b'AURA-3')
-        with self.assertRaisesRegex(bootchain.Refused, 'already armed'):
-            self.apply()
+        self.apply()  # A further update before the restart takes the trial over.
+        self.assertEqual(self.marker.read_bytes(), b'armed\nm1n1/boot.bin.next\n')
+        self.assertTrue(self.candidate.read_bytes().startswith(b'AURA-3'))
+        self.assertFalse(self.attempt(staged).exists())
+        self.put('/usr/lib64/m1n1/m1n1.bin', b'AURA-2')
+        self.apply()  # The one it replaced never booted, so it may come back.
         self.assertEqual(self.candidate.read_bytes(), staged)
         with patch.object(bootchain.subprocess, 'run') as command:
             bootchain.Update(self.root, self.env).guard()
@@ -2499,6 +2509,40 @@ soc@200000000 {{ {first_soc} }}; soc@2308000000 {{}}; soc {{ {plain_soc} }}; }};
             original(source, destination)
         with patch.object(bootchain.os, 'replace', side_effect=replace):
             self.apply()
+
+    def assert_target_synced_first(self, run):
+        """After the rename over the live image, the directory is synced before its own entry."""
+        events, replace, fsync = [], os.replace, os.fsync
+
+        def rename(src, dst):
+            held = any(os.path.samestat(os.stat(f'/proc/self/fd/{fd}'), os.stat(dst))
+                       for fd in os.listdir('/proc/self/fd') if os.path.exists(f'/proc/self/fd/{fd}')
+                       ) if dst == self.target else None
+            replace(src, dst)
+            if dst == self.target:
+                events.append(('rename', held))
+
+        def sync(fd):
+            fsync(fd)
+            for name, path in (('file', self.target), ('directory', self.target.parent)):
+                if os.path.samestat(os.fstat(fd), os.stat(path)):
+                    events.append(name)
+
+        with patch.object(os, 'replace', rename), patch.object(os, 'fsync', sync):
+            run()
+        start = next(i for i, event in enumerate(events) if event[0] == 'rename')
+        self.assertEqual(events[start:start + 3], [('rename', True), 'directory', 'file'], events)
+
+    def test_direct_update_makes_the_renamed_image_durable(self):
+        self.kernel('7.3')
+        self.assert_target_synced_first(self.apply)
+
+    def test_commit_makes_the_renamed_image_durable(self):
+        self.trial_setup()
+        self.apply()
+        self.trial_boot()
+        self.sane()
+        self.assert_target_synced_first(self.commit)
 
 
 class Stage1PathTests(unittest.TestCase):
@@ -4087,6 +4131,7 @@ class TrialRetryTests(unittest.TestCase):
     trial_boot = TrialTests.trial_boot
     commit = TrialTests.commit
     ordinary_boot = TrialTests.ordinary_boot
+    interrupted_twice = TrialTests.interrupted_twice
     sane = TrialTests.sane
 
     def retry(self):
@@ -4099,8 +4144,8 @@ class TrialRetryTests(unittest.TestCase):
             self.apply()
         self.assertIn('unlock the disk in that boot', out.getvalue())
 
-        # Stage 1 spent the marker and fell back (e.g., stopped at LUKS prompt).
-        self.marker.write_bytes(b'spent\nm1n1/boot.bin.next\n')
+        # Stage 1 spent both trials and fell back (e.g., stopped at LUKS prompt).
+        self.interrupted_twice()
         out = io.StringIO()
         with contextlib.redirect_stdout(out):
             self.commit()
@@ -4136,6 +4181,174 @@ class TrialRetryTests(unittest.TestCase):
         self.commit()
         self.assertEqual(self.target.read_bytes(), candidate_bytes)
         self.assertFalse(self.marker.exists())
+
+    def notice(self):
+        return self.root / 'run/aurora-stage2-notice'
+
+    def test_an_interrupted_trial_is_tried_once_more_and_commits(self):
+        self.trial_setup()
+        self.apply()
+        payload = self.candidate.read_bytes()
+        self.marker.write_bytes(b'spent\nm1n1/boot.bin.next\n')
+        self.commit()
+        self.assertEqual(self.marker.read_bytes(), b'armed\nm1n1/boot.bin.next\n')
+        self.assertEqual(self.target.read_bytes(), b'GOOD-STAGE2')
+        self.assertFalse(self.notice().exists())
+        # Another update run in the same boot keeps the armed trial.
+        self.apply()
+        self.assertEqual(self.marker.read_bytes(), b'armed\nm1n1/boot.bin.next\n')
+        self.sane()
+        self.trial_boot()
+        self.commit()
+        self.assertEqual(self.target.read_bytes(), payload)
+        self.assertFalse(self.marker.exists())
+        self.assertEqual(list((self.root / 'var/lib/aurora-stage2/second-tries').iterdir()), [])
+
+    def test_an_update_replaces_the_second_try_for_good(self):
+        self.trial_setup()
+        self.apply()
+        failed = self.candidate.read_bytes()
+        self.marker.write_bytes(b'spent\nm1n1/boot.bin.next\n')
+        self.commit()
+        self.put('/usr/lib64/m1n1/m1n1.bin', b'AURA-2')
+        self.apply()
+        self.assertEqual(self.marker.read_bytes(), b'armed\nm1n1/boot.bin.next\n')
+        self.assertTrue(self.candidate.read_bytes().startswith(b'AURA-2'))
+        # The first candidate did boot once and fell back: it is not armed as a fresh one.
+        self.put('/usr/lib64/m1n1/m1n1.bin', b'AURA')
+        self.apply()
+        self.assertNotEqual(self.marker.read_bytes() if self.marker.exists() else b'', b'armed\nm1n1/boot.bin.next\n')
+        self.assertFalse(self.candidate.exists() and self.candidate.read_bytes() == failed)
+        self.assertEqual(self.target.read_bytes(), b'GOOD-STAGE2')
+
+    def test_a_refused_newer_update_leaves_the_waiting_one(self):
+        self.trial_setup()
+        self.apply()
+        waiting = self.candidate.read_bytes()
+        self.put('/usr/lib64/m1n1/m1n1.bin', b'AURA-2')
+        for check in ('verify_stage2', 'verify_sep_identity_mirror'):
+            with self.subTest(check=check), \
+                    patch.object(bootchain.Update, check, side_effect=bootchain.Refused('bad')), \
+                    self.assertRaisesRegex(bootchain.Refused, 'bad'):
+                self.apply()
+            self.assertEqual(self.marker.read_bytes(), b'armed\nm1n1/boot.bin.next\n')
+            self.assertEqual(self.candidate.read_bytes(), waiting)
+
+    def test_a_held_newer_update_leaves_the_waiting_one(self):
+        self.trial_setup()
+        self.apply()
+        waiting = self.candidate.read_bytes()
+        self.put('/usr/lib64/m1n1/m1n1.bin', b'AURA-2')
+        with patch.object(bootchain.Update, 'downgrade_hold',
+                          side_effect=lambda payload, target: 'older' if payload != waiting else None):
+            self.apply()
+        self.assertEqual(self.marker.read_bytes(), b'armed\nm1n1/boot.bin.next\n')
+        self.assertEqual(self.candidate.read_bytes(), waiting)
+
+    def test_a_new_update_takes_the_message_away(self):
+        self.trial_setup()
+        self.apply()
+        self.interrupted_twice()
+        self.commit()
+        self.assertTrue(self.notice().exists())
+        self.put('/usr/lib64/m1n1/m1n1.bin', b'AURA-2')
+        self.apply()
+        self.assertEqual(self.marker.read_bytes(), b'armed\nm1n1/boot.bin.next\n')
+        self.assertFalse(self.notice().exists())
+
+    def test_another_tools_armed_trial_is_not_replaced(self):
+        self.trial_setup()
+        self.apply()
+        candidate = self.candidate.read_bytes()
+        self.candidate.with_name(self.candidate.name + '.json').unlink()
+        self.put('/usr/lib64/m1n1/m1n1.bin', b'AURA-2')
+        with self.assertRaisesRegex(bootchain.Refused, 'already armed'):
+            self.apply()
+        self.assertEqual(self.candidate.read_bytes(), candidate)
+
+    def test_there_is_no_third_try_and_the_user_is_told(self):
+        self.trial_setup()
+        self.apply()
+        self.interrupted_twice()
+        for _ in range(3):
+            self.commit()
+            self.assertEqual(self.marker.read_bytes(), b'spent\nm1n1/boot.bin.next\n')
+        self.assertIn('sudo update-aura --retry', self.notice().read_text())
+        self.assertEqual(self.notice().stat().st_mode & 0o777, 0o644)
+        # By hand it still works, and the message goes.
+        self.retry()
+        self.assertEqual(self.marker.read_bytes(), b'armed\nm1n1/boot.bin.next\n')
+        self.assertFalse(self.notice().exists())
+
+    def test_a_trial_that_failed_its_checks_is_not_tried_again(self):
+        self.trial_setup()
+        self.apply()
+        self.sane()
+        self.trial_boot()
+        with patch.object(bootchain.Update, 'sanity', side_effect=bootchain.Refused('DCP is not bound')):
+            with self.assertRaisesRegex(bootchain.Refused, 'DCP is not bound'):
+                self.commit()
+        self.ordinary_boot()
+        self.commit()
+        self.assertEqual(self.marker.read_bytes(), b'spent\nm1n1/boot.bin.next\n')
+        self.assertTrue(self.notice().exists())
+
+    def test_a_trial_the_guard_returned_is_not_tried_again(self):
+        self.trial_setup()
+        self.apply()
+        self.trial_boot()
+        with patch.object(bootchain.subprocess, 'run') as command:
+            bootchain.Update(self.root, self.env).guard()
+        command.assert_called_once_with(['systemctl', '--no-block', 'reboot'], check=True)
+        self.ordinary_boot()
+        self.commit()
+        self.assertEqual(self.marker.read_bytes(), b'spent\nm1n1/boot.bin.next\n')
+
+    def test_a_recorded_crash_gets_no_second_try(self):
+        for record in ('sys/fs/pstore/dmesg-ramoops-0', 'var/lib/systemd/pstore/1797900000/dmesg.txt'):
+            with self.subTest(record=record):
+                self.setUp()
+                self.trial_setup()
+                self.apply()
+                self.marker.write_bytes(b'spent\nm1n1/boot.bin.next\n')
+                self.put('/' + record, b'Kernel panic')
+                self.commit()
+                self.assertEqual(self.marker.read_bytes(), b'spent\nm1n1/boot.bin.next\n')
+                self.assertTrue(self.notice().exists())
+
+    def test_a_crash_from_before_the_update_does_not_count(self):
+        self.trial_setup()
+        self.put('/var/lib/systemd/pstore/1700000000/dmesg.txt', b'Kernel panic')
+        os.utime(self.root / 'var/lib/systemd/pstore/1700000000/dmesg.txt', (1700000000, 1700000000))
+        self.apply()
+        self.marker.write_bytes(b'spent\nm1n1/boot.bin.next\n')
+        self.commit()
+        self.assertEqual(self.marker.read_bytes(), b'armed\nm1n1/boot.bin.next\n')
+
+    def test_the_guard_reboots_even_if_it_cannot_record(self):
+        self.trial_setup()
+        self.apply()
+        self.trial_boot()
+        with patch.object(bootchain.subprocess, 'run') as command, \
+                patch.object(bootchain.Update, 'close_second_try', side_effect=OSError('read-only')):
+            bootchain.Update(self.root, self.env).guard()
+        command.assert_called_once()
+
+    def test_no_second_try_without_a_durable_record(self):
+        self.trial_setup()
+        self.apply()
+        self.marker.write_bytes(b'spent\nm1n1/boot.bin.next\n')
+        with patch.object(bootchain.Update, 'close_second_try', side_effect=OSError('read-only')):
+            self.commit()
+        self.assertEqual(self.marker.read_bytes(), b'spent\nm1n1/boot.bin.next\n')
+
+    def test_no_second_try_for_a_kernel_that_is_no_longer_the_default(self):
+        self.trial_setup()
+        self.apply()
+        self.marker.write_bytes(b'spent\nm1n1/boot.bin.next\n')
+        self.kernel('7.4', 3)
+        self.commit()
+        self.assertEqual(self.marker.read_bytes(), b'spent\nm1n1/boot.bin.next\n')
 
     def test_retry_refuses_when_no_spent_trial_or_armed_or_running_or_foreign(self):
         self.trial_setup()
