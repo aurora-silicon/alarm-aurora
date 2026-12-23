@@ -3,7 +3,7 @@
 pkgname=plasma-login-manager
 pkgver=6.8.4
 _dirver=$(echo $pkgver | cut -d. -f1-3)
-pkgrel=1.2
+pkgrel=1.3
 arch=(aarch64)
 pkgdesc='Plasma Login Manager'
 url='https://kde.org/plasma-desktop/'
@@ -37,17 +37,20 @@ groups=(plasma)
 source=(https://download.kde.org/stable/plasma/$_dirver/$pkgname-$pkgver.tar.xz
         0001-greeter-keep-user-selection.patch
         0002-greeter-no-letter-shortcuts.patch
+        0003-greeter-ask-before-shutdown.patch
         SessionManagementScreen.qml
         tst_selection.qml)
 sha256sums=('992ccbe561d4128250a0ebb6305688c0a8132829a1e7a86da7fd684249da04b3'
             '0f5b7c4158459e208f9604c77e2f3517ee07b7ebb279e4b27737f1c7257c139f'
             'cf6ea6c18ac6f0b44c7c2d4bd6ef7021eab86b17cd1d560a6a2cf7ec9dbcf197'
+            '7509cdd339377ad1ba054c280988a5fc8ea1e4fc35f80d81a138be956c91f58e'
             'e2fb09cc2e4e5239337e237f7c390d1f1ff4297174026d31ff8506a89c2408b2'
             '1a09696f09a3031cf9e1df1cdaf7faf6fc90be248bee62760846b25c8acdb71d')
 
 prepare() {
   patch -d "$pkgname-$pkgver" -p1 --fuzz=0 < 0001-greeter-keep-user-selection.patch
   patch -d "$pkgname-$pkgver" -p1 --fuzz=0 < 0002-greeter-no-letter-shortcuts.patch
+  patch -d "$pkgname-$pkgver" -p1 --fuzz=0 < 0003-greeter-ask-before-shutdown.patch
 }
 
 build() {
@@ -62,6 +65,8 @@ check() {
   # Every button at the bottom has its letter shortcut off (0002), new ones too.
   qml=$pkgname-$pkgver/src/frontend/greeter/qml/Main.qml
   [ "$(grep -c 'ActionButton {' "$qml")" -eq "$(grep -c 'Kirigami.MnemonicData.enabled: false' "$qml")" ]
+  # Nothing restarts or shuts down without the question (0003).
+  [ "$(grep -cE 'request(Reboot|Shutdown)\(' "$qml")" -eq "$(grep -cE 'confirmation\.ask\(.*request(Reboot|Shutdown)\(' "$qml")" ]
   # Keep the greeter logic and Qt controls, substitute the desktop services.
   mkdir -p selection-test
   cp tst_selection.qml SessionManagementScreen.qml selection-test/
