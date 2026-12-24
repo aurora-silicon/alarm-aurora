@@ -48,9 +48,9 @@ jobs:
             git diff --exit-code --stat "$sha" HEAD -- "packages/$recipe"
             diff <(git show "$sha:sources.json" | jq -S --arg r "$recipe" '.[$r]') <(jq -S --arg r "$recipe" '.[$r]' sources.json)
             gh run download "$run" --repo "$GITHUB_REPOSITORY" --name "alarm-$recipe" --dir "$RUNNER_TEMP/new/$recipe"
-            find "$RUNNER_TEMP/new/$recipe" -name '*.pkg.tar.zst' -exec cp -t out/draft-packages {} +
+            find "$RUNNER_TEMP/new/$recipe" -name '*.pkg.tar.*' ! -name '*.sig' -exec cp -t out/draft-packages {} +
           done
-          (cd out/draft-packages && ls ./*.pkg.tar.zst && sha256sum ./*.pkg.tar.zst) | tee package-changes.txt
+          (cd out/draft-packages && ls ./*.pkg.tar.* && sha256sum ./*.pkg.tar.*) | tee package-changes.txt
       - name: Reuse the signed ALARM root archive
         uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:

@@ -114,8 +114,8 @@ PY
 # the chroot's /run that never reaches the image.
 [[ -d $root/out/draft-packages ]]
 install -d -m 0755 "$mountroot/run/aurora-draft"
-cp "$root"/out/draft-packages/*.pkg.tar.zst "$mountroot/run/aurora-draft/"
-chroot "$mountroot" bash -euo pipefail -c 'cd /run/aurora-draft && repo-add aurora-draft.db.tar.gz ./*.pkg.tar.zst'
+cp "$root"/out/draft-packages/*.pkg.tar.* "$mountroot/run/aurora-draft/"
+chroot "$mountroot" bash -euo pipefail -c 'cd /run/aurora-draft && repo-add aurora-draft.db.tar.gz ./*.pkg.tar.*'
 cp "$mountroot/etc/pacman.conf" "$mountroot/run/pacman.conf.without-draft"
 sed -i '0,/^\[aurora\]$/s//[aurora-draft]\nSigLevel = Optional TrustAll\nServer = file:\/\/\/run\/aurora-draft\n\n[aurora]/' "$mountroot/etc/pacman.conf"
 grep -A2 -F '[aurora-draft]' "$mountroot/etc/pacman.conf"
@@ -331,7 +331,7 @@ monitor_free=false
 if [[ -e $mountroot/usr/share/aura/monitor-free ]]; then monitor_free=true; fi
 # Initial assembly is pinned; subsequent installed-system updates use the signed rolling feed.
 chroot "$mountroot" pacman -Q linux-aurora aurora-firstboot
-for package in "$mountroot"/run/aurora-draft/*.pkg.tar.zst; do
+for package in "$mountroot"/run/aurora-draft/*.pkg.tar.*; do
   read -r name version < <(chroot "$mountroot" pacman -Qp "/run/aurora-draft/${package##*/}")
   if installed=$(chroot "$mountroot" pacman -Q "$name" 2>/dev/null); then
     [[ $installed == "$name $version" ]] || { echo "$installed installed, draft has $version" >&2; exit 1; }
