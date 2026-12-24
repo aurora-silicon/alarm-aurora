@@ -1,6 +1,6 @@
 pkgname=aurora-system-fixes
 pkgver=1
-pkgrel=32
+pkgrel=33
 pkgdesc='Aurora systemd drop-ins awaiting named upstream fixes'
 arch=('any')
 url='https://github.com/aurora-silicon/alarm-aurora'
@@ -17,8 +17,8 @@ source=(malcontent-signal.conf malcontent-webd-update-signal.conf LICENSE 50-aft
         60_aurora-apple-keys.gschema.override
         70-aurora-accel.rules aurora-accel.sysusers 36-aurora-accel-permissions.hook
         10-aurora-oomd.conf 10-aurora-oomd-defaults.conf
-        50-aurora-user-slice-protect.conf 50-aurora-session-protect-user-service.conf
-        50-aurora-session-protect.conf
+        10-aurora-user-slice-protect.conf 10-aurora-session-protect-user-service.conf
+        10-aurora-session-protect.conf
         99-aurora-mthp-2m.conf
         66-aurora-ddc-i2c.rules
         binfmt-eager-mount.conf
@@ -100,10 +100,10 @@ package() {
   # Omarchy's 10-oomd.conf / /etc/systemd/oomd.conf.d/10-omarchy.conf.
   install -Dm644 10-aurora-oomd.conf "$pkgdir/usr/lib/systemd/user/app.slice.d/10-aurora-oomd.conf"
   install -Dm644 10-aurora-oomd-defaults.conf "$pkgdir/usr/lib/systemd/oomd.conf.d/10-aurora-oomd-defaults.conf"
-  install -Dm644 50-aurora-user-slice-protect.conf "$pkgdir/usr/lib/systemd/system/user.slice.d/50-aurora-session-protect.conf"
-  install -Dm644 50-aurora-user-slice-protect.conf "$pkgdir/usr/lib/systemd/system/user-.slice.d/50-aurora-session-protect.conf"
-  install -Dm644 50-aurora-session-protect-user-service.conf "$pkgdir/usr/lib/systemd/system/user@.service.d/50-aurora-session-protect.conf"
-  install -Dm644 50-aurora-session-protect.conf "$pkgdir/usr/lib/systemd/user/session.slice.d/50-aurora-session-protect.conf"
+  install -Dm644 10-aurora-user-slice-protect.conf "$pkgdir/usr/lib/systemd/system/user.slice.d/10-aurora-session-protect.conf"
+  install -Dm644 10-aurora-user-slice-protect.conf "$pkgdir/usr/lib/systemd/system/user-.slice.d/10-aurora-session-protect.conf"
+  install -Dm644 10-aurora-session-protect-user-service.conf "$pkgdir/usr/lib/systemd/system/user@.service.d/10-aurora-session-protect.conf"
+  install -Dm644 10-aurora-session-protect.conf "$pkgdir/usr/lib/systemd/user/session.slice.d/10-aurora-session-protect.conf"
   install -d "$pkgdir/usr/lib/systemd/system/multi-user.target.wants" \
              "$pkgdir/usr/lib/systemd/system/sockets.target.wants"
   ln -s ../systemd-oomd.service "$pkgdir/usr/lib/systemd/system/multi-user.target.wants/systemd-oomd.service"
