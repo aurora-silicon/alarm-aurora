@@ -1,0 +1,55 @@
+#!/bin/bash
+# SPDX-License-Identifier: MIT
+# Post-transaction initramfs check for Arch Linux ARM and Omarchy:
+# verify that every installed Aurora kernel's initramfs has matching Apple NVMe
+# and keyboard modules, rebuilding once on mismatch.
+set -euo pipefail
+
+checker=${AURORA_INITRD_CHECK:-/usr/libexec/aurora/aurora-initrd-check}
+[[ -x $checker ]] || exit 0
+
+checked=0
+for pkgbase_file in /usr/lib/modules/*/pkgbase; do
+  [[ -f $pkgbase_file ]] || continue
+  pkgbase=$(cat "$pkgbase_file")
+  case $pkgbase in
+    linux-aurora*) ;;
+    *) continue ;;
+  esac
+  moddir=${pkgbase_file%/pkgbase}
+  kver=${moddir##*/}
+  vmlinuz="/boot/vmlinuz-$pkgbase"
+  initrd="/boot/initramfs-$pkgbase.img"
+  if [[ -f $vmlinuz && -f $initrd && -f /etc/mkinitcpio.d/$pkgbase.preset ]]; then
+    "$checker" "$kver" "$vmlinuz" "$initrd" \
+      --modules-dir "$moddir" \
+      --rebuild mkinitcpio -p "$pkgbase"
+    checked=1
+  fi
+done
+
+# Omarchy (limine-mkinitcpio) places kernel + initramfs on the ESP under
+# /boot/efi/<machine-id>/linux-aurora/ or /boot/<machine-id>/linux-aurora/.
+if [[ $checked -eq 0 && -e /var/lib/omarchy/limine.enabled ]] && command -v limine-update >/dev/null 2>&1; then
+  for pkgbase_file in /usr/lib/modules/*/pkgbase; do
+    [[ -f $pkgbase_file ]] || continue
+    pkgbase=$(cat "$pkgbase_file")
+    case $pkgbase in
+      linux-aurora*) ;;
+      *) continue ;;
+    esac
+    moddir=${pkgbase_file%/pkgbase}
+    kver=${moddir##*/}
+    for base in /boot/efi /boot; do
+      for img_dir in "$base"/*/"$pkgbase"; do
+        [[ -d $img_dir ]] || continue
+        vmlinuz=$(find "$img_dir" -maxdepth 1 -type f -name 'vmlinuz*' 2>/dev/null | head -n 1 || true)
+        initrd=$(find "$img_dir" -maxdepth 1 -type f -name 'initramfs*' ! -name '*fallback*' 2>/dev/null | head -n 1 || true)
+        [[ -n $vmlinuz && -n $initrd ]] || continue
+        "$checker" "$kver" "$vmlinuz" "$initrd" \
+          --modules-dir "$moddir" \
+          --rebuild limine-update
+      done
+    done
+  done
+fi

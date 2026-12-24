@@ -65,6 +65,43 @@ class BootchainTests(unittest.TestCase):
         self.assertEqual(self.backup.read_bytes(), b'OLDER-STAGE2')
         self.assertEqual(os.readlink(self.link), 'dtb-known')
 
+    def count_dtc(self):
+        """Count dtc runs, starting without remembered trees."""
+        bootchain.root_compatible.cache_clear()
+        self.addCleanup(bootchain.root_compatible.cache_clear)
+        run, seen = subprocess.run, []
+
+        def counted(command, *args, **kwargs):
+            if command[0] == 'dtc':
+                seen.append(kwargs['input'])
+            return run(command, *args, **kwargs)
+        patcher = patch.object(bootchain.subprocess, 'run', side_effect=counted)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        return seen
+
+    def test_identical_trees_are_checked_once_per_run(self):
+        # The configured set and the kernel's own are the same files. Checking
+        # every tree in every pass took 14 s of an Omarchy Mac's first login.
+        for cells, board in enumerate(('j413', 'j415', 'j493'), 1):
+            self.kernel('7.3', cells, board)
+        seen = self.count_dtc()
+        update = bootchain.Update(self.root, self.env)
+        trees = self.root / 'usr/lib/modules/7.3/dtb'
+        first, second = update.tree(trees), update.tree(trees)
+        self.assertEqual(len(seen), 3)
+        self.assertEqual(list(first.items()), list(second.items()))
+        self.assertEqual(first.boards, {'t8112-j413.dtb': ['apple,j413'], 't8112-j415.dtb': ['apple,j415'],
+                                        't8112-j493.dtb': ['apple,j493']})
+
+    def test_a_tree_that_changes_between_two_reads_is_checked_again(self):
+        path = self.kernel('7.3')
+        update = bootchain.Update(self.root, self.env)
+        update.tree(self.root / 'usr/lib/modules/7.3/dtb')
+        path.write_bytes(path.read_bytes()[:-8])
+        with self.assertRaisesRegex(bootchain.Refused, 'invalid DTB: .*t8112-j413.dtb'):
+            update.tree(self.root / 'usr/lib/modules/7.3/dtb')
+
     def test_retained_one_cell_and_new_five_cell_refuses_each_machine(self):
         for board in ('j316s', 'j413', 'j700'):
             with self.subTest(board=board):
@@ -915,7 +952,7 @@ class TrialTests(unittest.TestCase):
             with patch.object(bootchain.Update, 'publish_ctxr') as publish:
                 self.commit()
                 publish.assert_not_called()
-        self.assertIn('skipping pin publication', log.getvalue())
+        self.assertNotIn('pin', log.getvalue())
         self.assertEqual(self.ctxr.read_bytes(), payload)
         self.assertEqual(self.ctxr.with_suffix('.bin.prev').read_bytes(), b'GOOD-CTXR')
         self.assertFalse(self.marker.exists())

@@ -9,6 +9,7 @@ Stage 2 is written only to the file this boot shows Stage 1 loads, and never
 with an aura older than the running Stage 2 (fedora-aurora#452).
 """
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 import errno
 import functools
@@ -508,6 +509,22 @@ def stage2_uboot(image):
         return None
 
 
+@functools.lru_cache(maxsize=None)
+def root_compatible(blob):
+    """The root compatible strings of a device tree, or None when dtc rejects it.
+
+    The answer depends on the bytes alone. An update reads the same trees up to
+    four times (the configured set, the kernel's own, the composed file and its
+    read-back), and dtc takes about 20 ms for each of more than 100 trees, so
+    identical bytes are checked once per run. Every read still comes from disk.
+    """
+    if not blob or subprocess.run(['dtc', '-I', 'dtb', '-O', 'dtb', '-o', os.devnull],
+                                  input=blob, capture_output=True).returncode:
+        return None
+    return tuple(subprocess.run(['fdtget', '-t', 's', '-', '/', 'compatible'], input=blob, check=True,
+                                capture_output=True).stdout.decode().split())
+
+
 def dtb_nodes(blob):
     """Every node path in a validated FDT, spelled exactly.
 
@@ -681,7 +698,6 @@ class Update:
 
     def __init__(self, root=Path('/'), env=None, allow_downgrade=False):
         self.root = Path(root)
-        self.pin_notice_sent = False
         self.env = os.environ if env is None else env
         self.allow_downgrade = bool(allow_downgrade)
         self.action = self.env.get('AURORA_KERNEL_ACTION', 'refresh')
@@ -871,14 +887,12 @@ class Update:
         if not paths:
             raise Refused(f'no Apple DTBs in {expression}')
         result = Tree()
-        for path in paths:
-            data = path.read_bytes()
-            validation = subprocess.run(['dtc', '-I', 'dtb', '-O', 'dtb', '-o', os.devnull],
-                                        input=data, capture_output=True)
-            if validation.returncode or not data:
+        blobs = [path.read_bytes() for path in paths]
+        with ThreadPoolExecutor(min(8, os.cpu_count() or 1)) as pool:
+            checked = list(pool.map(root_compatible, blobs))
+        for path, data, compatible in zip(paths, blobs, checked):
+            if compatible is None:
                 raise Refused(f'invalid DTB: {path}')
-            compatible = subprocess.check_output(['fdtget', '-t', 's', str(path), '/', 'compatible'],
-                                                 stderr=subprocess.DEVNULL, text=True).split()
             boards = [v for v in compatible if re.fullmatch(r'apple,[jk][a-z0-9]+', v)]
             if not boards:
                 raise Refused(f'DTB has no Apple board compatible: {path}')
@@ -1510,12 +1524,8 @@ class Update:
                 or (aura_release(version, aura) or ()) < RECORDING_STAGE1
                 or self.stage1_loaded() != {loaded_digest(image)}):
             raise Refused('invalid CTXR pin capability or wrong Stage 1 measurement')
-        if capability is None:
-            if not self.pin_notice_sent:
-                print('update-aura: Stage 1 lacks CTXR pin support, skipping pin publication', file=sys.stderr)
-                self.pin_notice_sent = True
-            return False
-        return True
+        # No released Stage 1 has the pin yet, so its absence isn't worth a message.
+        return capability is not None
 
     @staticmethod
     def file_hash(path):
@@ -1797,26 +1807,20 @@ class Update:
             if size < 40 or offset + size > len(payload):
                 raise Refused('invalid Stage 2 DTB size')
             blob = payload[offset:offset + size]
-            check = subprocess.run(['dtc', '-I', 'dtb', '-O', 'dtb', '-o', os.devnull],
-                                   input=blob, capture_output=True)
-            if check.returncode:
+            compatible = root_compatible(blob)
+            if compatible is None:
                 raise Refused('invalid Stage 2 DTB structure')
-            with tempfile.NamedTemporaryFile(suffix='.dtb') as stream:
-                stream.write(blob)
-                stream.flush()
-                compatible = subprocess.check_output(
-                    ['fdtget', '-t', 's', stream.name, '/', 'compatible'], text=True).split()
-                if board in compatible:
-                    nodes = dtb_nodes(blob)
-                    for alias in required:
-                        found = subprocess.run(['fdtget', '-t', 's', stream.name, '/aliases', alias],
-                                               capture_output=True, text=True)
-                        node = found.stdout.strip()
-                        if found.returncode or not node.startswith('/'):
-                            raise Refused(f'{board} DTB lacks display alias {alias}')
-                        if node not in nodes:
-                            raise Refused(f'{board} DTB display alias {alias} has no node')
-                    matched = True
+            if board in compatible:
+                nodes = dtb_nodes(blob)
+                for alias in required:
+                    found = subprocess.run(['fdtget', '-t', 's', '-', '/aliases', alias],
+                                           input=blob, capture_output=True)
+                    node = found.stdout.decode().strip()
+                    if found.returncode or not node.startswith('/'):
+                        raise Refused(f'{board} DTB lacks display alias {alias}')
+                    if node not in nodes:
+                        raise Refused(f'{board} DTB display alias {alias} has no node')
+                matched = True
             offset += size
             count += 1
         if not matched or not count or payload[offset:offset + 2] != b'\x1f\x8b':

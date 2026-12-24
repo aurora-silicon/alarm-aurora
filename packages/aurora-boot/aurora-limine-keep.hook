@@ -1,0 +1,13 @@
+# Before pacman removes the running kernel's modules: set them aside for the previous-kernel entry in Limine's
+# menu. Does nothing with /etc/aurora/no-previous-kernel; 99-aurora-limine.hook does the rest.
+[Trigger]
+Operation = Install
+Operation = Upgrade
+Operation = Remove
+Type = Path
+Target = usr/lib/modules/*/vmlinuz
+
+[Action]
+Description = Setting the running kernel's modules aside...
+When = PreTransaction
+Exec = /usr/lib/aurora/aurora-limine-update --keep-modules
