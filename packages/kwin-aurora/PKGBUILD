@@ -22,7 +22,7 @@ _pkgname=kwin
 _tag=6.8.4
 pkgver=6.8.4.aurora1
 _dirver=$(echo $_tag | cut -d. -f1-3)
-pkgrel=9
+pkgrel=10
 pkgdesc='An easy to use, but flexible, Wayland compositor, with an ambient white point'
 arch=(aarch64)
 url='https://kde.org/plasma-desktop/'
@@ -144,7 +144,7 @@ sha256sums=('f5aab060c861f0961b747585da631d7bd781052d5096335af2afbec535daad2b'
             '4df51ee7f9ee2fae6a7c1bb3875adb93cbcf2a7daebfd81fd88c042605b03ac1'
             'f18d1c2685f9fbaad7fd534428d30756a54526398162e8e35a9eb6b6e6e5363c'
             '312c6c56e0a6725c400c1be415001b68d049a4009f83950f24c94347d5897aa3'
-            '4358b322a48170efac80a22880a9ced25716ff248d1834fbd78403c5920301f9')
+            '13a7e6fc0257130212a6f02b204aaa519b0aaa8e7b37eea138c20b2dfa5b78ea')
 prepare() {
   cd $_pkgname-$_tag
   patch -Np1 -i ../610e4f3b0fa4c97838f28c981321e8ec2068aef2.patch
