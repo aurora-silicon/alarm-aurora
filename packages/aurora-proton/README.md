@@ -143,7 +143,7 @@ and the [DroidDeck-Proton winebuild patch](https://github.com/Droid-Deck/DroidDe
 
 ## Corresponding source
 
-The package ships `ntdll.dll`, `ntdll.so`, `winepulse.so`, `win32u.so` and `wineserver` built from Wine (LGPL-2.1-or-later),
+The package ships `ntdll.dll`, `ntdll.so`, `winepulse.so` and `win32u.so` built from Wine (LGPL-2.1-or-later),
 the matching FEX Wine libraries (`libarm64ecfex.{dll,so}`,
 `libwow64fex.{dll,so}`) built from Aurora's FEX fork and its pinned submodules,
 and `d3d12.dll`/`d3d12core.dll` built from vkd3d-proton (LGPL-2.1-or-later) with
@@ -151,18 +151,17 @@ dxil-spirv and dxbc-spirv (MIT). It also ships modified DXVK (Zlib) with
 libdisplay-info and dxbc-spirv (MIT).
 Its complete corresponding source is published next to the package as the
 release asset
-[`aurora-proton-11.9-20-source.tar`](https://github.com/aurora-silicon/alarm-aurora/releases/download/source-cache/aurora-proton-11.9-20-source.tar):
+[`aurora-proton-11.9-19-source.tar`](https://github.com/aurora-silicon/alarm-aurora/releases/download/source-cache/aurora-proton-11.9-19-source.tar):
 this recipe with every file it uses (`build-ntdll.sh`, `build-fex-wine.sh`,
 `verify-proton.py`, `arm64x.py`, `prepare-proton.py`, `wine-sve-guard.patch`,
 `wine-pulse-cap-8ch.patch`, the vendored `e813ca57` reversal) and the exact upstream inputs (Valve Wine 981e2f0b,
 GE-Proton11-9's source tree, Wine-Staging 6cc805ea, Vulkan-Docs v1.4.357
-`vk.xml`/`video.xml`, Aurora FEX 7f238034 plus its ten pinned submodules,
-Aurora vkd3d-proton e5e9d039 with its pinned SPIRV-Headers, Vulkan-Headers,
-dxil-spirv and dxbc-spirv, DXVK 71ec7b5b with its own header, libdisplay-info
-and dxbc-spirv pins, and the aurora-steam-native 44e93652 tree with the
-GE-Proton11-9 Wine and graphics patches, verifier and ARM64X cross file, plus
-b76ced0e for the yield backoff, win32u message-poll yield, and unaligned image
-section sharing patches and tests (GE's patches are in GE's source tree),
+`vk.xml`/`video.xml`, Aurora FEX aa9bc3c5 plus its ten pinned submodules, vkd3d-proton bfdb811c with
+its pinned SPIRV-Headers, Vulkan-Headers, dxil-spirv and dxbc-spirv, DXVK
+71ec7b5b with its own header, libdisplay-info and dxbc-spirv pins, and the
+aurora-steam-native 44e93652 tree with the GE-Proton11-9 Wine and graphics
+patches, verifier and ARM64X cross file, plus 2d597774 for the yield patch
+and its tests (GE's patches are in GE's source tree),
 with a `SHA256SUMS` list. `makepkg` in the extracted directory rebuilds the
 package; it fetches only GE's binary release archive (used for ABI and thunk checks and
 downloaded by each user from GE's release page) and the pinned upstream
