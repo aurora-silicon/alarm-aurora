@@ -1,0 +1,291 @@
+diff --git a/plugins/color/gcm-self-test.c b/plugins/color/gcm-self-test.c
+index 467f4a3..6f72f8f 100644
+--- a/plugins/color/gcm-self-test.c
++++ b/plugins/color/gcm-self-test.c
+@@ -48,6 +48,123 @@ quit_mainloop (gpointer user_data)
+     return FALSE;
+ }
+ 
++typedef struct {
++        GArray *times;
++        GArray *mireds;
++        GTimer *timer;
++} FadeLog;
++
++static void
++fade_temperature_cb (GsdNightLight *nlight, GParamSpec *pspec, gpointer user_data)
++{
++        FadeLog *fade = user_data;
++        gdouble t = g_timer_elapsed (fade->timer, NULL);
++        gdouble mired = 1e6 / gsd_night_light_get_temperature (nlight);
++
++        g_array_append_val (fade->times, t);
++        g_array_append_val (fade->mireds, mired);
++}
++
++/* Position at a time, between the two nearest updates */
++static gdouble
++fade_at (FadeLog *fade, gdouble t)
++{
++        for (guint i = 1; i < fade->times->len; i++) {
++                gdouble t0 = g_array_index (fade->times, gdouble, i - 1);
++                gdouble t1 = g_array_index (fade->times, gdouble, i);
++                gdouble m0 = g_array_index (fade->mireds, gdouble, i - 1);
++                gdouble m1 = g_array_index (fade->mireds, gdouble, i);
++
++                if (t <= t1)
++                        return t <= t0 ? m0 : m0 + (m1 - m0) * (t - t0) / (t1 - t0);
++        }
++        return g_array_index (fade->mireds, gdouble, fade->mireds->len - 1);
++}
++
++static gdouble
++fade_speed (FadeLog *fade, gdouble t)
++{
++        return (fade_at (fade, t + 0.1) - fade_at (fade, t - 0.1)) / 0.2;
++}
++
++static void
++run_for (guint ms)
++{
++        g_timeout_add (ms, quit_mainloop, NULL);
++        g_main_loop_run (mainloop);
++}
++
++/* A fade speeds up once and slows down once, without skipping updates, is not
++ * restarted by a recheck, and keeps its speed when the target moves. */
++static void
++gcm_test_night_light_fade (void)
++{
++        g_autoptr(GsdNightLight) nlight = gsd_night_light_new ();
++        g_autoptr(GSettings) settings = g_settings_new ("org.gnome.settings-daemon.plugins.color");
++        g_autoptr(GDateTime) night = g_date_time_new_utc (2017, 2, 8, 23, 0, 0);
++        g_autoptr(GTimer) timer = g_timer_new ();
++        g_autoptr(GArray) times = g_array_new (FALSE, FALSE, sizeof (gdouble));
++        g_autoptr(GArray) mireds = g_array_new (FALSE, FALSE, sizeof (gdouble));
++        g_autoptr(GError) error = NULL;
++        FadeLog fade = { times, mireds, timer };
++        gdouble from = 1e6 / GSD_COLOR_TEMPERATURE_DEFAULT, to = 1e6 / 3000;
++        gdouble max_step = 0, max_gap = 0, before, after, moved_at;
++
++        gsd_night_light_set_geoclue_enabled (nlight, FALSE);
++        gsd_night_light_set_date_time_now (nlight, night);
++        g_settings_set_boolean (settings, "night-light-enabled", FALSE);
++        g_settings_set_boolean (settings, "night-light-schedule-automatic", FALSE);
++        g_settings_set_double (settings, "night-light-schedule-from", 16.0);
++        g_settings_set_double (settings, "night-light-schedule-to", 8.0);
++        g_settings_set_uint (settings, "night-light-temperature", 3000);
++        g_assert_true (gsd_night_light_start (nlight, &error));
++        g_assert_no_error (error);
++        g_assert_cmpfloat (gsd_night_light_get_temperature (nlight), ==, GSD_COLOR_TEMPERATURE_DEFAULT);
++        g_signal_connect (nlight, "notify::temperature", G_CALLBACK (fade_temperature_cb), &fade);
++
++        g_timer_start (timer);
++        g_settings_set_boolean (settings, "night-light-enabled", TRUE);
++        run_for (2000);
++        gsd_night_light_set_date_time_now (nlight, night);
++        run_for (3500);
++
++        g_assert_cmpfloat (gsd_night_light_get_temperature (nlight), ==, 3000);
++        for (guint i = 1; i < times->len; i++) {
++                gdouble step = g_array_index (mireds, gdouble, i) - g_array_index (mireds, gdouble, i - 1);
++
++                g_assert_cmpfloat (step, >=, 0);
++                max_step = MAX (max_step, step);
++                max_gap = MAX (max_gap, g_array_index (times, gdouble, i) - g_array_index (times, gdouble, i - 1));
++        }
++        g_test_message ("%u updates, largest step %.2f mired, longest gap %.0f ms, done after %.2f s",
++                        times->len, max_step, max_gap * 1000, g_array_index (times, gdouble, times->len - 1));
++        for (gdouble t = 0.25; t < 5; t += 0.5)
++                g_test_message ("%.2f s: %.1f mired/s", t, fade_speed (&fade, t));
++        g_assert_cmpfloat_with_epsilon (fade_at (&fade, 2.5), (from + to) / 2, 3);
++        g_assert_cmpfloat_with_epsilon (g_array_index (times, gdouble, times->len - 1), 5.0, 0.5);
++        /* Well above the 100 steps of a 50 ms timer, with room for a busy machine */
++        g_assert_cmpuint (times->len, >, 150);
++        for (gdouble t = 0.75; t < 2.5; t += 0.5)
++                g_assert_cmpfloat (fade_speed (&fade, t), >, fade_speed (&fade, t - 0.5));
++        for (gdouble t = 3.25; t < 5; t += 0.5)
++                g_assert_cmpfloat (fade_speed (&fade, t), <, fade_speed (&fade, t - 0.5));
++
++        /* Move the target half way through the next fade */
++        g_settings_set_uint (settings, "night-light-temperature", 4500);
++        run_for (2500);
++        moved_at = g_timer_elapsed (timer, NULL);
++        g_settings_set_uint (settings, "night-light-temperature", 6000);
++        run_for (400);
++        before = fade_speed (&fade, moved_at - 0.12);
++        after = fade_speed (&fade, moved_at + 0.12);
++        g_test_message ("target moved: %.1f mired/s before, %.1f after", before, after);
++        g_assert_cmpfloat (before, <, 0);
++        g_assert_cmpfloat_with_epsilon (after / before, 1.0, 0.25);
++
++        gsd_night_light_set_smooth_enabled (nlight, FALSE);
++        g_settings_set_boolean (settings, "night-light-enabled", FALSE);
++}
++
+ static void
+ gcm_test_night_light (void)
+ {
+@@ -361,6 +478,7 @@ main (int argc, char **argv)
+         g_test_add_func ("/color/sunset-sunrise/fractional-timezone", gcm_test_sunset_sunrise_fractional_timezone);
+         g_test_add_func ("/color/fractional-day", gcm_test_frac_day);
+         g_test_add_func ("/color/night-light", gcm_test_night_light);
++        g_test_add_func ("/color/night-light/fade", gcm_test_night_light_fade);
+ 
+         return g_test_run ();
+ }
+diff --git a/plugins/color/gsd-night-light.c b/plugins/color/gsd-night-light.c
+index b11f075..148b4c0 100644
+--- a/plugins/color/gsd-night-light.c
++++ b/plugins/color/gsd-night-light.c
+@@ -25,6 +25,7 @@
+ #define GNOME_DESKTOP_USE_UNSTABLE_API
+ #include "gnome-datetime-source.h"
+ 
++#include "gsd-ambient-policy.h"
+ #include "gsd-color-state.h"
+ 
+ #include "gsd-night-light.h"
+@@ -49,7 +50,10 @@ struct _GsdNightLight {
+         gboolean           smooth_enabled;
+         GTimer            *smooth_timer;
+         guint              smooth_id;
++        gdouble            smooth_start_temperature;
++        gdouble            smooth_start_speed;   /* mired per second */
+         gdouble            smooth_target_temperature;
++        gdouble            smooth_duration;
+         GCancellable      *cancellable;
+         GDateTime         *datetime_override;
+ };
+@@ -69,6 +73,8 @@ enum {
+ #define GSD_NIGHT_LIGHT_POLL_TIMEOUT          60      /* seconds */
+ #define GSD_NIGHT_LIGHT_POLL_SMEAR            1       /* hours */
+ #define GSD_NIGHT_LIGHT_SMOOTH_SMEAR          5.f     /* seconds */
++#define GSD_NIGHT_LIGHT_PREVIEW_SMEAR         1.f     /* seconds */
++#define GSD_NIGHT_LIGHT_SMOOTH_STEP           16      /* milliseconds */
+ 
+ #define GSD_FRAC_DAY_MAX_DELTA                  (1.f/60.f)     /* 1 minute */
+ #define GSD_TEMPERATURE_MAX_DELTA               (10.f)          /* Kelvin */
+@@ -178,15 +184,36 @@ gsd_night_light_set_temperature_internal (GsdNightLight *self, gdouble temperatu
+         g_object_notify (G_OBJECT (self), "temperature");
+ }
+ 
++/* The fade is a single cubic in mired, where equal steps look about equally
++ * large. It leaves at the starting speed, normally zero, and comes to rest at
++ * the target, so there is no surge or stall on the way. */
++static gdouble
++smooth_get_position (GsdNightLight *self, gdouble frac, gdouble *speed)
++{
++        gdouble from = gsd_ambient_mired (self->smooth_start_temperature);
++        gdouble delta = gsd_ambient_mired (self->smooth_target_temperature) - from;
++        gdouble start = self->smooth_start_speed * self->smooth_duration;
++
++        frac = CLAMP (frac, 0.0, 1.0);
++        if (speed != NULL)
++                *speed = (start * (1 - frac) * (1 - 3 * frac) +
++                          delta * 6 * frac * (1 - frac)) / self->smooth_duration;
++        return from + start * frac * (1 - frac) * (1 - frac) +
++               delta * frac * frac * (3 - 2 * frac);
++}
++
++static gdouble
++smooth_get_fraction (GsdNightLight *self)
++{
++        return g_timer_elapsed (self->smooth_timer, NULL) / self->smooth_duration;
++}
++
+ static gboolean
+ gsd_night_light_smooth_cb (gpointer user_data)
+ {
+         GsdNightLight *self = GSD_NIGHT_LIGHT (user_data);
+-        gdouble tmp;
+-        gdouble frac;
++        gdouble frac = smooth_get_fraction (self);
+ 
+-        /* find fraction */
+-        frac = g_timer_elapsed (self->smooth_timer, NULL) / GSD_NIGHT_LIGHT_SMOOTH_SMEAR;
+         if (frac >= 1.f) {
+                 gsd_night_light_set_temperature_internal (self,
+                                                           self->smooth_target_temperature,
+@@ -195,33 +222,53 @@ gsd_night_light_smooth_cb (gpointer user_data)
+                 return G_SOURCE_REMOVE;
+         }
+ 
+-        /* set new temperature step using log curve */
+-        tmp = self->smooth_target_temperature - self->cached_temperature;
+-        tmp *= frac;
+-        tmp += self->cached_temperature;
+-        gsd_night_light_set_temperature_internal (self, tmp, FALSE);
++        /* Publish every step: skipping small ones makes the slow end stutter */
++        gsd_night_light_set_temperature_internal (self,
++                                                  1e6 / smooth_get_position (self, frac, NULL),
++                                                  TRUE);
+ 
+         return G_SOURCE_CONTINUE;
+ }
+ 
+ static void
+-poll_smooth_create (GsdNightLight *self, gdouble temperature)
++poll_smooth_create (GsdNightLight *self, gdouble temperature, gdouble speed)
+ {
++        gdouble delta;
++
+         g_assert (self->smooth_id == 0);
++        self->smooth_start_temperature = self->cached_temperature;
+         self->smooth_target_temperature = temperature;
++        /* A preview follows the slider in Settings, so keep it responsive */
++        self->smooth_duration = self->forced ? GSD_NIGHT_LIGHT_PREVIEW_SMEAR
++                                             : GSD_NIGHT_LIGHT_SMOOTH_SMEAR;
++        /* Carry on at the current speed, but never overshoot: a cubic that ends
++         * at rest is monotonic for starting slopes up to three times the mean. */
++        delta = gsd_ambient_mired (temperature) - gsd_ambient_mired (self->cached_temperature);
++        self->smooth_start_speed = CLAMP (speed,
++                                          MIN (0.0, 3 * delta / self->smooth_duration),
++                                          MAX (0.0, 3 * delta / self->smooth_duration));
+         self->smooth_timer = g_timer_new ();
+-        self->smooth_id = g_timeout_add (50, gsd_night_light_smooth_cb, self);
++        self->smooth_id = g_timeout_add (GSD_NIGHT_LIGHT_SMOOTH_STEP, gsd_night_light_smooth_cb, self);
+ }
+ 
+ static void
+ gsd_night_light_set_temperature (GsdNightLight *self, gdouble temperature)
+ {
++        gdouble speed = 0.0;
++
+         /* immediate */
+         if (!self->smooth_enabled) {
+                 gsd_night_light_set_temperature_internal (self, temperature, TRUE);
+                 return;
+         }
+ 
++        /* A recheck must not restart a fade that is already on its way */
++        if (self->smooth_id != 0 && self->smooth_target_temperature == temperature)
++                return;
++
++        if (self->smooth_id != 0)
++                smooth_get_position (self, smooth_get_fraction (self), &speed);
++
+         /* Destroy any smooth transition, it will be recreated if neccessary */
+         poll_smooth_destroy (self);
+ 
+@@ -232,7 +279,7 @@ gsd_night_light_set_temperature (GsdNightLight *self, gdouble temperature)
+         }
+ 
+         /* smooth out the transition */
+-        poll_smooth_create (self, temperature);
++        poll_smooth_create (self, temperature, speed);
+ }
+ 
+ static void
+diff --git a/plugins/color/meson.build b/plugins/color/meson.build
+index 4eae33d..bfd898c 100644
+--- a/plugins/color/meson.build
++++ b/plugins/color/meson.build
+@@ -35,6 +35,7 @@ executable(
+ sources = files(
+   'gcm-self-test.c',
+   'gnome-datetime-source.c',
++  'gsd-ambient-policy.c',
+   'gsd-night-light.c',
+   'gsd-night-light-common.c'
+ )

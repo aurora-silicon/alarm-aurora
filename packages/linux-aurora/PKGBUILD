@@ -6,13 +6,13 @@
 
 _auroraver=7.3.0
 _aurorarel=1
-pkgrel=100
+pkgrel=101
 
 # Immutable pin on aurora-silicon/linux main. Every bump is a
 # PR that moves _commit; its cold-boot qualification is recorded in
 # the PR's attached qualification evidence before channel publication.
-_commit=2da6454c36e98be189f29fcc0728a1083b5e942e
-_sha256=6cf0d034ef623c28d518091acd933d33f6cf01747181f9e70e90c3f9827217e9
+_commit=ecd83d78d58a70bf88fe002b3defbcd6675d9f55
+_sha256=410f563dafabc590f09942070bb5637940709626e5034b404d5b456bb82d0b9b
 
 # APFS (aurora-silicon/apfs kmod/) is built with this kernel and installed
 # with its modules, so modules_install signs it with this build's key and
@@ -276,7 +276,9 @@ _package_kernel() {
   # speaks only 1 and 2 and crash-loops against this kernel.
   # linux#3212 speaker mux grant: speakerguardd-v2 before eccb71c2 (-19) fails
   # the switch test and leaves speakers muted at the floor.
-  conflicts=(linux-asahi 'aurora-fido<0.2.0-2' 'speakerguardd-v2<1.0.0alpha.2-19')
+  # From this kernel on, the driver offers HDR only where the panel has it. An
+  # older KWin with a saved HDR setting then loses its brightness keys.
+  conflicts=(linux-asahi 'aurora-fido<0.2.0-2' 'kwin-aurora<6.8.4.aurora1-8' 'speakerguardd-v2<1.0.0alpha.2-19')
 
   local kernver="$(<$O/version)"
   local modulesdir="$pkgdir/usr/lib/modules/$kernver"

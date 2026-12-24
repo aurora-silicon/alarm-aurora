@@ -1,0 +1,391 @@
+"""aurora-limine-update's previous kernel: the replaced kernel that this boot runs stays on the ESP with
+its modules, as a menu entry after the new one, and never keeps the new kernel from being written."""
+import os
+import shutil
+import unittest
+
+import test_limine_boot as lb
+from test_limine_boot import BOOT, PKGBUILD, UUID, run, write
+
+OLD, NEW, NEWER = '7.3.0-1-90-ARCH', '7.4.0-1-3-ARCH', '7.4.1-1-1-ARCH'
+UPDATE = str(BOOT / 'aurora-limine-update')
+
+
+@unittest.skipUnless(lb.LINUX, 'aurora-limine-update uses GNU stat and df')
+class PreviousKernelTests(lb.Fixture):
+    ctxr = lb.UpdateTests.ctxr
+
+    def setUp(self):
+        super().setUp()
+        self.modules = self.root / 'usr/lib/modules'
+        shutil.rmtree(self.modules)
+        for name in ('linux-aurora-trial',):
+            (self.root / f'boot/vmlinuz-{name}').unlink()
+            (self.root / f'boot/initramfs-{name}.img').unlink()
+        self.kept = self.root / 'usr/lib/aurora/previous-modules'
+        self.off = self.root / 'etc/aurora/no-previous-kernel'
+        self.cleanup_unit = self.root / 'usr/lib/systemd/system/linux-modules-cleanup.service'
+        self.env.update(AURORA_LIMINE_RUNNING_RELEASE=OLD)
+        self.dir = self.esp / 'Aurora/limine'
+        self.previous = self.dir / '@previous'
+        self.conf = self.esp / 'limine.conf'
+        write(self.dir / 'state', 'native\n')
+        self.install(OLD)
+
+    def install(self, release, generation=None):
+        """What the kernel package and mkinitcpio leave behind."""
+        d = self.modules / release
+        if generation:
+            write(d / 'dtb-abi', f'{generation}\n')
+        write(d / 'pkgbase', 'linux-aurora\n')
+        write(d / 'vmlinuz', f'IMAGE {release}')
+        write(d / 'dtbs/t6040.dtb', 'DTB')
+        write(d / 'modules.dep', f'dep {release}')
+        write(d / 'kernel/wifi.ko', f'KO {release}')
+        write(self.root / 'boot/vmlinuz-linux-aurora', f'IMAGE {release}')
+        write(self.root / 'boot/initramfs-linux-aurora.img', f'INITRD {release}')
+
+    def remove(self, release):
+        """pacman removes the files it owns, and the directory if nothing else is in it."""
+        d = self.modules / release
+        for f in ('pkgbase', 'vmlinuz', 'dtb-abi', 'dtbs/t6040.dtb', 'modules.dep', 'kernel/wifi.ko'):
+            (d / f).unlink(missing_ok=True)
+        for sub in ('dtbs', 'kernel', ''):
+            if (d / sub).is_dir() and not list((d / sub).iterdir()):
+                (d / sub).rmdir()
+
+    def update(self, *args, check=True):
+        return run([UPDATE, *args], self.env, check=check)
+
+    def upgrade(self, old, new, check=True, generation=None):
+        self.update('--keep-modules')
+        self.remove(old)
+        self.install(new, generation)
+        result = self.update(check=check)
+        return result
+
+    def boot(self, release):
+        self.env['AURORA_LIMINE_RUNNING_RELEASE'] = release
+
+    def titles(self):
+        return [l for l in self.conf.read_text().splitlines() if l.startswith('/')]
+
+    def test_turned_off_it_leaves_nothing_behind(self):
+        write(self.off, '')
+        self.update()
+        self.upgrade(OLD, NEW)
+        self.assertEqual(self.titles(), ['/Aurora Linux (linux-aurora)'])
+        self.assertFalse(self.previous.exists())
+        self.assertFalse(self.kept.exists())
+        self.assertFalse((self.modules / OLD).exists())
+        self.assertEqual(sorted(p.name for p in (self.dir / 'linux-aurora').iterdir()), ['Image', 'initramfs.img'])
+
+    def test_the_replaced_running_kernel_stays_as_the_second_entry_with_its_modules(self):
+        self.update()
+        self.assertEqual(self.titles(), ['/Aurora Linux (linux-aurora)'])
+        self.upgrade(OLD, NEW)
+        self.assertEqual(self.titles(), ['/Aurora Linux (linux-aurora)', f'/Aurora Linux (previous kernel {OLD})'])
+        self.assertIn('default_entry: 1\n', self.conf.read_text())
+        self.assertEqual((self.previous / 'Image').read_text(), f'IMAGE {OLD}')
+        self.assertEqual((self.previous / 'initramfs.img').read_text(), f'INITRD {OLD}')
+        self.assertEqual((self.dir / 'linux-aurora/Image').read_text(), f'IMAGE {NEW}')
+        entry = self.conf.read_text().split(f'previous kernel {OLD})\n')[1]
+        self.assertIn('path: boot():/Aurora/limine/@previous/Image\n', entry)
+        self.assertIn('module_path: boot():/Aurora/limine/@previous/initramfs.img\n', entry)
+        self.assertIn(f'cmdline: root=UUID={UUID} ', entry)
+        old = self.modules / OLD
+        self.assertEqual((old / 'kernel/wifi.ko').read_text(), f'KO {OLD}')
+        self.assertEqual((old / 'modules.dep').read_text(), f'dep {OLD}')
+        # update-aura, aurora-limine-check and the updater itself read these as an installed kernel.
+        for name in ('pkgbase', 'vmlinuz', 'dtbs'):
+            self.assertFalse((old / name).exists(), name)
+        self.assertEqual(list(self.esp.rglob('*.new')), [])
+
+    def test_running_again_in_the_same_boot_changes_nothing(self):
+        self.update()
+        self.upgrade(OLD, NEW)
+        before = {p: p.read_bytes() for p in self.esp.rglob('*') if p.is_file()}
+        self.update()
+        self.assertEqual({p: p.read_bytes() for p in self.esp.rglob('*') if p.is_file()}, before)
+        self.assertTrue((self.modules / OLD / 'modules.dep').exists())
+
+    def test_a_kernel_that_never_started_does_not_replace_the_kept_one(self):
+        self.update()
+        self.upgrade(OLD, NEW)
+        self.upgrade(NEW, NEWER)     # still running OLD
+        self.assertEqual(self.titles()[1], f'/Aurora Linux (previous kernel {OLD})')
+        self.assertEqual((self.previous / 'Image').read_text(), f'IMAGE {OLD}')
+        self.assertTrue((self.modules / OLD / 'modules.dep').exists())
+        self.assertFalse((self.modules / NEW).exists())
+
+    def test_the_next_upgrade_keeps_the_new_running_kernel_and_drops_the_older_one(self):
+        self.update()
+        self.upgrade(OLD, NEW)
+        self.boot(NEW)
+        self.upgrade(NEW, NEWER)
+        self.assertEqual(self.titles()[1:], [f'/Aurora Linux (previous kernel {NEW})'])
+        self.assertEqual((self.previous / 'Image').read_text(), f'IMAGE {NEW}')
+        self.assertFalse((self.modules / OLD).exists())
+        self.assertTrue((self.modules / NEW / 'modules.dep').exists())
+
+    def test_going_back_to_the_kept_release_leaves_the_package_s_modules_alone(self):
+        self.update()
+        self.upgrade(OLD, NEW)
+        self.remove(NEW)
+        self.install(OLD)            # pacman -U --overwrite, from the previous kernel
+        self.update()
+        self.assertEqual(self.titles(), ['/Aurora Linux (linux-aurora)'])
+        self.assertFalse(self.previous.exists())
+        for f in ('pkgbase', 'vmlinuz', 'modules.dep', 'kernel/wifi.ko'):
+            self.assertTrue((self.modules / OLD / f).exists(), f)
+        self.assertFalse((self.modules / OLD / '.aurora-previous').exists())
+
+    def test_on_a_ctxr_mac_the_kept_kernel_is_the_uki_it_started_from(self):
+        self.ctxr('apple,j704', 'apple,t8142', 'apple,arm-platform')
+        write(self.root / 'proc/device-tree/chosen/aurora,ctxr-exec-window', b'\1')
+        self.update()
+        old = (self.dir / 'linux-aurora/linux.efi').read_bytes()
+        self.upgrade(OLD, NEW)
+        self.assertEqual((self.previous / 'linux.efi').read_bytes(), old)
+        self.assertFalse((self.previous / 'Image').exists())
+        self.assertIn('  protocol: efi\n  path: boot():/Aurora/limine/@previous/linux.efi\n', self.conf.read_text())
+
+    def small_esp(self, free):
+        write(self.bin / 'df', f'#!/bin/sh\necho Avail\necho {free}\n', 0o755)
+
+    def test_a_full_esp_gives_up_the_previous_kernel_not_the_new_one(self):
+        self.update()
+        # Room for one staged file and its margin, not for the kept copy beside it.
+        big = 6 * 1024 * 1024
+        for f in ('vmlinuz-linux-aurora', 'initramfs-linux-aurora.img'):
+            write(self.root / 'boot' / f, b'o' * big)
+        write(self.modules / OLD / 'vmlinuz', b'o' * big)
+        self.update()
+        self.update('--keep-modules')
+        self.remove(OLD)
+        self.install(NEW)
+        for f in ('vmlinuz-linux-aurora', 'initramfs-linux-aurora.img'):
+            write(self.root / 'boot' / f, b'n' * big)
+        self.small_esp(big + 4194304 + 4096)
+        result = self.update()
+        self.assertIn('no room', result.stdout)
+        self.assertEqual(self.titles(), ['/Aurora Linux (linux-aurora)'])
+        self.assertEqual((self.dir / 'linux-aurora/Image').read_bytes(), b'n' * big)
+        self.assertFalse(self.previous.exists())
+        self.assertFalse((self.modules / OLD).exists())
+
+    def test_room_lost_to_fat_clusters_gives_up_the_previous_kernel(self):
+        self.update()
+        self.update('--keep-modules')
+        self.remove(OLD)
+        self.install(NEW)
+        # Enough for both by size; once the old kernel is copied, less is left than the new one needs.
+        write(self.bin / 'df', f'#!/bin/sh\necho Avail\n[ -e "{self.previous}/release" ] && echo 4194304 || echo 4195000\n', 0o755)
+        result = self.update()
+        self.assertIn('no room to keep', result.stdout)
+        self.assertEqual((self.dir / 'linux-aurora/Image').read_text(), f'IMAGE {NEW}')
+        self.assertEqual(self.titles(), ['/Aurora Linux (linux-aurora)'])
+        self.assertFalse(self.previous.exists())
+        self.assertFalse((self.modules / OLD).exists())
+        self.assertFalse(self.kept.exists())
+
+    def test_without_room_for_the_new_kernel_the_running_one_gets_its_modules_back(self):
+        self.update()
+        self.update('--keep-modules')
+        self.remove(OLD)
+        self.install(NEW)
+        write(self.root / 'boot/initramfs-linux-aurora.img', b'n' * (6 * 1024 * 1024))
+        write(self.bin / 'df', f'#!/bin/sh\necho Avail\necho {5 * 1024 * 1024}\n', 0o755)
+        menu = self.conf.read_text()
+        result = self.update(check=False)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn(f'keeps starting {OLD}, and its modules are back', result.stdout)
+        self.assertEqual(self.conf.read_text(), menu)
+        self.assertEqual((self.dir / 'linux-aurora/Image').read_text(), f'IMAGE {OLD}')
+        self.assertEqual((self.modules / OLD / 'kernel/wifi.ko').read_text(), f'KO {OLD}')
+        self.assertFalse((self.modules / OLD / 'pkgbase').exists())
+        self.assertFalse(self.kept.exists())
+        # Once there is room, the new kernel follows, and the old modules go when it runs.
+        write(self.bin / 'df', f'#!/bin/sh\necho Avail\necho {500 * 1024 * 1024}\n', 0o755)
+        self.update()
+        self.assertEqual((self.dir / 'linux-aurora/Image').read_text(), f'IMAGE {NEW}')
+        self.boot(NEW)
+        self.update()
+        self.assertFalse((self.modules / OLD).exists())
+
+    def test_a_run_during_the_transaction_leaves_the_modules_for_the_last_one(self):
+        self.update()
+        self.update('--keep-modules')
+        self.remove(OLD)
+        self.install(NEW)
+        initramfs = self.root / 'boot/initramfs-linux-aurora.img'
+        initramfs.rename(self.root / 'boot/later')   # mkinitcpio has not written it yet
+        self.assertNotIn('modules are back', self.update(check=False).stdout)
+        self.assertTrue((self.kept / OLD / 'modules.dep').exists())
+        (self.root / 'boot/later').rename(initramfs)
+        self.update()
+        self.assertEqual(self.titles()[1], f'/Aurora Linux (previous kernel {OLD})')
+        self.assertFalse(self.kept.exists())
+
+    def test_a_first_write_that_fails_gives_the_running_kernel_its_modules_back(self):
+        self.update()
+        self.update('--keep-modules')
+        self.remove(OLD)
+        self.install(NEW)
+        write(self.bin / 'install', '#!/bin/sh\ncase "$*" in *linux-aurora/Image.new) exit 1;; esac\n'
+              'exec /usr/bin/install "$@"\n', 0o755)
+        self.assertNotEqual(self.update(check=False).returncode, 0)
+        self.assertEqual((self.dir / 'linux-aurora/Image').read_text(), f'IMAGE {OLD}')
+        self.assertEqual((self.modules / OLD / 'modules.dep').read_text(), f'dep {OLD}')
+
+    def test_a_kept_kernel_makes_way_when_the_new_one_needs_its_space(self):
+        self.update()
+        self.upgrade(OLD, NEW)
+        self.boot(NEW)
+        big = 6 * 1024 * 1024
+        write(self.root / 'boot/initramfs-linux-aurora.img', b'n' * big)   # same release, larger initramfs
+        # Free space grows once the kept copy is gone.
+        write(self.bin / 'df', f'#!/bin/sh\necho Avail\n[ -e "{self.previous}" ] && echo 4096 || echo {4 * big}\n', 0o755)
+        self.update()
+        self.assertEqual((self.dir / 'linux-aurora/initramfs.img').read_bytes(), b'n' * big)
+        self.assertEqual(self.titles(), ['/Aurora Linux (linux-aurora)'])
+        self.assertFalse(self.previous.exists())
+        self.assertFalse((self.modules / OLD).exists())
+
+    def upgrade_with_a_failing(self, name, script):
+        self.update()
+        self.update('--keep-modules')
+        self.remove(OLD)
+        self.install(NEW)
+        write(self.bin / name, script, 0o755)
+        result = self.update()
+        self.assertEqual(self.titles()[0], '/Aurora Linux (linux-aurora)')
+        self.assertEqual((self.dir / 'linux-aurora/Image').read_text(), f'IMAGE {NEW}')
+        self.assertEqual((self.dir / 'linux-aurora/initramfs.img').read_text(), f'INITRD {NEW}')
+        return result
+
+    def test_a_failed_copy_of_the_old_kernel_does_not_stop_the_new_one(self):
+        result = self.upgrade_with_a_failing(
+            'install', '#!/bin/sh\ncase "$*" in *@previous/initramfs*) exit 1;; esac\nexec /usr/bin/install "$@"\n')
+        self.assertIn(f'cannot keep {OLD}', result.stdout)
+        self.assertEqual(len(self.titles()), 1)
+        self.assertFalse(self.previous.exists())
+        self.assertFalse((self.modules / OLD).exists())
+
+    def test_modules_that_cannot_go_back_do_not_stop_the_new_kernel(self):
+        result = self.upgrade_with_a_failing(
+            'cp', '#!/bin/sh\ncase "$1" in -aln) exit 1;; esac\nexec /usr/bin/cp "$@"\n')
+        self.assertIn(f'cannot put the modules of {OLD} back', result.stdout)
+        self.assertEqual(len(self.titles()), 1)
+        self.assertFalse(self.previous.exists())
+
+    def test_an_esp_too_full_for_a_new_menu_still_drops_the_old_kernel(self):
+        self.update()
+        self.upgrade(OLD, NEW)
+        self.boot(NEW)
+        write(self.root / 'boot/initramfs-linux-aurora.img', 'REBUILT')
+        write(self.bin / 'df', f'#!/bin/sh\necho Avail\n[ -e "{self.previous}/release" ] && echo 0 || echo 99999999\n', 0o755)
+        write(self.bin / 'awk', '#!/bin/sh\ncase "$*" in *@previous*) exit 1;; esac\nexec /usr/bin/awk "$@"\n', 0o755)
+        self.update()
+        self.assertEqual((self.dir / 'linux-aurora/initramfs.img').read_text(), 'REBUILT')
+        self.assertEqual(self.titles(), ['/Aurora Linux (linux-aurora)'])
+        self.assertFalse(self.previous.exists())
+
+    def test_a_stray_file_beside_the_kept_kernel_stops_nothing(self):
+        self.update()
+        self.upgrade(OLD, NEW)
+        stray = write(self.previous / '._Image', b'macOS')
+        self.boot(NEW)
+        self.upgrade(NEW, NEWER)
+        self.assertEqual((self.dir / 'linux-aurora/Image').read_text(), f'IMAGE {NEWER}')
+        self.assertEqual(self.titles()[1:], [f'/Aurora Linux (previous kernel {NEW})'])
+        write(self.off, '')
+        self.update()
+        self.assertEqual(self.titles(), ['/Aurora Linux (linux-aurora)'])
+        self.assertEqual(list(self.previous.iterdir()), [stray])
+
+    def test_a_kernel_that_needs_older_device_trees_is_not_offered(self):
+        # (old kernel's dtb-abi, new kernel's, offered); no file is generation 1, an unreadable one suits nothing.
+        for old, new, offered in ((None, 1, True), (1, 1, True), (2, 2, True), (2, 1, True),
+                                  (None, 2, False), (1, 2, False), (9, 10, False), ('x', 1, False)):
+            with self.subTest(old=old, new=new):
+                shutil.rmtree(self.modules)
+                self.boot(OLD)
+                self.install(OLD, old)
+                self.update()
+                result = self.upgrade(OLD, NEW, generation=new)
+                self.assertEqual(len(self.titles()), 1 + offered)
+                self.assertEqual((self.modules / OLD).exists(), offered)
+                self.assertEqual('older device trees' in result.stdout, not offered)
+
+    def test_a_later_upgrade_to_newer_device_trees_takes_the_kept_kernel_off_the_menu(self):
+        self.update()
+        self.upgrade(OLD, NEW, generation=1)
+        self.assertEqual(len(self.titles()), 2)
+        self.upgrade(NEW, NEWER, generation=2)       # still running OLD
+        self.assertEqual(self.titles(), ['/Aurora Linux (linux-aurora)'])
+        self.assertFalse(self.previous.exists())
+
+    def test_without_its_modules_the_replaced_kernel_is_not_offered(self):
+        self.update()
+        self.remove(OLD)             # no hook ran before the transaction
+        self.install(NEW)
+        self.update()
+        self.assertEqual(self.titles(), ['/Aurora Linux (linux-aurora)'])
+        self.assertFalse(self.previous.exists())
+
+    def test_turning_it_off_removes_the_kept_kernel(self):
+        self.update()
+        self.upgrade(OLD, NEW)
+        self.boot(NEW)
+        write(self.off, '')
+        self.update()
+        self.assertEqual(self.titles(), ['/Aurora Linux (linux-aurora)'])
+        self.assertFalse(self.previous.exists())
+        self.assertFalse((self.modules / OLD).exists())
+        self.assertFalse((self.dir / 'linux-aurora/release').exists())
+
+    def test_the_running_kernel_s_modules_are_never_removed(self):
+        self.update()
+        self.upgrade(OLD, NEW)
+        write(self.off, '')         # turned off while the previous kernel runs
+        self.update()
+        self.assertTrue((self.modules / OLD / 'modules.dep').exists())
+        self.boot(NEW)
+        self.update()
+        self.assertFalse((self.modules / OLD).exists())
+
+    def test_kernel_modules_hook_s_cleanup_turns_it_off(self):
+        write(self.cleanup_unit, '')
+        self.update()
+        result = self.upgrade(OLD, NEW)
+        self.assertIn('kernel-modules-hook', result.stdout)
+        self.assertEqual(self.titles(), ['/Aurora Linux (linux-aurora)'])
+
+    def test_undo_removes_the_kept_kernel_s_modules(self):
+        write(self.dir / 'state', 'switched\n')
+        write(self.esp / 'EFI/grub/grubaa64.efi', b'GRUB EFI')
+        self.update()
+        self.upgrade(OLD, NEW)
+        self.boot(NEW)
+        run([str(BOOT / 'aurora-limine-migrate'), '--undo'], self.env)
+        self.assertFalse(self.dir.exists())
+        self.assertFalse((self.modules / OLD).exists())
+        self.assertTrue((self.modules / NEW / 'pkgbase').exists())
+
+    def test_the_check_tool_accepts_the_menu(self):
+        self.update()
+        self.upgrade(OLD, NEW)
+        r = run([str(BOOT / 'aurora-limine-check')], self.env, check=False)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+
+    def test_the_package_installs_the_hook_that_runs_before_the_transaction(self):
+        hook = (BOOT / 'aurora-limine-keep.hook').read_text()
+        self.assertIn('When = PreTransaction', hook)
+        self.assertIn('Exec = /usr/lib/aurora/aurora-limine-update --keep-modules', hook)
+        self.assertNotIn('AbortOnFail', hook)
+        self.assertIn('aurora-limine-keep.hook "$pkgdir/usr/share/libalpm/hooks/10-aurora-limine-keep.hook"', PKGBUILD)
+
+
+if __name__ == '__main__':
+    unittest.main()
