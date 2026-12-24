@@ -1,14 +1,16 @@
 pkgbase=aurora-firstboot
 pkgname=(aurora-firstboot aurora-power-budget aurora-gamemode aurora-secboot)
 pkgver=0.1.13
-pkgrel=26
+pkgrel=27
 pkgdesc='Aurora per-install root encryption and Linux owner setup'
 arch=('any')
 license=('MIT')
 url='https://github.com/aurora-silicon/aurora-platform'
 _commit=230e393eb5855a1ab0a426e3ebe236a9d977087c
-source=("$pkgbase-$_commit.tar.gz::https://codeload.github.com/aurora-silicon/aurora-platform/tar.gz/$_commit")
-sha256sums=('e82725c62ca452f06b539eddd2314acac1c580090cceb686887428c535c16b52')
+source=("$pkgbase-$_commit.tar.gz::https://codeload.github.com/aurora-silicon/aurora-platform/tar.gz/$_commit"
+        '85-aurora-hide-apple-partitions.rules')
+sha256sums=('e82725c62ca452f06b539eddd2314acac1c580090cceb686887428c535c16b52'
+            'a6efe1ba25c479ae8fe5a68f66e8fba7b46c4a5cb4490f44378ba20ad30657e7')
 package_aurora-firstboot() {
   depends=('bash' 'cryptsetup>=2.8' 'btrfs-progs' 'util-linux' 'coreutils' 'systemd' 'python' 'shadow' 'sudo' 'kbd' 'procps-ng' 'mkinitcpio')
   install=aurora-firstboot.install
@@ -30,6 +32,8 @@ EOF
 # is a display commit, so a notch that is hidden already is left alone.
 ExecStartPre=-+/bin/sh -c 'if [ "$(cat /var/lib/aurora/control/notch 2>/dev/null)" = shown ]; then exit 0; fi; for f in /sys/class/drm/card*-eDP-*/notch; do if [ "$(cat "$f" 2>/dev/null)" = shown ]; then echo hidden > "$f"; fi; done'
 EOF
+  # From aurora-platform#198; drop this once the pinned commit contains it.
+  install -Dm644 85-aurora-hide-apple-partitions.rules "$pkgdir/usr/lib/udev/rules.d/85-aurora-hide-apple-partitions.rules"
 }
 package_aurora-power-budget() {
   pkgdesc='CPU power budget for Power Saver and the other legs of each power profile on Apple silicon'
