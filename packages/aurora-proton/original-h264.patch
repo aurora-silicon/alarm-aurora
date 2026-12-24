@@ -1,0 +1,22 @@
+--- a/proton
++++ b/proton
+@@ -2909,6 +2909,19 @@
+ 
+     g_session.init_session(sys.argv[1] != "runinprefix")
+ 
++    # Prefer Aurora's optional FFmpeg 4.4 build for original media decoding.
++    # The private directory avoids replacing Steam or system FFmpeg libraries.
++    media_sonames = ("libavcodec.so.58", "libavformat.so.58", "libavutil.so.56",
++                     "libswresample.so.3", "libswscale.so.5")
++    if platform.machine() == "aarch64":
++        # Steam Runtime exposes the host filesystem beneath /run/host.
++        for media_lib in ("/run/host/usr/lib/aurora-proton-ffmpeg",
++                          "/usr/lib/aurora-proton-ffmpeg"):
++            if all(os.path.isfile(os.path.join(media_lib, name))
++                   for name in media_sonames):
++                prepend_to_env_str(g_session.env, ld_path_var, media_lib, ":")
++                break
++
+     # protonfixes execution
+     protonfixes.setup(g_session.env, "PATH", ld_path_var, prepend_to_env_str)
+     protonfixes.setup_mount_drives(setup_dir_drive)

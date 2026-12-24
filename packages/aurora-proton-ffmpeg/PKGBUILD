@@ -1,0 +1,56 @@
+pkgname=aurora-proton-ffmpeg
+pkgver=4.4.9
+pkgrel=1
+pkgdesc='Private FFmpeg 4.4 libraries with H.264 decoding for Aurora Proton'
+arch=('aarch64')
+url='https://ffmpeg.org/'
+license=('LGPL-2.1-or-later')
+depends=('glibc')
+source=("https://ffmpeg.org/releases/ffmpeg-$pkgver.tar.xz")
+sha256sums=('c85dc1f9f35c34bcd1bbba3fdbb44ece296e13769f822534b28b7b1c7be302a1')
+
+build() {
+  cd "ffmpeg-$pkgver"
+  ./configure --prefix=/usr --libdir=/usr/lib/aurora-proton-ffmpeg \
+    --enable-shared --disable-static --disable-doc --disable-programs \
+    --disable-autodetect --disable-network --disable-everything \
+    --disable-avdevice --disable-avfilter --disable-postproc \
+    --enable-avcodec --enable-avformat --enable-avutil \
+    --enable-swresample --enable-swscale \
+    --enable-decoder=h264,aac,hevc,vp9,vorbis,opus \
+    --enable-parser=h264,aac,hevc,vp9,opus,vorbis \
+    --enable-demuxer=mov,matroska,ogg,avi,mpegts,asf,mp3,wav \
+    --enable-protocol=file,pipe
+  make
+}
+
+check() {
+  cd "ffmpeg-$pkgver"
+  cat > check-h264.c <<'C'
+#include <libavcodec/avcodec.h>
+int main(void)
+{
+    return !avcodec_find_decoder(AV_CODEC_ID_H264) ||
+           !avcodec_find_decoder(AV_CODEC_ID_AAC);
+}
+C
+  cc -I. check-h264.c -Llibavcodec -Llibavutil -Llibswresample \
+    -Wl,-rpath-link,libavutil -Wl,-rpath-link,libswresample -lavcodec -o check-h264
+  LD_LIBRARY_PATH=libavcodec:libavutil:libswresample ./check-h264
+}
+
+package() {
+  cd "ffmpeg-$pkgver"
+  local component file soname
+  install -dm755 "$pkgdir/usr/lib/aurora-proton-ffmpeg"
+  for component in avcodec avformat avutil swresample swscale; do
+    for file in "lib$component/lib$component.so."*; do
+      if [[ -L $file ]]; then
+        soname=${file##*/}
+        ln -s "$(readlink "$file")" "$pkgdir/usr/lib/aurora-proton-ffmpeg/$soname"
+      else
+        install -Dm755 "$file" "$pkgdir/usr/lib/aurora-proton-ffmpeg/${file##*/}"
+      fi
+    done
+  done
+}

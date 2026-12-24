@@ -2,7 +2,7 @@
 # DXVK and vkd3d-proton built with Aurora's patches.
 pkgname=aurora-proton
 pkgver=11.9
-pkgrel=19
+pkgrel=20
 pkgdesc='Native ARM64 Proton SVE, audio, win32u Vulkan VR, FEX Wine, DXVK and Borealis vkd3d-proton fixes with verified first-launch GE preparation'
 arch=('aarch64')
 url='https://github.com/GloriousEggroll/proton-ge-custom'
@@ -13,7 +13,8 @@ url='https://github.com/GloriousEggroll/proton-ge-custom'
 # prepare-proton.py, arm64x.py and packaging (MIT). GE's own files are downloaded by each user.
 license=('Zlib' 'LGPL-2.1-or-later' 'MIT' 'Apache-2.0' 'BSL-1.0' 'BSD-3-Clause' 'GPL-2.0-only')
 depends=('glibc' 'libpulse' 'systemd-libs' 'alsa-lib' 'python' 'coreutils' 'ca-certificates')
-makedepends=('autoconf' 'bison' 'flex' 'perl' 'python' 'pkgconf' 'clang' 'lld' 'llvm' 'patchelf'
+optdepends=('aurora-proton-ffmpeg: decode original H.264 cutscenes using private FFmpeg libraries')
+makedepends=('patch' 'autoconf' 'bison' 'flex' 'perl' 'python' 'pkgconf' 'clang' 'lld' 'llvm' 'patchelf'
              'cmake' 'ninja' 'gcc' 'meson' 'glslang'
              'freetype2' 'fontconfig' 'dbus' 'libglvnd' 'vulkan-icd-loader')
 # Retain the checked library bytes; inherited hardening/LTO must not alter Wine/FEX ABI.
@@ -179,7 +180,7 @@ sha256sums=(
   '79254e425be89d23505b208568b29373cff22fb8c8cc8abe9b00b19f810fde55'
   '618d130c651d2c556c52e2ac8ef2f7215a50c3203f72cff17764553413ccd797'
   '3427e2a3e073f2ad811a22c44875a33cc73345e7d1cbd63bc1d83b0ea56ba0fb'
-  '64291b298fd023c6f29bb0c27427ad1c788c72a8287b84ff378ea5c869bbb06b'
+  '7852b337cf3500985f07f87959c690b1042c9d12f508ac84cf099b4b9f56307e'
   'bf17023a1d537ba43f001db3bea578ea6c2912df85050055e2b04411b0520989'
   'aaf3f1026eba09ea96cb951c56d559b4a096745fae8f4e6fd847e4e1c38cccd9'
   '39aa347e6164a272d64951c181152ac12b5f48d9541f4ec94f89162b75656d33'
@@ -196,6 +197,9 @@ sha256sums=(
   'c83c3e600f90a3ac98932e9259de62ad8ad3a65dd5efb1d2abcb1e4d1c8f494a'
   'a0a4f5f6d20abe8e76f15b97631315160b050930c0a04865684c6ebc51c3d20c'
 )
+source+=(original-h264.patch)
+sha256sums+=('39fd5877fa6d72f1675c8f27c5d7c5fb0b5b63842da18c96948c7713ca15f943')
+
 noextract=(
   'GE-Proton11-9-aarch64.tar.gz'
   "$_wine_commit.tar.gz"
@@ -217,6 +221,7 @@ prepare() {
   rm -rf "$srcdir/bundle" "$srcdir/fex-src" "$srcdir/llvm-mingw"
   mkdir -p "$srcdir/bundle" "$srcdir/fex-src" "$srcdir/llvm-mingw"
   tar -xf "$srcdir/GE-Proton11-9-aarch64.tar.gz" -C "$srcdir/bundle" --strip-components=1
+  patch -d "$srcdir/bundle" -Np1 < "$srcdir/original-h264.patch"
   tar -xf "$srcdir/fex-$_fex_commit.tar.gz" -C "$srcdir/fex-src" --strip-components=1
   local _b _n _r _c _p
   for _b in "${_fex_bundled[@]}"; do
@@ -394,6 +399,7 @@ package() {
     install -Dm755 "$srcdir/dxvk-out/$_dll" "$destination/dxvk/aarch64-windows/$_dll"
   done
   install -m755 "$srcdir/prepare-proton.py" "$destination/prepare-proton.py"
+  install -m755 "$srcdir/bundle/proton" "$destination/proton"
   install -m644 "$srcdir/arm64x.py" "$destination/arm64x.py"
   python "$srcdir/verify-proton.py" --arm64x --ntdll "$destination/ntdll.dll" \
     "$srcdir/bundle/files/lib/wine/aarch64-windows" "$srcdir/arm64x.json"
@@ -418,6 +424,7 @@ def sha(path):
 
 ntdll_sha = sha(destination / "ntdll.so")
 replacements = {
+    "proton": {"source": "proton", "sha256": sha(destination / "proton")},
     "files/lib/wine/aarch64-windows/ntdll.dll": {"source": "ntdll.dll", "sha256": sha(destination / "ntdll.dll")},
     "files/lib/wine/aarch64-unix/ntdll.so": {"source": "ntdll.so", "sha256": ntdll_sha},
     "files/lib/wine/aarch64-unix/winepulse.so": {

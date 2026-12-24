@@ -557,9 +557,9 @@
     },
     "redistribute_source": false,
     "corresponding_source": {
-      "archive_file": "aurora-proton-11.9-19-source.tar",
-      "source_url": "https://github.com/aurora-silicon/alarm-aurora/releases/download/source-cache/aurora-proton-11.9-19-source.tar",
-      "sha256": "0ff84d82ea4a69f8980b477ca69bf4bd42c0f40444e15b4c4def348e7fe5faf5"
+      "archive_file": "aurora-proton-11.9-20-source.tar",
+      "source_url": "https://github.com/aurora-silicon/alarm-aurora/releases/download/source-cache/aurora-proton-11.9-20-source.tar",
+      "sha256": "6fd60d29b62b85c69ca0d4b3c3700ca9b5b8724c3aa0f51491dc8b620e337484"
     }
   },
   "nvidia-open-aurora-dkms": {

@@ -151,10 +151,10 @@ dxil-spirv and dxbc-spirv (MIT). It also ships modified DXVK (Zlib) with
 libdisplay-info and dxbc-spirv (MIT).
 Its complete corresponding source is published next to the package as the
 release asset
-[`aurora-proton-11.9-19-source.tar`](https://github.com/aurora-silicon/alarm-aurora/releases/download/source-cache/aurora-proton-11.9-19-source.tar):
+[`aurora-proton-11.9-20-source.tar`](https://github.com/aurora-silicon/alarm-aurora/releases/download/source-cache/aurora-proton-11.9-20-source.tar):
 this recipe with every file it uses (`build-ntdll.sh`, `build-fex-wine.sh`,
 `verify-proton.py`, `arm64x.py`, `prepare-proton.py`, `wine-sve-guard.patch`,
-`wine-pulse-cap-8ch.patch`, the vendored `e813ca57` reversal) and the exact upstream inputs (Valve Wine 981e2f0b,
+`wine-pulse-cap-8ch.patch`, `original-h264.patch`, the vendored `e813ca57` reversal) and the exact upstream inputs (Valve Wine 981e2f0b,
 GE-Proton11-9's source tree, Wine-Staging 6cc805ea, Vulkan-Docs v1.4.357
 `vk.xml`/`video.xml`, Aurora FEX aa9bc3c5 plus its ten pinned submodules, vkd3d-proton bfdb811c with
 its pinned SPIRV-Headers, Vulkan-Headers, dxil-spirv and dxbc-spirv, DXVK
@@ -170,3 +170,15 @@ downloaded by each user from GE's release page) and the pinned upstream
 The build helpers derive from `nixos-aurora/pkgs/proton`; packaging follows this
 repository's MIT licence. The Wine guard retains Ryan Murray's attribution
 and LGPL licence. Building and ABI checks do not qualify games or hardware.
+
+### Original H.264 cutscenes
+
+Install the optional `aurora-proton-ffmpeg` package to use its private
+FFmpeg 4.4 libraries with Aurora Proton on ARM64. Select Aurora Proton
+for the title in Steam. The Media Foundation path can then decode the
+original H.264 stream with the CPU. Proton can still use its usual
+media fallback for codecs this build does not support.
+
+The libraries do not replace Steam's or the system's FFmpeg. Removing
+the optional package restores the original library search order on the
+next game launch.
