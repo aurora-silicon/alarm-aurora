@@ -908,7 +908,7 @@ class TrialTests(unittest.TestCase):
             with patch.object(bootchain.Update, 'publish_ctxr') as publish:
                 self.commit()
                 publish.assert_not_called()
-        self.assertIn('skipping pin publication', log.getvalue())
+        self.assertNotIn('pin', log.getvalue())
         self.assertEqual(self.ctxr.read_bytes(), payload)
         self.assertEqual(self.ctxr.with_suffix('.bin.prev').read_bytes(), b'GOOD-CTXR')
         self.assertFalse(self.marker.exists())

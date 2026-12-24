@@ -654,7 +654,6 @@ class Update:
 
     def __init__(self, root=Path('/'), env=None, allow_downgrade=False):
         self.root = Path(root)
-        self.pin_notice_sent = False
         self.env = os.environ if env is None else env
         self.allow_downgrade = bool(allow_downgrade)
         self.action = self.env.get('AURORA_KERNEL_ACTION', 'refresh')
@@ -1483,12 +1482,8 @@ class Update:
                 or (aura_release(version, aura) or ()) < RECORDING_STAGE1
                 or self.stage1_loaded() != {loaded_digest(image)}):
             raise Refused('invalid CTXR pin capability or wrong Stage 1 measurement')
-        if capability is None:
-            if not self.pin_notice_sent:
-                print('update-aura: Stage 1 lacks CTXR pin support, skipping pin publication', file=sys.stderr)
-                self.pin_notice_sent = True
-            return False
-        return True
+        # No released Stage 1 has the pin yet, so its absence isn't worth a message.
+        return capability is not None
 
     @staticmethod
     def file_hash(path):
