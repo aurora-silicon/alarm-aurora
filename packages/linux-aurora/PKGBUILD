@@ -111,7 +111,8 @@ _package_kernel() {
   # the switch test and leaves speakers muted at the floor.
   # drm/aurora drives M3 and newer GPUs; older Mesa does not find them under it.
   conflicts=(linux-asahi 'aurora-fido<0.2.0-2' 'speakerguardd-v2<1.0.0alpha.2-19'
-             'mesa-aurora<1:27.0.0_devel.202612200109' 'vulkan-aurora<1:27.0.0_devel.202612200109')
+             'mesa-aurora<1:27.0.0_devel.202612200109' 'vulkan-aurora<1:27.0.0_devel.202612200109'
+             'kwin-aurora<6.8.4.aurora1-8')
 
   cd "$srcdir/$_srcname"
   local modulesdir="$pkgdir/usr/lib/modules/$_release"
