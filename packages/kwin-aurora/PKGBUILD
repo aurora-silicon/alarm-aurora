@@ -9,9 +9,10 @@
 # Brightness steps on built-in panels look even (CIE 1931 lightness).
 # A saved HDR setting doesn't block brightness control when HDR isn't offered.
 # Keep fractional-scale viewport sizes stable and adjacent windows off the output edge.
-# Keep the thumbnail_grid task switcher warm across opens, release hidden
-# WindowThumbnail sources, require ksvg >= 6.33.0 (drops main-thread PNG cache
-# flushes), and prevent non-driver repaints from starving delayedVrrTimer.
+# Keep the thumbnail_grid task switcher and its rows warm across opens (with
+# QML wId toggle, lazy close button, and 5s startup preload), prevent
+# non-driver repaints from starving delayedVrrTimer, ignore fractional-scale
+# rounding in the maximize animation, and require ksvg >= 6.33.0.
 # Maintainer: Felix Yan <felixonmars@archlinux.org>
 # Maintainer: Antonio Rojas <arojas@archlinux.org>
 # Contributor: Andrea Scarpino <andrea@archlinux.org>
@@ -124,9 +125,9 @@ source=(
   0009-perceived-brightness.patch
   0010-hdr-not-offered.patch
   2996437a4abacb9ef244ef0bf730fb069769f6f6.patch
-  0011-renderloop-do-not-restart-delayed-vrr-timer.patch
-  0012-windowthumbnailitem-release-source-when-hidden.patch
-  0013-tabbox-keep-thumbnail-grid-warm.patch
+  0011-maximize-ignore-rounding.patch
+  0012-vrr-fallback-timer.patch
+  0013-tabbox-keep-switcher.patch
 )
 sha256sums=('f5aab060c861f0961b747585da631d7bd781052d5096335af2afbec535daad2b'
             '82e522e47e8eb316a6a4c75c602c32226687678d21267889bf6066900022c8f2'
@@ -141,9 +142,9 @@ sha256sums=('f5aab060c861f0961b747585da631d7bd781052d5096335af2afbec535daad2b'
             '2d26a3ab7642f52e708f6038b407ae38771fabd4c5875bb4a70f08c68b123ef5'
             '09b04a01e494448605cc87be0c6c939d32ffba7339756327a31bce9ea2f7b938'
             '4df51ee7f9ee2fae6a7c1bb3875adb93cbcf2a7daebfd81fd88c042605b03ac1'
-            'f9b9f522642913f52218de65b5f17e7fc0e078adb904f54d5fa7f1106278ed50'
-            '86113a8d8fa5021ec9ffed513d991774ce650b59d7721a56fcdd676dedb02fba'
-            '5fef1388fbc759f38a6aa315925fd6a804a0935d2a991b1ae6df8177dcffde5e')
+            'f18d1c2685f9fbaad7fd534428d30756a54526398162e8e35a9eb6b6e6e5363c'
+            '312c6c56e0a6725c400c1be415001b68d049a4009f83950f24c94347d5897aa3'
+            '4358b322a48170efac80a22880a9ced25716ff248d1834fbd78403c5920301f9')
 prepare() {
   cd $_pkgname-$_tag
   patch -Np1 -i ../610e4f3b0fa4c97838f28c981321e8ec2068aef2.patch
@@ -158,9 +159,9 @@ prepare() {
   patch -Np1 -F0 -i ../0009-perceived-brightness.patch
   patch -Np1 -F0 -i ../0010-hdr-not-offered.patch
   patch -Np1 -F0 -i ../2996437a4abacb9ef244ef0bf730fb069769f6f6.patch
-  patch -Np1 -F0 -i ../0011-renderloop-do-not-restart-delayed-vrr-timer.patch
-  patch -Np1 -F0 -i ../0012-windowthumbnailitem-release-source-when-hidden.patch
-  patch -Np1 -F0 -i ../0013-tabbox-keep-thumbnail-grid-warm.patch
+  patch -Np1 -F0 -i ../0011-maximize-ignore-rounding.patch
+  patch -Np1 -F0 -i ../0012-vrr-fallback-timer.patch
+  patch -Np1 -F0 -i ../0013-tabbox-keep-switcher.patch
 }
 
 build() {
