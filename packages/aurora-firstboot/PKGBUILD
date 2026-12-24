@@ -1,7 +1,7 @@
 pkgbase=aurora-firstboot
-pkgname=(aurora-firstboot aurora-power-budget aurora-gamemode aurora-secboot)
+pkgname=(aurora-firstboot aurora-power-budget aurora-gamemode aurora-secboot aurora-attestation-client aurora-attestation-verifier)
 pkgver=0.1.13
-pkgrel=27
+pkgrel=28
 pkgdesc='Aurora per-install root encryption and Linux owner setup'
 arch=('any')
 license=('MIT')
@@ -63,4 +63,17 @@ package_aurora-secboot() {
   install -Dm644 /dev/stdin "$pkgdir/usr/lib/systemd/system-preset/90-aurora-secboot.preset" <<'EOF'
 enable aurora-secboot-adopt.service
 EOF
+}
+package_aurora-attestation-client() {
+  pkgdesc='Opt-in Aurora SEP and TPM attestation quote collector'
+  depends=('python>=3.11')
+  optdepends=('tpm2-tools: TPM_GUEST quote collection via aurora-quote')
+  make -C "aurora-platform-$_commit" install-attestation-client DESTDIR="$pkgdir" PREFIX=/usr
+  install -Dm644 "aurora-platform-$_commit/LICENSE" "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+}
+package_aurora-attestation-verifier() {
+  pkgdesc='Opt-in Aurora reference attestation verifier, CoRIM, and Keylime policy tools'
+  depends=('python>=3.11' 'python-cbor2' 'python-cryptography' 'openssl')
+  make -C "aurora-platform-$_commit" install-attestation-stage1 DESTDIR="$pkgdir" PREFIX=/usr
+  install -Dm644 "aurora-platform-$_commit/LICENSE" "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
 }
