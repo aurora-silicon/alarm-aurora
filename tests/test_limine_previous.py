@@ -291,6 +291,15 @@ class PreviousKernelTests(lb.Fixture):
         self.assertEqual(self.titles(), ['/Aurora Linux (linux-aurora)'])
         self.assertFalse(self.previous.exists())
 
+    def test_a_copy_left_by_a_cut_off_run_does_not_block_later_updates(self):
+        self.update()
+        left = [write(self.dir / f'linux-aurora/{f}.new', b'half') for f in ('Image', 'initramfs.img', 'linux.efi', 'release')]
+        # Short of space for as long as the unfinished copy is there.
+        write(self.bin / 'df', f'#!/bin/sh\necho Avail\n[ -e "{left[0]}" ] && echo 4096 || echo 99999999\n', 0o755)
+        self.upgrade(OLD, NEW)
+        self.assertEqual((self.dir / 'linux-aurora/Image').read_text(), f'IMAGE {NEW}')
+        self.assertEqual([f for f in left if f.exists()], [])
+
     def test_a_stray_file_beside_the_kept_kernel_stops_nothing(self):
         self.update()
         self.upgrade(OLD, NEW)

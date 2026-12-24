@@ -257,6 +257,10 @@ if (( uki )); then
   done
 fi
 
+# A run that was cut off, by a power loss for example, leaves the file it was staging. On a small ESP that is enough
+# to fail the space check below at every later update.
+rm -f "$dir"/*/{Image,initramfs.img,linux.efi,release}.new "$conf.new" || fail "cannot remove unfinished copies in $dir"
+
 # The copies to write, in order: SRC[i] goes to DST[i].
 src=() dst=()
 for k in "${kernels[@]}"; do
