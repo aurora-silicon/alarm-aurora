@@ -372,7 +372,11 @@ else
   done
 fi
 if [[ -n $replaced ]]; then
-  keep=(Image initramfs.img); (( ! uki )) || keep=(linux.efi)
+  # After a run that stopped behind the menu switch, this boot started from the .next pair, and the standard names
+  # may hold one file of each release.
+  live=''
+  if [[ -f $conf ]] && grep -Fxq "  path: boot():/Aurora/limine/$replaced/Image.next" "$conf"; then live=.next; fi
+  keep=("Image$live" "initramfs.img$live"); (( ! uki )) || keep=(linux.efi)
   for f in "${keep[@]}"; do
     [[ -s $dir/$replaced/$f ]] || { log "not keeping $running: no $dir/$replaced/$f"; replaced=''; break; }
   done
@@ -393,7 +397,7 @@ fi
 if [[ -n $replaced ]]; then
   drop_previous
   all_src=("${src[@]}") all_dst=("${dst[@]}") old_src=() old_dst=()
-  for f in "${keep[@]}" release; do old_src+=("$dir/$replaced/$f"); old_dst+=("$previous/$f"); done
+  for f in "${keep[@]}" release; do old_src+=("$dir/$replaced/$f"); old_dst+=("$previous/${f%.next}"); done
   src=("${old_src[@]}" "${src[@]}") dst=("${old_dst[@]}" "${dst[@]}")
   if ! room_for_copies; then
     log "no room to keep $running on the ESP: $shortage"

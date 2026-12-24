@@ -171,6 +171,23 @@ class PreviousKernelTests(lb.Fixture):
         self.assertEqual((self.dir / 'linux-aurora/initramfs.img').read_text(), f'INITRD {NEW}')
         self.assertIn(f'/Aurora Linux (previous kernel {OLD})', self.titles())
 
+    def test_after_a_cut_between_the_two_files_the_next_update_keeps_a_matching_pair(self):
+        self.update()
+        # Power goes when Image is refreshed and initramfs.img is still the old release's.
+        write(self.bin / 'rm', '#!/bin/bash\ncase "$*" in *linux-aurora/initramfs.img) kill -9 $PPID; exit 1;; esac\n'
+              'exec /usr/bin/rm "$@"\n', 0o755)
+        self.assertNotEqual(self.upgrade(OLD, NEW, check=False).returncode, 0)
+        (self.bin / 'rm').unlink()
+        self.assertIn('Image.next', self.conf.read_text())
+        self.assertEqual((self.dir / 'linux-aurora/Image').read_text(), f'IMAGE {NEW}')
+        self.assertEqual((self.dir / 'linux-aurora/initramfs.img').read_text(), f'INITRD {OLD}')
+        self.boot(NEW)
+        self.upgrade(NEW, NEWER)
+        self.assertEqual(self.titles()[1:], [f'/Aurora Linux (previous kernel {NEW})'])
+        self.assertEqual((self.previous / 'Image').read_text(), f'IMAGE {NEW}')
+        self.assertEqual((self.previous / 'initramfs.img').read_text(), f'INITRD {NEW}')
+        self.assertEqual((self.dir / 'linux-aurora/initramfs.img').read_text(), f'INITRD {NEWER}')
+
     def test_clean_fat_with_truncated_image_fails_the_update(self):
         self.update()
         image = self.dir / 'linux-aurora/Image'
