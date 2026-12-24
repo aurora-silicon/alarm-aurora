@@ -21,7 +21,8 @@
 # installed kernels, never the default. 10-aurora-limine-keep.hook runs --keep-modules before pacman removes its
 # modules; they go back to /usr/lib/modules/<release> without the files that mark an installed kernel. Only a
 # kernel that runs is kept, so one that never started cannot take its place. It gives way when the ESP is short.
-# No failure to keep it stops the new kernel. /etc/aurora/no-previous-kernel turns this off;
+# No failure to keep it stops the new kernel. When the new kernel itself cannot be written, the running one stays the
+# default and gets its modules back. /etc/aurora/no-previous-kernel turns this off;
 # --forget-previous removes it (aurora-limine-migrate --undo).
 set -uo pipefail
 clean=1; [[ ${1:-} != --no-clean ]] || clean=0
@@ -119,6 +120,40 @@ case ${1:-} in
     exit 0 ;;
 esac
 
+# The package whose ESP copy is the kernel that runs. Its label goes away before the copy changes, so read it now.
+started=''
+for f in "$dir"/*/release; do
+  k=$(basename "${f%/*}")
+  [[ $k == @previous || $(release_of "$dir/$k") != "$running" ]] || started=$k
+done
+
+# When this run fails before it wrote that package's new kernel, the ESP still starts the running one, and pacman has
+# removed its modules: it would come up without most drivers. Put back the ones set aside before the transaction.
+# WRITING is set once the new files are known good. A run before that, while mkinitcpio still works, decides nothing.
+# DECIDED is set when nothing needs the modules set aside any more.
+declare -A written=() built=()
+writing='' decided=''
+restore_modules() {
+  [[ -n $writing && -n $started && -z ${written[$started]:-} ]] || return 0
+  [[ -f $kept_modules/$running/modules.dep && ! -f $modules/$running/pkgbase && ! -e $modules_cleanup ]] || return 0
+  if install -d "$modules/$running" && cp -aln "$kept_modules/$running/." "$modules/$running/" &&
+     touch "$modules/$running/.aurora-previous"; then
+    log "the new kernel is not on the ESP: this Mac keeps starting $running, and its modules are back"
+    log "make room on $ESP, then run: sudo /usr/lib/aurora/aurora-limine-update"
+    decided=1
+  else
+    log "the new kernel is not on the ESP, and the modules of $running cannot be put back: do not restart yet"
+  fi
+}
+labels=''
+finish() {
+  (( $1 == 0 )) || restore_modules
+  [[ -z $decided ]] || rm -rf "$kept_modules"
+  [[ -z $labels ]] || rm -rf "$labels"
+  rm -f "${built[@]}"
+}
+trap 'finish $?' EXIT
+
 # Stage FILE as TARGET.new, flush it, and rename it over TARGET, unless TARGET already matches.
 put() {
   cmp -s "$1" "$2" && return 0
@@ -214,9 +249,7 @@ if (( clean && uki )) && [[ $phase != pending && -s ${compatible%/*}/chosen/auro
 fi
 
 # Build the UKIs first, off the ESP, so the space check below knows their real size.
-declare -A built=()
 labels=$(mktemp -d) || fail "cannot create a temporary directory; $conf is unchanged"
-trap 'rm -f "${built[@]}"; rm -rf "$labels"' EXIT
 if (( uki )); then
   for k in "${kernels[@]}"; do
     built[$k]=$(mktemp) || fail "cannot build the UKI of $k; $conf is unchanged"
@@ -316,24 +349,22 @@ if [[ -n $replaced ]]; then
   src=("${old_src[@]}" "${src[@]}") dst=("${old_dst[@]}" "${dst[@]}")
   if ! room_for_copies; then
     log "no room to keep $running on the ESP: $shortage"
-    replaced=''
+    replaced='' decided=1
   fi
   src=("${all_src[@]}") dst=("${all_dst[@]}")
   # In a subshell, put() fails for this copy only. The label comes last, so a cut-off copy is never offered.
   if [[ -n $replaced ]] && ! ( install -d "$previous" || exit 1
                                for i in "${!old_src[@]}"; do put "${old_src[$i]}" "${old_dst[$i]}"; done ); then
     log "cannot keep $running on the ESP"
-    replaced=''
+    replaced='' decided=1
     drop_previous
   fi
-  [[ -n $replaced ]] || rm -rf "$kept_modules"
 fi
 # Also after the copy above: FAT clusters take a little more than the sizes the first check adds up.
 if [[ -d $previous ]] && ! room_for_copies; then
   log "no room to keep $(release_of "$previous") on the ESP any longer: $shortage"
   drop_previous
-  replaced=''
-  rm -rf "$kept_modules"
+  replaced='' decided=1
 fi
 
 # Menu: GRUB's timeout and hidden style carry over.
@@ -412,6 +443,7 @@ prune_copies() {
   done
 }
 
+writing=1
 if ! room_for_copies; then
   can_reclaim || fail "$shortage; $conf is unchanged"
   publish_menu
@@ -424,6 +456,7 @@ for i in "${!src[@]}"; do
   # A copy that is about to change is no longer the release its label names, until the new label follows it.
   [[ ${dst[$i]} == */release ]] || cmp -s "${src[$i]}" "${dst[$i]}" || rm -f "${dst[$i]%/*}/release"
   put "${src[$i]}" "${dst[$i]}"
+  [[ ${dst[$i]} == */release ]] || written[$(basename "${dst[$i]%/*}")]=1
 done
 if [[ -n $replaced ]]; then
   # Whatever still stands there (a module built outside the package) stays; the package's files are gone.
@@ -434,7 +467,7 @@ if [[ -n $replaced ]]; then
     log "cannot put the modules of $running back; it leaves the menu"
     drop_previous
   fi
-  rm -rf "$kept_modules"
+  decided=1
 fi
 
 # In pending, copy the trial EFI binary before publishing the menu so a failed write leaves no menu behind.
