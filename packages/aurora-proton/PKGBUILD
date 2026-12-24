@@ -2,7 +2,7 @@
 # DXVK and vkd3d-proton built with Aurora's patches.
 pkgname=aurora-proton
 pkgver=11.9
-pkgrel=16
+pkgrel=18
 pkgdesc='Native ARM64 Proton SVE, audio, win32u Vulkan VR, FEX Wine, DXVK and Borealis vkd3d-proton fixes with verified first-launch GE preparation'
 arch=('aarch64')
 url='https://github.com/GloriousEggroll/proton-ge-custom'
@@ -50,7 +50,7 @@ _steam_native_commit=44e93652cd067c9ba32f9c7c5479eaf88146ebf5
 _steam_native_sha256=b51e41e139c76912426773cbd3f3cf3a32c241556bbc043d9d25b4caa413977a
 # Newer Steam trees lack the GE-Proton11-9 fast-wake patch and verifier.
 # Take only the yield backoff and its tests from this revision.
-_yield_commit=048670c2edc9e220a12d503079c1d89843ef4973
+_yield_commit=2d597774ebbc07173ffeb28d6cefa33bab3654f1
 _yield_archive="aurora-steam-native-$_yield_commit.tar.gz"
 # Apply to the same GE tree for both ntdll binaries. Adaptive spin needs alert-futex.
 _ntdll_patches=(
@@ -179,12 +179,12 @@ sha256sums=(
   '79254e425be89d23505b208568b29373cff22fb8c8cc8abe9b00b19f810fde55'
   '618d130c651d2c556c52e2ac8ef2f7215a50c3203f72cff17764553413ccd797'
   '3427e2a3e073f2ad811a22c44875a33cc73345e7d1cbd63bc1d83b0ea56ba0fb'
-  'e73c400f3d75e56c477e06bfcef758838e168b1548dc108d2f5711331cf9a527'
+  'dd833e093aa93242e7337a20743060218a50a77682e774ee089000723b9c029d'
   'bf17023a1d537ba43f001db3bea578ea6c2912df85050055e2b04411b0520989'
   'aaf3f1026eba09ea96cb951c56d559b4a096745fae8f4e6fd847e4e1c38cccd9'
   '39aa347e6164a272d64951c181152ac12b5f48d9541f4ec94f89162b75656d33'
   "$_steam_native_sha256"
-  '46be386010e2fcde1ab4f4ae03d1d4d016580749a3a38db7b6d82460d1f33740'
+  'a69e4805bcf57c121af73530542b49698e956891587f3f93819164c3444d84b8'
   '028424e4934f2ed8567319939e79d0a87e529ac7c504501b8b406f98598bdadd'
   '5f46762b50f9012ce9b047cbb6e87adc5c0ec3d061736f92089fddee86b0671a'
   'e62af3ae847d3dd4b4cf87ee70a3180bd527594c9f18c20f7434224a2ab20139'
