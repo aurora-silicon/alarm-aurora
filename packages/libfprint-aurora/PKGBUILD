@@ -1,6 +1,6 @@
 pkgname=libfprint-aurora
 pkgver=1.94.100
-pkgrel=12
+pkgrel=13
 pkgdesc='Fingerprint reader library with the Aurora SEP driver'
 arch=('aarch64')
 groups=('aurora-platform-apple-silicon')
@@ -12,7 +12,7 @@ depends=('glib2' 'libgusb' 'libgudev' 'nss' 'openssl' 'pixman' 'systemd-libs')
 makedepends=('meson' 'ninja' 'glib2-devel' 'gobject-introspection' 'gtk-doc' 'systemd')
 checkdepends=('cairo' 'python-cairo' 'python-gobject' 'umockdev')
 _commit=80a4b5ec612892c5c056c48dddaa561452cf37ec
-source=("libfprint-$_commit.tar.gz::https://gitlab.freedesktop.org/api/v4/projects/libfprint%2Flibfprint/repository/archive.tar.gz?sha=80a4b5ec612892c5c056c48dddaa561452cf37ec"
+source=("libfprint-$_commit.tar.gz::https://github.com/aurora-silicon/alarm-aurora/releases/download/source-cache/libfprint-aurora-$_commit.tar.gz"
   '0002-aurora-report-unusable-captures-as-retries.patch'
   '0003-hide-lid-covered-readers-while-the-lid-is-closed.patch'
   '0004-aurora-refuse-unbound-enrollment.patch'
@@ -30,7 +30,7 @@ source=("libfprint-$_commit.tar.gz::https://gitlab.freedesktop.org/api/v4/projec
   'fprintd-lid-switch.conf'
   'libfprint-1.94.100-apple-sep.patch'
 )
-sha256sums=('32edbc02a1eb008cb7a0e3e581fe95dada564dd8bc52d547750c5b4939d29411'
+sha256sums=('94ff7f3689d14da28389a4d9cad5fb523065bbed3e6c8e3694522fde1316e780'
             'a443f40186cdcbd4131986d611a4f3dd78fc706c5567693645a6235a391c4702'
             '255c8ba4e1ba315dac806f8106ddc292d5550d3af691afcae6ecd1ca0ef5d612'
             '0689363f94305387250878c0d89b06b0b7977f9d0abdc9a1424a28a05bb3611f'
@@ -49,7 +49,7 @@ sha256sums=('32edbc02a1eb008cb7a0e3e581fe95dada564dd8bc52d547750c5b4939d29411'
             '55aef4a2019568a13aea48064ed83858a7ce4902636f8e85e46877ce9d8ef172')
 
 prepare() {
-  cd "libfprint-$_commit"
+  cd "libfprint-$_commit-$_commit"
   patch -Np1 -i "$srcdir/libfprint-1.94.100-apple-sep.patch"
   patch -Np1 -i "$srcdir/0002-aurora-report-unusable-captures-as-retries.patch"
   patch -Np1 -i "$srcdir/0003-hide-lid-covered-readers-while-the-lid-is-closed.patch"
@@ -66,14 +66,14 @@ prepare() {
 }
 
 build() {
-  export CFLAGS="$CFLAGS -I$srcdir/libfprint-$_commit/aurora-uapi"
-  arch-meson "libfprint-$_commit" build -Ddrivers=all
+  export CFLAGS="$CFLAGS -I$srcdir/libfprint-$_commit-$_commit/aurora-uapi"
+  arch-meson "libfprint-$_commit-$_commit" build -Ddrivers=all
   meson compile -C build
 }
 
 check() {
-  python "$srcdir/test_interface.py" "$srcdir/libfprint-$_commit/libfprint/drivers/aurora/aurora.c" "$srcdir/apple-sep.h"
-  python "$srcdir/test_lockout_reason.py" "$srcdir/libfprint-$_commit/libfprint/drivers/aurora/aurora.c"
+  python "$srcdir/test_interface.py" "$srcdir/libfprint-$_commit-$_commit/libfprint/drivers/aurora/aurora.c" "$srcdir/apple-sep.h"
+  python "$srcdir/test_lockout_reason.py" "$srcdir/libfprint-$_commit-$_commit/libfprint/drivers/aurora/aurora.c"
   meson test -C build --print-errorlogs
 }
 
