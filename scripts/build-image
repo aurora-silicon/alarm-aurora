@@ -109,6 +109,16 @@ import edgelib
 p=Path(sys.argv[2])
 p.write_text(edgelib.add_sections(p.read_text(), sys.argv[3], sys.argv[4] or None))
 PY
+# TEST BRANCH: the draft's own packages, ahead of the published snapshot. They
+# are this repository's build artifacts, checked by the workflow, in a folder on
+# the chroot's /run that never reaches the image.
+[[ -d $root/out/draft-packages ]]
+install -d -m 0755 "$mountroot/run/aurora-draft"
+cp "$root"/out/draft-packages/*.pkg.tar.zst "$mountroot/run/aurora-draft/"
+chroot "$mountroot" bash -euo pipefail -c 'cd /run/aurora-draft && repo-add aurora-draft.db.tar.gz ./*.pkg.tar.zst'
+cp "$mountroot/etc/pacman.conf" "$mountroot/run/pacman.conf.without-draft"
+sed -i '0,/^\[aurora\]$/s//[aurora-draft]\nSigLevel = Optional TrustAll\nServer = file:\/\/\/run\/aurora-draft\n\n[aurora]/' "$mountroot/etc/pacman.conf"
+grep -A2 -F '[aurora-draft]' "$mountroot/etc/pacman.conf"
 packages=(base sudo bash python btrfs-progs dosfstools cryptsetup networkmanager-aurora bluez bluez-utils wireless-regdb linux-firmware
   asahi-alarm-keyring aurora-keyring linux-aurora aurora-userpages aurora-boot aurora-firstboot aurora-sep libfprint-aurora aurora-firmware aura uboot-aurora
   avd-fw libva-v4l2-request-avd upower-aurora mesa-aurora vulkan-aurora mesa-aurora-fex-guest aurora-flatpak-gl aurora-system-fixes aurora-logos
@@ -320,6 +330,16 @@ LC_ALL=C chroot "$mountroot" update-m1n1 /boot/efi/m1n1/boot.bin
 monitor_free=false
 if [[ -e $mountroot/usr/share/aura/monitor-free ]]; then monitor_free=true; fi
 # Initial assembly is pinned; subsequent installed-system updates use the signed rolling feed.
+chroot "$mountroot" pacman -Q linux-aurora aurora-firstboot
+for package in "$mountroot"/run/aurora-draft/*.pkg.tar.zst; do
+  read -r name version < <(chroot "$mountroot" pacman -Qp "/run/aurora-draft/${package##*/}")
+  if installed=$(chroot "$mountroot" pacman -Q "$name" 2>/dev/null); then
+    [[ $installed == "$name $version" ]] || { echo "$installed installed, draft has $version" >&2; exit 1; }
+  fi
+done
+# The installed system knows only the published repository.
+cp "$mountroot/run/pacman.conf.without-draft" "$mountroot/etc/pacman.conf"
+rm -f "$mountroot/var/lib/pacman/sync"/aurora-draft.*
 python3 - "$root/scripts" "$mountroot/etc/pacman.conf" "$tag" "$edge_tag" "$channel" <<'PY'
 from pathlib import Path
 import sys
