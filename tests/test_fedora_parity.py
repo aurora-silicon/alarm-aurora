@@ -201,6 +201,18 @@ EOF
         self.assertIn('install -Dm644 90-aurora-user-shutdown-timeouts.conf '
                       '"$pkgdir/usr/lib/systemd/user.conf.d/90-aurora-shutdown-timeouts.conf"', recipe)
 
+    def test_zram_swap_as_on_fedora(self):
+        directory = ROOT / 'packages' / 'aurora-system-fixes'
+        conf = (directory / 'zram-generator.conf').read_text()
+        self.assertEqual([line for line in conf.splitlines() if line and not line.startswith('#')],
+                         ['[zram0]', 'zram-size = min(ram, 8192)'])
+        recipe = (directory / 'PKGBUILD').read_text()
+        self.assertRegex(recipe, r"(?m)^depends=\([^)]*'zram-generator'")
+        # Not a zram-generator.conf.d drop-in: that would override the user's
+        # /etc/systemd/zram-generator.conf.
+        self.assertIn('install -Dm644 zram-generator.conf "$pkgdir/usr/lib/systemd/zram-generator.conf"', recipe)
+        self.assertNotIn('$pkgdir/usr/lib/systemd/zram-generator.conf.d', recipe)
+
     def test_oomd_protects_compositor_from_app_slice_memory_hogs(self):
         # Match Fedora's oomd thresholds (80%/20s) without MemoryHigh=, protect
         # session.slice via MemoryMin/MemoryLow, enable systemd-oomd, and sort
