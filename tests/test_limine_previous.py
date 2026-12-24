@@ -153,9 +153,85 @@ class PreviousKernelTests(lb.Fixture):
     def small_esp(self, free):
         write(self.bin / 'df', f'#!/bin/sh\necho Avail\necho {free}\n', 0o755)
 
-    def test_a_full_esp_gives_up_the_previous_kernel_not_the_new_one(self):
+    def test_a_failed_initramfs_rename_leaves_a_matching_pair_on_the_menu(self):
         self.update()
-        # Room for one staged file and its margin, not for the kept copy beside it.
+        self.update('--keep-modules')
+        self.remove(OLD)
+        self.install(NEW)
+        write(self.bin / 'mv', '#!/bin/bash\ncase "${!#}" in */linux-aurora/initramfs.img) exit 1;; esac\n'
+              'exec /usr/bin/mv "$@"\n', 0o755)
+        self.assertNotEqual(self.update(check=False).returncode, 0)
+        prefix = 'boot():/Aurora/limine/'
+        files = [self.dir / line.split(prefix)[1] for line in self.conf.read_text().splitlines() if prefix in line]
+        self.assertEqual([f.read_text() for f in files[:2]], [f'IMAGE {NEW}', f'INITRD {NEW}'])
+        self.assertEqual([f.read_text() for f in files[2:]], [f'IMAGE {OLD}', f'INITRD {OLD}'])
+        (self.bin / 'mv').unlink()
+        self.update()
+        self.assertNotIn('.next', self.conf.read_text())
+        self.assertEqual((self.dir / 'linux-aurora/initramfs.img').read_text(), f'INITRD {NEW}')
+        self.assertIn(f'/Aurora Linux (previous kernel {OLD})', self.titles())
+
+    def test_after_a_cut_between_the_two_files_the_next_update_keeps_a_matching_pair(self):
+        self.update()
+        # Power goes when Image is refreshed and initramfs.img is still the old release's.
+        write(self.bin / 'rm', '#!/bin/bash\ncase "$*" in *linux-aurora/initramfs.img) kill -9 $PPID; exit 1;; esac\n'
+              'exec /usr/bin/rm "$@"\n', 0o755)
+        self.assertNotEqual(self.upgrade(OLD, NEW, check=False).returncode, 0)
+        (self.bin / 'rm').unlink()
+        self.assertIn('Image.next', self.conf.read_text())
+        self.assertEqual((self.dir / 'linux-aurora/Image').read_text(), f'IMAGE {NEW}')
+        self.assertEqual((self.dir / 'linux-aurora/initramfs.img').read_text(), f'INITRD {OLD}')
+        self.boot(NEW)
+        self.upgrade(NEW, NEWER)
+        self.assertEqual(self.titles()[1:], [f'/Aurora Linux (previous kernel {NEW})'])
+        self.assertEqual((self.previous / 'Image').read_text(), f'IMAGE {NEW}')
+        self.assertEqual((self.previous / 'initramfs.img').read_text(), f'INITRD {NEW}')
+        self.assertEqual((self.dir / 'linux-aurora/initramfs.img').read_text(), f'INITRD {NEWER}')
+
+    def test_clean_fat_with_truncated_image_fails_the_update(self):
+        self.update()
+        image = self.dir / 'linux-aurora/Image'
+        write(self.bin / 'fsck.vfat', f'#!/bin/sh\nprintf short > "{image}"\nexit 0\n', 0o755)
+        result = self.upgrade(OLD, NEW, check=False)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('changed after the FAT check', result.stderr)
+        write(self.bin / 'fsck.vfat', '#!/bin/sh\nexit 0\n', 0o755)
+        self.update()
+        self.assertEqual(image.read_text(), f'IMAGE {NEW}')
+
+    def test_pair_fits_without_fallback_and_running_modules_stay(self):
+        self.update()
+        self.update('--keep-modules')
+        self.remove(OLD)
+        self.install(NEW)
+        self.small_esp(4194304 + 512)
+        # Make the outgoing image too large for an additional fallback.
+        write(self.dir / 'linux-aurora/Image', b'o' * 1024)
+        self.assertIn('no room to keep', self.update().stdout)
+        self.assertFalse(self.previous.exists())
+        self.assertEqual((self.modules / OLD / 'kernel/wifi.ko').read_text(), f'KO {OLD}')
+        self.assertEqual((self.dir / 'linux-aurora/Image').read_text(), f'IMAGE {NEW}')
+        self.boot(NEW)
+        self.update()
+        self.assertFalse((self.modules / OLD).exists())
+
+    def test_retry_can_reclaim_inactive_copies_before_checking_space(self):
+        self.update()
+        write(self.bin / 'mv', '#!/bin/bash\ncase "${!#}" in */linux-aurora/Image) exit 1;; esac\n'
+              'exec /usr/bin/mv "$@"\n', 0o755)
+        self.assertNotEqual(self.upgrade(OLD, NEW, check=False).returncode, 0)
+        self.assertIn('initramfs.img.next', self.conf.read_text())
+        self.assertEqual((self.dir / 'linux-aurora/initramfs.img').read_text(), f'INITRD {OLD}')
+        (self.bin / 'mv').unlink()
+        write(self.bin / 'df', f'#!/bin/sh\necho Avail\n[ -e "{self.dir}/linux-aurora/initramfs.img" ] && echo 4096 || echo 99999999\n', 0o755)
+        self.update()
+        self.assertNotIn('.next', self.conf.read_text())
+        self.assertEqual((self.dir / 'linux-aurora/initramfs.img').read_text(), f'INITRD {NEW}')
+        self.assertIn(f'/Aurora Linux (previous kernel {OLD})', self.titles())
+
+    def test_a_full_esp_refuses_to_split_the_live_kernel_and_initramfs(self):
+        self.update()
+        # Room for one staged file and its margin, not for both halves of the incoming pair.
         big = 6 * 1024 * 1024
         for f in ('vmlinuz-linux-aurora', 'initramfs-linux-aurora.img'):
             write(self.root / 'boot' / f, b'o' * big)
@@ -167,12 +243,14 @@ class PreviousKernelTests(lb.Fixture):
         for f in ('vmlinuz-linux-aurora', 'initramfs-linux-aurora.img'):
             write(self.root / 'boot' / f, b'n' * big)
         self.small_esp(big + 4194304 + 4096)
-        result = self.update()
-        self.assertIn('no room', result.stdout)
+        result = self.update(check=False)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('needs', result.stderr)
         self.assertEqual(self.titles(), ['/Aurora Linux (linux-aurora)'])
-        self.assertEqual((self.dir / 'linux-aurora/Image').read_bytes(), b'n' * big)
+        self.assertEqual((self.dir / 'linux-aurora/Image').read_bytes(), b'o' * big)
+        self.assertEqual((self.dir / 'linux-aurora/initramfs.img').read_bytes(), b'o' * big)
         self.assertFalse(self.previous.exists())
-        self.assertFalse((self.modules / OLD).exists())
+        self.assertTrue((self.modules / OLD / "modules.dep").exists())
 
     def test_room_lost_to_fat_clusters_gives_up_the_previous_kernel(self):
         self.update()
@@ -186,6 +264,9 @@ class PreviousKernelTests(lb.Fixture):
         self.assertEqual((self.dir / 'linux-aurora/Image').read_text(), f'IMAGE {NEW}')
         self.assertEqual(self.titles(), ['/Aurora Linux (linux-aurora)'])
         self.assertFalse(self.previous.exists())
+        self.assertTrue((self.modules / OLD / 'kernel/wifi.ko').exists())
+        self.boot(NEW)
+        self.update()
         self.assertFalse((self.modules / OLD).exists())
         self.assertFalse(self.kept.exists())
 
@@ -232,7 +313,7 @@ class PreviousKernelTests(lb.Fixture):
         self.update('--keep-modules')
         self.remove(OLD)
         self.install(NEW)
-        write(self.bin / 'install', '#!/bin/sh\ncase "$*" in *linux-aurora/Image.new) exit 1;; esac\n'
+        write(self.bin / 'install', '#!/bin/sh\ncase "$*" in *linux-aurora/Image.next.new) exit 1;; esac\n'
               'exec /usr/bin/install "$@"\n', 0o755)
         self.assertNotEqual(self.update(check=False).returncode, 0)
         self.assertEqual((self.dir / 'linux-aurora/Image').read_text(), f'IMAGE {OLD}')
@@ -270,6 +351,9 @@ class PreviousKernelTests(lb.Fixture):
         self.assertIn(f'cannot keep {OLD}', result.stdout)
         self.assertEqual(len(self.titles()), 1)
         self.assertFalse(self.previous.exists())
+        self.assertTrue((self.modules / OLD / 'kernel/wifi.ko').exists())
+        self.boot(NEW)
+        self.update()
         self.assertFalse((self.modules / OLD).exists())
 
     def test_modules_that_cannot_go_back_do_not_stop_the_new_kernel(self):
