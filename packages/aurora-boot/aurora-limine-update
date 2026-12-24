@@ -148,7 +148,9 @@ restore_modules() {
 labels=''
 finish() {
   (( $1 == 0 )) || restore_modules
-  [[ -z $decided ]] || rm -rf "$kept_modules"
+  if [[ -n $decided || ( -e $modules/$running/.aurora-previous && -e $modules/$running/modules.dep ) ]]; then
+    rm -rf "$kept_modules"
+  fi
   [[ -z $labels ]] || rm -rf "$labels"
   rm -f "${built[@]}"
 }
@@ -157,7 +159,9 @@ trap 'finish $?' EXIT
 # Stage FILE as TARGET.new, flush it, and rename it over TARGET, unless TARGET already matches.
 put() {
   cmp -s "$1" "$2" && return 0
-  install -m0644 "$1" "$2.new" && sync "$2.new" && mv -f "$2.new" "$2" || { rm -f "$2.new"; fail "cannot write $2"; }
+  # On VFAT a file flush alone can leave allocated clusters without their
+  # directory entry after a reset. Persist the removable .new name as well.
+  install -m0644 "$1" "$2.new" && sync -f "$2.new" && mv -f "$2.new" "$2" || { rm -f "$2.new"; fail "cannot write $2"; }
 }
 
 # Whether aura gives this Mac a CTXR exec window: a monitor-free aura on the chips bootchain.py's
@@ -259,13 +263,40 @@ fi
 
 # A run that was cut off, by a power loss for example, leaves the file it was staging. On a small ESP that is enough
 # to fail the space check below at every later update.
-rm -f "$dir"/*/{Image,initramfs.img,linux.efi,release}.new "$conf.new" || fail "cannot remove unfinished copies in $dir"
+rm -f "$dir"/*/{Image,initramfs.img,linux.efi,release,Image.next,initramfs.img.next}.new "$conf.new" || fail "cannot remove unfinished copies in $dir"
 
 # The copies to write, in order: SRC[i] goes to DST[i].
+# A menu can name the kernel and initramfs separately. Never change
+# both live files in place. Stage the pair together, point a single menu
+# at it, then refresh the standard names while they are off the menu.
+# After an interruption the menu is the authority on which pair is live.
+declare -A staged=()
 src=() dst=()
 for k in "${kernels[@]}"; do
   if (( ! uki_only )); then
-    src+=("$boot/vmlinuz-$k" "$boot/initramfs-$k.img"); dst+=("$dir/$k/Image" "$dir/$k/initramfs.img")
+    image=$dir/$k/Image
+    initrd=$dir/$k/initramfs.img
+    [[ -s $boot/vmlinuz-$k && -s $boot/initramfs-$k.img ]] || fail "empty kernel or initramfs for $k; $conf is unchanged"
+    if [[ -f $conf ]]; then
+      if grep -Fxq "  path: boot():/Aurora/limine/$k/Image.next" "$conf"; then
+        # Recover after switching to .next. Only reclaim inactive copies
+        # when our menu still points at the entire incoming pair.
+        if [[ $(head -n 1 "$conf") == "$HEADER" ]] &&
+           grep -Fxq "  module_path: boot():/Aurora/limine/$k/initramfs.img.next" "$conf" &&
+           ! grep -Fxq -e "  path: boot():/Aurora/limine/$k/Image" -e "  module_path: boot():/Aurora/limine/$k/initramfs.img" "$conf" &&
+           cmp -s "$boot/vmlinuz-$k" "$image.next" && cmp -s "$boot/initramfs-$k.img" "$initrd.next"; then
+          sync -f "$ESP" || fail "cannot flush the active menu on $ESP"
+          cmp -s "$boot/vmlinuz-$k" "$image" || rm -f "$image" || fail "cannot retire $image"
+          cmp -s "$boot/initramfs-$k.img" "$initrd" || rm -f "$initrd" || fail "cannot retire $initrd"
+        fi
+      elif grep -Fxq "  path: boot():/Aurora/limine/$k/Image" "$conf" &&
+           ! cmp -s "$boot/vmlinuz-$k" "$image" && ! cmp -s "$boot/initramfs-$k.img" "$initrd"; then
+        staged[$k]=.next
+        image+=.next
+        initrd+=.next
+      fi
+    fi
+    src+=("$boot/vmlinuz-$k" "$boot/initramfs-$k.img"); dst+=("$image" "$initrd")
   fi
   (( uki )) && { src+=("${built[$k]}"); dst+=("$dir/$k/linux.efi"); }
   if [[ ! -e $keep_off ]]; then
@@ -346,6 +377,19 @@ if [[ -n $replaced ]]; then
     [[ -s $dir/$replaced/$f ]] || { log "not keeping $running: no $dir/$replaced/$f"; replaced=''; break; }
   done
 fi
+# Until the menu changes, the running kernel still needs its drivers.
+# Leave them in place for this boot even if the fallback copy fails.
+if [[ -n $replaced ]]; then
+  # Whatever still stands there (a module built outside the package) stays; the package's files are gone.
+  if install -d "$modules/$running" && cp -aln "$kept_modules/$running/." "$modules/$running/" &&
+     touch "$modules/$running/.aurora-previous"; then
+    log "restored the modules of $running"
+  else
+    log "cannot put the modules of $running back; it leaves the menu"
+    replaced=''
+  fi
+  decided=1
+fi
 if [[ -n $replaced ]]; then
   drop_previous
   all_src=("${src[@]}") all_dst=("${dst[@]}") old_src=() old_dst=()
@@ -391,8 +435,8 @@ publish_menu() {
     fi
     if (( ! uki_only )); then
       for k in "${kernels[@]}"; do
-        printf '\n/%s (%s)\n  protocol: linux\n  path: boot():/Aurora/limine/%s/Image\n' "$name" "$k" "$k"
-        printf '  module_path: boot():/Aurora/limine/%s/initramfs.img\n  cmdline: %s\n' "$k" "$cmdline"
+        printf '\n/%s (%s)\n  protocol: linux\n  path: boot():/Aurora/limine/%s/Image%s\n' "$name" "$k" "$k" "${staged[$k]:-}"
+        printf '  module_path: boot():/Aurora/limine/%s/initramfs.img%s\n  cmdline: %s\n' "$k" "${staged[$k]:-}" "$cmdline"
       done
     fi
     if previous_ok; then
@@ -442,7 +486,7 @@ prune_copies() {
     [[ $k != @previous ]] || continue
     # FAT ignores case. Keep installed kernels even during an initramfs rebuild.
     [[ -z ${installed[${k,,}]+x} ]] || continue
-    rm -f "$d/Image" "$d/initramfs.img" "$d/linux.efi" "$d/release" || fail "cannot prune $k"
+    rm -f "$d/Image" "$d/initramfs.img" "$d/Image.next" "$d/initramfs.img.next" "$d/linux.efi" "$d/release" || fail "cannot prune $k"
     rmdir --ignore-fail-on-non-empty "$d" || fail "cannot remove $d"
   done
 }
@@ -457,29 +501,37 @@ fi
 
 for k in "${kernels[@]}"; do install -d "$dir/$k"; done
 for i in "${!src[@]}"; do
+  if [[ ${dst[$i]} == *.next ]]; then
+    put "${src[$i]}" "${dst[$i]}"
+    continue
+  fi
   # A copy that is about to change is no longer the release its label names, until the new label follows it.
   [[ ${dst[$i]} == */release ]] || cmp -s "${src[$i]}" "${dst[$i]}" || rm -f "${dst[$i]%/*}/release"
   put "${src[$i]}" "${dst[$i]}"
   [[ ${dst[$i]} == */release ]] || written[$(basename "${dst[$i]%/*}")]=1
 done
-if [[ -n $replaced ]]; then
-  # Whatever still stands there (a module built outside the package) stays; the package's files are gone.
-  if install -d "$modules/$running" && cp -aln "$kept_modules/$running/." "$modules/$running/" &&
-     touch "$modules/$running/.aurora-previous"; then
-    log "kept $running as the previous kernel"
-  else
-    log "cannot put the modules of $running back; it leaves the menu"
-    drop_previous
-  fi
-  decided=1
-fi
-
 # In pending, copy the trial EFI binary before publishing the menu so a failed write leaves no menu behind.
 if [[ $phase == pending ]]; then
   install -d "$ESP/EFI/limine" && put "$limine_efi" "$ESP/EFI/limine/BOOTAA64.EFI" || fail "cannot write $ESP/EFI/limine/BOOTAA64.EFI"
 fi
 
+sync -f "$ESP" || fail "cannot flush kernel files on $ESP"
 publish_menu
+if (( ${#staged[@]} )); then
+  for k in "${!staged[@]}"; do
+    for f in Image initramfs.img; do
+      # Reclaim space one file at a time. The menu uses neither of these names.
+      rm -f "$dir/$k/$f" || fail "cannot retire $dir/$k/$f"
+      put "$dir/$k/$f.next" "$dir/$k/$f"
+    done
+  done
+  sync -f "$ESP" || fail "cannot flush kernel files on $ESP"
+  staged=()
+  publish_menu
+fi
+for k in "${kernels[@]}"; do
+  rm -f "$dir/$k/Image.next" "$dir/$k/initramfs.img.next"
+done
 
 # In switched/native, refresh U-Boot's slot after the menu: in switched, the menu's GRUB entry already names the saved GRUB.
 if [[ $phase == switched || $phase == native ]]; then
@@ -498,6 +550,18 @@ if (( clean )) && mountpoint -q "$ESP"; then
   if umount "$ESP"; then
     fsck.vfat -a "$dev" >/dev/null 2>&1 || true
     mount "$ESP" || fail "cannot mount $ESP again"
+    # A clean FAT can still contain a file truncated during repair.
+    for k in "${kernels[@]}"; do
+      if (( ! uki_only )); then
+        cmp -s "$boot/vmlinuz-$k" "$dir/$k/Image" &&
+          cmp -s "$boot/initramfs-$k.img" "$dir/$k/initramfs.img" ||
+          fail "$k changed after the FAT check. Run aurora-limine-update again before restarting"
+      fi
+      if (( uki )); then
+        cmp -s "${built[$k]}" "$dir/$k/linux.efi" ||
+          fail "$k UKI changed after the FAT check. Run aurora-limine-update again before restarting"
+      fi
+    done
   else
     log "cannot unmount $ESP to clear the FAT dirty bit; it is cleared at the next boot"
   fi
