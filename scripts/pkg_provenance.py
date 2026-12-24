@@ -22,7 +22,7 @@ NAMESPACE_ARM64_LABEL = 'namespace-profile-linux-arm64-8x16'
 # The kernel and Mesa use the 32-vCPU size when Ubicloud is switched off. The 8-vCPU
 # label stays valid for those built before that.
 NAMESPACE_KERNEL_LABEL = 'nscloud-ubuntu-24.04-arm64-32x64'
-NAMESPACE_LARGE_PACKAGES = frozenset({'linux-aurora', 'mesa-aurora'})
+NAMESPACE_LARGE_PACKAGES = frozenset({'chromium', 'linux-aurora', 'mesa-aurora'})
 NAMESPACE_AMD64_LABEL = 'namespace-profile-linux-amd64-build'
 NAMESPACE_AMD64_PACKAGES = frozenset({'mesa-aurora-fex-guest', 'aurora-flatpak-gl-x86_64'})
 # Ubicloud registers one just-in-time runner per job in the repository's

@@ -44,3 +44,24 @@ manual `packages.yml` run names it. `.github/workflows/track-firefox.yml`
 imports ALARM's newest recipe every two hours, builds it on a proposal branch
 and merges it once the build passed (`TRACK_FIREFOX=false` /
 `AUTO_MERGE_FIREFOX=false` turn that off).
+
+## Chromium
+
+Arch Linux ARM's stock `extra/chromium` PKGBUILD compiles aarch64 with
+`use_vaapi=false` and `use_v4l2_codec=true`. Shipped without flags it falls
+back to software decode (0 AVD interrupts); forcing Chromium's native
+`V4L2VideoDecoder` drops frames on H.264/AV1 and hangs/resets AVD firmware on
+HEVC.
+
+`packages/chromium` imports ALARM's `extra/chromium` recipe via
+`scripts/import-alarm-chromium.py` with `use_vaapi=true` and
+`use_v4l2_codec=false` (keeping `use_av1_hw_decoder=true` and clearing Arch's
+Google API key), marked `# aurora-builder: heavy` (manual dispatch on
+30/32-core arm64 runners). `aurora-system-fixes` ships
+`/etc/chromium-flags.conf` (read by `chromium-launcher` before
+`~/.config/chromium-flags.conf`) setting
+`--enable-features=AcceleratedVideoEncoder,AcceleratedVideoDecodeLinuxGL,ChromeOSHWVBREncoding,VaapiIgnoreDriverChecks`
+so VA-API hardware encode and Vulkan/WebGPU VA-API decode work out of the box.
+Until ALARM flips `use_vaapi=true` on aarch64, Flathub `org.chromium.Chromium`
+(via `aurora-flatpak-gl`) also decodes H.264, HEVC, VP9, AV1, 4K and 4K HDR10
+on AVD without an Aurora Chromium build.
