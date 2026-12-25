@@ -463,6 +463,12 @@ class ProtonSources(unittest.TestCase):
         verify = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(verify)
         self.assertCountEqual(dlls, [name + '.dll' for name in verify.DXVK_DLLS])
+        dxvk_patches = subprocess.check_output(['bash', '-c', 'source "$1"; echo "${_dxvk_patches[*]}"',
+                                                'fixture', str(recipe)], text=True).split()
+        ge_dxvk_patches = subprocess.check_output(['bash', '-c', 'source "$1"; echo "${_ge_dxvk_patches[*]}"',
+                                                   'fixture', str(recipe)], text=True).split()
+        self.assertEqual(dxvk_patches, [])
+        self.assertEqual(len(ge_dxvk_patches), 7)
 
     def test_recipe_matches_all_pinned_sources_host_fex_and_local_digests(self):
         pins = json.loads((ROOT / 'sources.json').read_text())

@@ -2,8 +2,8 @@
 # DXVK and vkd3d-proton built with Aurora's patches.
 pkgname=aurora-proton
 pkgver=11.9
-pkgrel=21
-pkgdesc='Native ARM64 Proton SVE, audio, win32u Vulkan VR, FEX Wine, DXVK and Borealis vkd3d-proton fixes with verified first-launch GE preparation'
+pkgrel=22
+pkgdesc='Native ARM64 Proton SVE, audio, win32u Vulkan VR, FEX Wine, Borealis DXVK and vkd3d-proton fixes with verified first-launch GE preparation'
 arch=('aarch64')
 url='https://github.com/GloriousEggroll/proton-ge-custom'
 # Shipped: Wine's ntdll.so, ntdll.dll, winepulse.so, win32u.so and patches (LGPL-2.1-or-later), Aurora FEX Wine
@@ -78,30 +78,28 @@ _vkd3d_patches=()
 _ge_vkd3d_patches=(
   0001-vkd3d-bound-present-waits-during-swapchain-drain.patch
 )
-# GE-Proton11-9's DXVK gitlink and Windows build dependencies. Its dxbc-spirv
-# shares the SPIRV-Headers archive already pinned for vkd3d-proton.
-_dxvk_commit=71ec7b5be6c517db39bcca4d38f38a63f6ddbc56
+# DXVK from Aurora's fork (aurora-silicon/dxvk), carrying Aurora's Borealis
+# optimizations (#1/#2/#4/#5/#6) and GE's Wine-Wayland/HDR fixes (#8). Its
+# dxbc-spirv shares the SPIRV-Headers archive already pinned for vkd3d-proton.
+_dxvk_commit=33b1a491a3cb92a8b807963060e232511c04cd5f
 _dxvk_bundled=(
   'Vulkan-Headers KhronosGroup/Vulkan-Headers 6802bb4733b63ed5efd3adb308a6c885ef180ea1 include/vulkan'
   'SPIRV-Headers KhronosGroup/SPIRV-Headers 04f10f650d514df88b76d25e83db360142c7b174 include/spirv'
-  'libdisplay-info doitsujin/libdisplay-info 275e6459c7ab1ddd4b125f28d0440716e4888078 subprojects/libdisplay-info'
-  'dxbc-spirv doitsujin/dxbc-spirv ecb8308fe03fcad695a6ebdacbef6e7f61e77484 subprojects/dxbc-spirv'
+  'libdisplay-info doitsujin/libdisplay-info e31831929007a7b46c4150a43597a2ba73d0db76 subprojects/libdisplay-info'
+  'dxbc-spirv doitsujin/dxbc-spirv 2ecf5bc90a18faf8ed54d2e54f5bb973fdfc445f subprojects/dxbc-spirv'
   'SPIRV-Headers KhronosGroup/SPIRV-Headers c8ad050fcb29e42a2f57d9f59e97488f465c436d subprojects/dxbc-spirv/submodules/spirv_headers'
 )
-# In patches/protonprep-valve-staging.sh order.
+# Remaining GE patches in patches/protonprep-valve-staging.sh order.
 _ge_dxvk_patches=(
   layered-overlay-dxvk.patch
-  dxvk-preserve-swapchain-on-acquire-backpressure.patch
   dxgi-defer-initial-fullscreen-for-probe-swapchains.patch
   dxgi-follow-d3d12-fullscreen-client-resizes.patch
   dxgi-keep-fullscreen-on-focus-loss.patch
   black-desert-keep-fullscreen-on-focus-loss.patch
   assassins-creed-keep-fullscreen-on-focus-loss.patch
-  dxgi-respect-output-hdr-state.patch
-  dxgi-auto-detect-hdr.patch
   starcraft2-disable-constant-buffer-streaming.patch
 )
-_dxvk_patches=(event-query-routing storage-oom)
+_dxvk_patches=()
 _dxvk_dlls=(d3d8.dll d3d9.dll d3d10core.dll d3d11.dll dxgi.dll)
 source=(
   "GE-Proton11-9-aarch64.tar.gz::https://github.com/GloriousEggroll/proton-ge-custom/releases/download/GE-Proton11-9/GE-Proton11-9-aarch64.tar.gz"
@@ -142,7 +140,7 @@ for _b in "${_vkd3d_bundled[@]}"; do
   _vkd3d_inputs+=("$_n-$_c.tar.gz")
 done
 _dxvk_inputs=("dxvk-$_dxvk_commit.tar.gz")
-source+=("dxvk-$_dxvk_commit.tar.gz::https://codeload.github.com/doitsujin/dxvk/tar.gz/$_dxvk_commit")
+source+=("dxvk-$_dxvk_commit.tar.gz::https://codeload.github.com/aurora-silicon/dxvk/tar.gz/$_dxvk_commit")
 for _b in "${_dxvk_bundled[@]}"; do
   read -r _n _r _c _p <<<"$_b"
   [[ " ${source[*]} " == *" $_n-$_c.tar.gz::"* ]] && continue
@@ -174,7 +172,7 @@ sha256sums=(
   '056083dfaab71503ec084654f3f2d2ece9925976517542874e1784215926d9b1'
   '618d130c651d2c556c52e2ac8ef2f7215a50c3203f72cff17764553413ccd797'
   '3427e2a3e073f2ad811a22c44875a33cc73345e7d1cbd63bc1d83b0ea56ba0fb'
-  '10ccd99ccab77740ca6288cd54dcd8e577b36961a056a584c1ad640daf7daaf8'
+  'f72bc628d5947d735d25d736585066a3b39b5089a831df0093fe6c2f2d50da7c'
   'bf17023a1d537ba43f001db3bea578ea6c2912df85050055e2b04411b0520989'
   'aaf3f1026eba09ea96cb951c56d559b4a096745fae8f4e6fd847e4e1c38cccd9'
   'd4135692aa3cc3be9ed4cce9a898c600c5f451d2b875f4b6883b26fafb6307d8'
@@ -185,11 +183,11 @@ sha256sums=(
   '310e2629c52ec63e37dcb01588283a685b639d4c01522bc91b282fd3b737c581'
   'e18c95c4784b32e447dccc3d61d731c26103ceb8850ba5911eb8f5b1b56178a4'
   '5b6f38b430f1c68c7395c570053403da14eb4cecc7fcb4040e7a5248c2f63874'
-  '0fda31a927fbb52679c20051ff20b4c2d73c20ffa823e23408acf81c394e0059'
+  '2a02d3e06e132bd557f25018f5a5d07e0e81ff8f73608c5866a4a9ccb8b2c179'
   '9044fbb356160e43201dc2094acb44c8a906722a63a35f48fc0f051579db9bb6'
   '1b220e3eec1714f0451b0e3652979bd280edf10893f617837b88e6359a804ded'
-  'c83c3e600f90a3ac98932e9259de62ad8ad3a65dd5efb1d2abcb1e4d1c8f494a'
-  'a0a4f5f6d20abe8e76f15b97631315160b050930c0a04865684c6ebc51c3d20c'
+  'b5ce21249c1efe5ae16fa8500dc8f62e46c36f8b4b2ac971eeb8ddb0153ce141'
+  'dd9a0f1500139aceda7fa2703a95baacf5923860cad843efb6b7a3a9b7008e43'
 )
 noextract=(
   'GE-Proton11-9-aarch64.tar.gz'
@@ -467,6 +465,7 @@ manifest = {
     "wine_commit": "981e2f0b9007fd70a6e0ed6119cb18f4164e26f9",
     "staging_commit": "6cc805ea57132eeaf44764e9213823c9b8d0d300",
     "fex_commit": fex_commit,
+    "dxvk_repository": "https://github.com/aurora-silicon/dxvk",
     "dxvk_commit": os.environ["DXVK_COMMIT"],
     "ge_dxvk_patches": {
         "repository": "https://github.com/GloriousEggroll/proton-ge-custom",
