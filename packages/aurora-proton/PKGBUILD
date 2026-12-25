@@ -2,7 +2,7 @@
 # DXVK and vkd3d-proton built with Aurora's patches.
 pkgname=aurora-proton
 pkgver=11.9
-pkgrel=20
+pkgrel=21
 pkgdesc='Native ARM64 Proton SVE, audio, win32u Vulkan VR, FEX Wine, DXVK and Borealis vkd3d-proton fixes with verified first-launch GE preparation'
 arch=('aarch64')
 url='https://github.com/GloriousEggroll/proton-ge-custom'
@@ -22,8 +22,8 @@ _commit=01bfbf67b35418fdd705f2be09e0bfb43eece24b
 _geversion=11-9
 _wine_commit=981e2f0b9007fd70a6e0ed6119cb18f4164e26f9
 _staging_commit=6cc805ea57132eeaf44764e9213823c9b8d0d300
-_fex_commit=7f2380347e364e917024f9427f2a742335cde9e4
-_fex_sha256=adabed2a923d8a2d326d11288f5bb1c61ebf4865958322816d60b38e29274129
+_fex_commit=22fc93e530a5b4c20f91c6f161d86f03a0d909d3
+_fex_sha256=061ca98a3ef8b7d9c4a3cc55943459d8792633130d2d09b1eaa05725494fe87c
 _llvm_mingw_ver=20261117
 _llvm_mingw_archive="llvm-mingw-${_llvm_mingw_ver}-ucrt-ubuntu-22.04-aarch64.tar.xz"
 _revision=Aurora-Proton${_geversion}-${pkgrel}.alarm
@@ -44,13 +44,13 @@ _fex_bundled=(
 # fixes (#13). GE's own vkd3d-proton patches (patches/vkd3d-proton/ in the GE source
 # archive above) go on top, as GE applies them. Built ARM64X with the llvm-mingw
 # above; its d3d12.dll and d3d12core.dll replace GE's at first-launch preparation.
-_vkd3d_commit=e5e9d0392d2154729e47f3cfbc88ad47f1239986
+_vkd3d_commit=1c37226c5e398b26e186b6573ff8445b7e73bde5
 _steam_native_commit=44e93652cd067c9ba32f9c7c5479eaf88146ebf5
 _steam_native_sha256=b51e41e139c76912426773cbd3f3cf3a32c241556bbc043d9d25b4caa413977a
 # Newer Steam trees lack the GE-Proton11-9 fast-wake patch and verifier.
 # Take the yield backoff, win32u message-poll yield (#81), and unaligned image
 # section sharing (#82) patches and tests from this revision.
-_yield_commit=b76ced0e1b3624fc2124f8a300a9a59f04b9bd9b
+_yield_commit=eba36db5d8d1f7ed43a13aa0566f912fe7b5fd4a
 _yield_archive="aurora-steam-native-$_yield_commit.tar.gz"
 # Apply to the same GE tree for ntdll, win32u, and wineserver. Adaptive spin needs alert-futex.
 _ntdll_patches=(
@@ -174,12 +174,12 @@ sha256sums=(
   '056083dfaab71503ec084654f3f2d2ece9925976517542874e1784215926d9b1'
   '618d130c651d2c556c52e2ac8ef2f7215a50c3203f72cff17764553413ccd797'
   '3427e2a3e073f2ad811a22c44875a33cc73345e7d1cbd63bc1d83b0ea56ba0fb'
-  '7116828d4ef457e749be0f714afc64a5a17139b8ca73cdea1658d18d3740b2df'
+  '10ccd99ccab77740ca6288cd54dcd8e577b36961a056a584c1ad640daf7daaf8'
   'bf17023a1d537ba43f001db3bea578ea6c2912df85050055e2b04411b0520989'
   'aaf3f1026eba09ea96cb951c56d559b4a096745fae8f4e6fd847e4e1c38cccd9'
-  '07d07285b5fd1cb89fd908d1c38588911318c63b29b76b82a851c20f83213628'
+  'd4135692aa3cc3be9ed4cce9a898c600c5f451d2b875f4b6883b26fafb6307d8'
   "$_steam_native_sha256"
-  'a41bced96072a7cacedd469a2113cff257a1c2d58cc93cc1c4532b3d9d8e0d35'
+  'dbde6c407536e8bb29f78ae3e37b407128083c2d7b64921770319e29af77638c'
   '028424e4934f2ed8567319939e79d0a87e529ac7c504501b8b406f98598bdadd'
   '94886d30708cfcd1dfd3704543a5364712d44e28d7dffccf0eaa9c1b7727a10f'
   '310e2629c52ec63e37dcb01588283a685b639d4c01522bc91b282fd3b737c581'
