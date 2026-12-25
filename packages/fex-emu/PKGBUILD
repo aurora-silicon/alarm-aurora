@@ -2,14 +2,14 @@
 # fork's submodules are pinned at its gitlinks (sources.json extra_sources).
 pkgbase=fex-emu
 pkgname=(fex-emu fex-emu-steam)
-pkgver=2610.r202612251720.d3b32e2eb2f
+pkgver=2610.r202612252051.0b43167b598
 pkgrel=1
 pkgdesc='Fast usermode x86 and x86-64 emulator for ARM64 (Aurora build)'
 arch=('aarch64')
 url='https://github.com/aurora-silicon/fex'
 license=('MIT' 'Apache-2.0' 'BSL-1.0' 'BSD-3-Clause' 'GPL-2.0-only')
-_commit=d3b32e2eb2f8e104ae3b9f28aa1ca752b801f3f0
-_sha256=b48757d8795a553dd9c03935538c08d032101b25d8a4f3ee1feebafcd240d968
+_commit=0b43167b5989f7d3c4fa72b9f5224153f280ce29
+_sha256=f454787b498034f0796e598ce946a5e1e8936e80818a855e62d27e32e0f47926
 _describe=FEX-${pkgver%%.r*}-aurora-g${_commit::7}
 makedepends=('cmake' 'ninja' 'clang' 'lld' 'llvm' 'openssl' 'patchelf' 'python' 'python-setuptools' 'python-packaging'
              'fmt' 'xxhash' 'catch2' 'libepoxy' 'sdl2-compat' 'qt6-declarative' 'pkgconf'
