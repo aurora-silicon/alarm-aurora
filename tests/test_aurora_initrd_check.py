@@ -135,9 +135,8 @@ class AuroraInitrdCheckTests(unittest.TestCase):
         self.assertNotEqual(res.returncode, 0)
         self.assertIn("missing dockchannel-hid", res.stderr)
 
-    def test_sig_key_mismatch_against_vmlinuz_fails(self):
-        self._write_initrd(self.nvme_good, self.kbd_good)
-        # Provide a fake modinfo that returns a sig_key absent from vmlinuz.
+    def _signed_env(self):
+        """A fake modinfo that returns a sig_key."""
         fake_bin = self.base / "bin"
         fake_bin.mkdir()
         modinfo = fake_bin / "modinfo"
@@ -147,9 +146,26 @@ class AuroraInitrdCheckTests(unittest.TestCase):
             "if [ \"$2\" = vermagic ]; then echo '7.3.0-11-aurora SMP preempt mod_unload aarch64'; fi\n"
         )
         modinfo.chmod(0o755)
-        res = self._run(env_override={"PATH": f"{fake_bin}:{os.environ.get('PATH', '')}"})
+        return {"PATH": f"{fake_bin}:{os.environ.get('PATH', '')}"}
+
+    def test_sig_key_mismatch_against_vmlinuz_fails(self):
+        self._write_initrd(self.nvme_good, self.kbd_good)
+        res = self._run(env_override=self._signed_env())  # the key is absent from vmlinuz
         self.assertNotEqual(res.returncode, 0)
         self.assertIn("sig_key", res.stderr)
+
+    def test_uki_sig_key_is_looked_for_in_its_kernel_only(self):
+        env = self._signed_env()
+        key = bytes.fromhex("11223344556677889900" * 2)
+        self._write_initrd(self.nvme_good, self.kbd_good)
+        initrd = self.initrd.read_bytes()
+        self.vmlinuz = self.initrd
+        for kernel, message in (({".linux": b"KERNEL" + key}, ""), ({".linux": b"KERNEL"}, "sig_key"), ({}, "no .linux section")):
+            with self.subTest(message):
+                self.initrd.write_bytes(_make_uki({".uname": self.kver.encode(), ".osrel": key, **kernel, ".initrd": initrd}))
+                res = self._run(env_override=env)
+                self.assertEqual(res.returncode, 1 if message else 0, res.stderr)
+                self.assertIn(message, res.stderr)
 
     def _write_uki(self, release, nvme):
         self._write_initrd(nvme, self.kbd_good)
@@ -170,9 +186,16 @@ class AuroraInitrdCheckTests(unittest.TestCase):
                 self.assertIn(message, res.stderr)
 
     def test_cut_off_uki_fails(self):
-        self._write_uki(self.kver, self.nvme_good)
-        self.initrd.write_bytes(self.initrd.read_bytes()[:-600])
-        self.assertEqual(self._run().returncode, 1)
+        for release in (self.kver, "7.3.0-10-aurora"):
+            self._write_uki(release, self.nvme_good)
+            whole = self.initrd.read_bytes()
+            # In the header, before .uname, inside it, before .initrd, inside it.
+            for size in (0x46, 0x70, 0xD0, 0xD0 + 8, 0xD0 + 512, len(whole) - 1):
+                with self.subTest(release=release, size=size):
+                    self.initrd.write_bytes(whole[:size])
+                    res = self._run()
+                    self.assertEqual(res.returncode, 1, res.stderr)
+                    self.assertIn("cut off", res.stderr)
 
     def test_uki_of_the_replaced_kernel_is_named_and_not_rebuilt(self):
         self._write_uki("7.3.0-10-aurora", self.nvme_old)

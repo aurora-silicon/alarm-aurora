@@ -69,9 +69,10 @@ def _decompress_bytes(data: bytes, name: str = "") -> bytes:
 
 
 def _uki_section(data: bytes, wanted: bytes) -> bytes | None:
-    """A section of a PE image, or None if there is none."""
+    """A section of a PE image, or None if there is none. ValueError if the image is cut off."""
     if data[:2] != b"MZ":
         return None
+    found, end = None, 0
     try:
         pe = struct.unpack_from("<I", data, 0x3C)[0]
         if data[pe : pe + 4] != b"PE\0\0":
@@ -79,17 +80,24 @@ def _uki_section(data: bytes, wanted: bytes) -> bytes | None:
         count, optional = struct.unpack_from("<H12xH", data, pe + 6)
         for i in range(count):
             name, size, _, raw_size, start = struct.unpack_from("<8s4I", data, pe + 24 + optional + 40 * i)
+            end = max(end, start + raw_size)
             if name.rstrip(b"\0") == wanted:
-                return data[start : start + min(size, raw_size)]
-    except struct.error:
-        pass
-    return None
+                found = data[start : start + min(size or raw_size, raw_size)]
+    except struct.error as exc:
+        raise ValueError("cut off") from exc
+    if found is not None and end > len(data):
+        raise ValueError("cut off")
+    return found
 
 
 def _read_part(path: Path, section: bytes) -> bytes:
     data = path.read_bytes()
     part = _uki_section(data, section)
-    return data if part is None else part
+    if part is not None:
+        return part
+    if _uki_section(data, b".uname") is not None:
+        raise ValueError(f"no {section.decode()} section")
+    return data
 
 
 def _decompress_kernel(vmlinuz: Path) -> bytes:
@@ -281,8 +289,12 @@ def main(argv: list[str] | None = None) -> int:
     args = ap.parse_args(argv)
 
     if args.initrd.is_file():
-        held = _uki_section(args.initrd.read_bytes(), b".uname")
-        if held is not None and (release := held.strip(b"\0\n").decode("utf-8", "replace")) != args.kver:
+        try:
+            held = _uki_section(args.initrd.read_bytes(), b".uname") or b""
+        except ValueError:
+            held = b""  # check_pair reports it
+        release = held.strip(b"\0\n").decode("utf-8", "replace")
+        if release and release != args.kver:
             # The new one was not written. The old one still starts; a rebuild here would fail the same way.
             print(f"aurora-initrd-check: {args.initrd} still holds {release}, not {args.kver}", file=sys.stderr)
             return 0
