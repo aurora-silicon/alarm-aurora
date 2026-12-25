@@ -19,3 +19,4 @@ tar -xf "$archive"
 patch() { command patch --batch --fuzz=0 "$@"; }
 prepare
 grep -q '^void DrmTest::testPresentationRepair()' autotests/drm/mockDrmTest.cpp
+grep -q '^void OutputChangesTest::testDefaultAutoBrightness()' autotests/integration/outputchanges_test.cpp
