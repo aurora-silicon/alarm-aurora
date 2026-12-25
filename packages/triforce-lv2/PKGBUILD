@@ -1,19 +1,43 @@
 pkgname=triforce-lv2
 pkgver=0.3.2
-pkgrel=1
+pkgrel=2
 pkgdesc='Microphone-array beamformer used by Apple Silicon audio profiles'
 arch=('aarch64')
 license=('GPL-2.0-or-later')
 url='https://github.com/chadmed/triforce'
 _commit=c5e9cacb88e6d2bae476e5c2394ce022793c6d5c
+# wmidi 3.1.0, which triforce locks, was released without a license file. Its
+# repository gained this text later.
+_wmidi_license=5c71cff5b127b7343e7aadb3c02c8880b4d2c389
 makedepends=('rust' 'cargo' 'make')
 depends=('glibc' 'gcc-libs')
-source=("triforce-$_commit.tar.gz::https://codeload.github.com/chadmed/triforce/tar.gz/$_commit")
-sha256sums=('03c7ffbb2873d779394c02d5eaeeabc334b23e549ced85af1d90e1fa74652eeb')
+source=("triforce-$_commit.tar.gz::https://codeload.github.com/chadmed/triforce/tar.gz/$_commit"
+        "wmidi-LICENSE-$_wmidi_license::https://raw.githubusercontent.com/RustAudio/wmidi/$_wmidi_license/LICENSE")
+sha256sums=('03c7ffbb2873d779394c02d5eaeeabc334b23e549ced85af1d90e1fa74652eeb'
+            '30fefc3a7d6a0041541858293bcbea2dde4caa4c0a5802f996a7f7e8c0085652')
+prepare() {
+  cd "triforce-$_commit"
+  # Only package() reads this copy of the locked crates, for their license texts.
+  cargo vendor --locked --versioned-dirs "$srcdir/crates" >/dev/null
+  cp "$srcdir/wmidi-LICENSE-$_wmidi_license" "$srcdir/crates/wmidi-3.1.0/LICENSE"
+  # The file in nalgebra-macros only names nalgebra's: "../LICENSE".
+  cp "$srcdir/crates/nalgebra-0.33.2/LICENSE" "$srcdir/crates/nalgebra-macros-0.2.2/LICENSE"
+}
 build() { cd "triforce-$_commit"; cargo build --locked --release; }
 check() { cd "triforce-$_commit"; cargo test --locked; }
 package() {
   cd "triforce-$_commit"
   make install DESTDIR="$pkgdir" LIBDIR=/usr/lib
   install -Dm644 LICENCE.txt "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+  # The license texts of every crate compiled into the plugin, derive macros
+  # included. A crate without one stops the build; a file of 500 bytes or less
+  # only points to a text elsewhere and does not count.
+  local crates crate texts
+  crates=$(cargo tree --frozen --edges normal --prefix none --format '{p}')
+  for crate in $(awk '$1 != "triforce-lv2" { print $1 "-" substr($2, 2) }' <<< "$crates" | sort -u); do
+    mapfile -t texts < <(find "$srcdir/crates/$crate" -maxdepth 1 -type f -size +500c \
+      -iregex '.*/\(licen[cs]e\|copying\|copyright\|notice\|unlicense\)[^/]*')
+    (( ${#texts[@]} )) || { echo "No license text for $crate" >&2; return 1; }
+    install -Dm644 -t "$pkgdir/usr/share/licenses/$pkgname/$crate" "${texts[@]}"
+  done
 }
