@@ -258,10 +258,10 @@
   },
   "fex-emu": {
     "repository": "https://github.com/aurora-silicon/fex",
-    "commit": "490e05937947d6fc933edbbbb76d519e86f9c755",
-    "source_url": "https://codeload.github.com/aurora-silicon/fex/tar.gz/490e05937947d6fc933edbbbb76d519e86f9c755",
-    "archive_root": "fex-490e05937947d6fc933edbbbb76d519e86f9c755",
-    "sha256": "b08f0eab0ba4f5a58564939c969f187f7a4c0a13793ed4b47691de9d15add448",
+    "commit": "d3b32e2eb2f8e104ae3b9f28aa1ca752b801f3f0",
+    "source_url": "https://codeload.github.com/aurora-silicon/fex/tar.gz/d3b32e2eb2f8e104ae3b9f28aa1ca752b801f3f0",
+    "archive_root": "fex-d3b32e2eb2f8e104ae3b9f28aa1ca752b801f3f0",
+    "sha256": "b48757d8795a553dd9c03935538c08d032101b25d8a4f3ee1feebafcd240d968",
     "version": "2610",
     "extra_sources": {
       "cpp-optparse": {
@@ -427,7 +427,7 @@
   "aurora-proton": {
     "repository": "https://github.com/GloriousEggroll/proton-ge-custom",
     "commit": "01bfbf67b35418fdd705f2be09e0bfb43eece24b",
-    "fex_commit": "490e05937947d6fc933edbbbb76d519e86f9c755",
+    "fex_commit": "d3b32e2eb2f8e104ae3b9f28aa1ca752b801f3f0",
     "version": "11.9",
     "upstream_version": "11-9",
     "source_url": "https://github.com/GloriousEggroll/proton-ge-custom/releases/download/GE-Proton11-9/GE-Proton11-9-aarch64.tar.gz",
@@ -477,10 +477,10 @@
         "sha256": "6d9442ead9ace3b3e4c3389bfef69f93f873305e0705e6cc60978ac895320872"
       },
       "vkd3d-proton": {
-        "source_url": "https://codeload.github.com/aurora-silicon/vkd3d-proton/tar.gz/b24492091c811f228d8eef76b702a23df027f12a",
-        "archive_file": "vkd3d-proton-b24492091c811f228d8eef76b702a23df027f12a.tar.gz",
-        "sha256": "5afb5bc4a96d3a9d793fd566cae4548b67e337dc6d9b012611ea5627088ca4db",
-        "commit": "b24492091c811f228d8eef76b702a23df027f12a"
+        "source_url": "https://codeload.github.com/aurora-silicon/vkd3d-proton/tar.gz/5de423474aa66cea099385d19b66506b3ae6600d",
+        "archive_file": "vkd3d-proton-5de423474aa66cea099385d19b66506b3ae6600d.tar.gz",
+        "sha256": "a0cf36e6f1d01b73e515202c414fca2fb70cab81a5cf8734ded7b8cac7c2da3d",
+        "commit": "5de423474aa66cea099385d19b66506b3ae6600d"
       },
       "vkd3d-spirv-headers": {
         "source_url": "https://codeload.github.com/KhronosGroup/SPIRV-Headers/tar.gz/f88a2d766840fc825af1fc065977953ba1fa4a91",
@@ -551,10 +551,11 @@
     },
     "redistribute_source": false,
     "corresponding_source": {
-      "archive_file": "aurora-proton-11.9-23-source.tar",
-      "source_url": "https://github.com/aurora-silicon/alarm-aurora/releases/download/source-cache/aurora-proton-11.9-23-source.tar",
-      "sha256": "56c77b8377ac4cec021e5ca23b520bd297f55c67687032aa5f1b0c000fd96dd5"
-    }
+      "archive_file": "aurora-proton-11.9-24-source.tar",
+      "source_url": "https://github.com/aurora-silicon/alarm-aurora/releases/download/source-cache/aurora-proton-11.9-24-source.tar",
+      "sha256": "1a6a2c569d019891238070fbb07059242af92c0060776ff83f87dbb50978ae0d"
+    },
+    "vkd3d_commit": "5de423474aa66cea099385d19b66506b3ae6600d"
   },
   "nvidia-open-aurora-dkms": {
     "repository": "https://github.com/NVIDIA/open-gpu-kernel-modules",
