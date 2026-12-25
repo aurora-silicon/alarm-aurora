@@ -113,16 +113,28 @@ packages=(base sudo bash python btrfs-progs dosfstools cryptsetup networkmanager
   asahi-alarm-keyring aurora-keyring linux-aurora aurora-userpages aurora-boot aurora-firstboot aurora-sep libfprint-aurora aurora-firmware aura uboot-aurora
   avd-fw libva-v4l2-request-avd upower-aurora mesa-aurora vulkan-aurora mesa-aurora-fex-guest aurora-flatpak-gl aurora-system-fixes aurora-logos
   aurora-audio alsa-utils-aurora alsa-ucm-conf-aurora aurora-bless aurora-nvram aurora-btsync aurora-wifisync aurora-panel-nits aurora-camera-denoise aurora-kbd-light aurora-wifi-firmware lzfse aurora-fido aurora-sep-sk aurora-sep-luks tiny-dfr pipewire-pulse pipewire-alsa openssh bolt)
-# Desktops carry GameMode with Aurora's settings (aurora-gamemode: the P cores
-# where a Mac has four or more, schedutil kept) and the Center Stage face-framing
-# plugin (aurora-camera-denoise-framing, matching Fedora/Debian/NixOS desktops;
-# pacman never auto-installs optdepends, and minimal stays lean); Aurora's
-# `steam` starts every game under GameMode.
+# Desktops install the distribution's own set of apps plus Aurora's hardware
+# pieces, among them the Center Stage face-framing plugin
+# (aurora-camera-denoise-framing: pacman never auto-installs optdepends, and
+# minimal stays lean). GameMode comes with Aurora's `steam`, which needs it.
+# gnome_apps is Arch's `gnome` group by name: the group target would ask for the
+# stock gnome-shell, gnome-control-center and gnome-settings-daemon, which
+# Aurora's builds replace, and Arch Linux ARM's group still lists five packages
+# Arch dropped (gnome-books, gnome-boxes, gnome-getting-started-docs,
+# gnome-themes-standard, vino). epiphany stays out: GNOME's defaults would open
+# links in it instead of in Firefox.
+gnome_apps=(baobab decibels gdm gnome-backgrounds gnome-calculator gnome-calendar gnome-characters
+  gnome-clocks gnome-color-manager gnome-connections gnome-console gnome-contacts gnome-disk-utility gnome-font-viewer
+  gnome-keyring gnome-logs gnome-maps gnome-menus gnome-music gnome-remote-desktop gnome-session gnome-software
+  gnome-system-monitor gnome-text-editor gnome-tour gnome-user-docs gnome-user-share gnome-weather grilo-plugins
+  gst-thumbnailers gvfs gvfs-afc gvfs-dnssd gvfs-goa gvfs-gphoto2 gvfs-mtp gvfs-nfs gvfs-onedrive gvfs-smb gvfs-wsdd
+  loupe malcontent nautilus orca papers rygel showtime simple-scan snapshot sushi tecla xdg-desktop-portal-gnome
+  xdg-user-dirs-gtk yelp)
 case $profile in
-  arch-kde) packages+=(kwin-aurora iio-sensor-proxy-aurora plasma-meta plasma-workspace-wallpapers kinfocenter plasma-login-manager konsole dolphin plasma-nm firefox xdg-desktop-portal-kde plasma-setup plymouth plymouth-theme-aurora gamemode aurora-gamemode aurora-camera-denoise-framing);;
+  arch-kde) packages+=(kwin-aurora iio-sensor-proxy-aurora plasma-meta plasma-workspace-wallpapers kinfocenter plasma-login-manager konsole dolphin plasma-nm firefox xdg-desktop-portal-kde plasma-setup kdialog plymouth plymouth-theme-aurora aurora-camera-denoise-framing);;
   # Nautilus media properties use GStreamer. Firefox pulls in FFmpeg, but
   # pacman does not install the plugin that exposes its H.264 decoder.
-  arch-gnome) packages+=(mutter-aurora gnome-settings-daemon-aurora iio-sensor-proxy-aurora gnome-shell-aurora aurora-gnome-topbar gnome-extensions-app gdm gnome-control-center-aurora fwupd nautilus gnome-terminal gnome-keyring gvfs firefox gst-libav xdg-desktop-portal-gnome gnome-initial-setup gnome-backgrounds plymouth plymouth-theme-aurora gamemode aurora-gamemode aurora-camera-denoise-framing);;
+  arch-gnome) packages+=("${gnome_apps[@]}" mutter-aurora gnome-settings-daemon-aurora iio-sensor-proxy-aurora gnome-shell-aurora aurora-gnome-topbar gnome-extensions-app gnome-control-center-aurora fwupd firefox gst-libav gnome-initial-setup zenity plymouth plymouth-theme-aurora aurora-camera-denoise-framing);;
 esac
 # GitHub release downloads sometimes stall, so only downloads are tried
 # again (finished packages stay cached). The package set is resolved once
@@ -165,7 +177,7 @@ until chroot "$mountroot" pacman -Suw --noconfirm --needed "${packages[@]}"; do
 done
 chroot "$mountroot" pacman -Su --noconfirm --needed "${packages[@]}"
 # A fresh Arch root generates no locale, so sessions ran in the C locale and
-# gnome-terminal refused to start. Generate a UTF-8 default; first-boot
+# GNOME's terminal refused to start. Generate a UTF-8 default; first-boot
 # setup may change the language afterwards.
 sed -i 's/^#\(en_US\.UTF-8 UTF-8\)/\1/' "$mountroot/etc/locale.gen"
 grep -q '^en_US\.UTF-8 UTF-8' "$mountroot/etc/locale.gen"
@@ -178,6 +190,12 @@ fi
 [[ ! -e $mountroot/etc/mkinitcpio.d/linux-aarch64.preset ]]
 chroot "$mountroot" pacman -Q linux-aurora aurora-userpages avd-fw libva-v4l2-request-avd upower-aurora openssh
 chroot "$mountroot" pacman -Q alsa-utils-aurora aurora-system-fixes aurora-flatpak-gl mesa-aurora-fex-guest
+# The boot chain must be the pinned one: a snapshot that does not carry the
+# pinned U-Boot or kernel yet installs the older package without a word.
+# An Edge image's kernel comes from its overlay (edge-image-proof.py checks it).
+pin_args=()
+[[ $channel != edge ]] || pin_args=(--edge)
+python3 "$root/scripts/check-boot-pins.py" --root "$mountroot" "${pin_args[@]}"
 # The camera filter is on for every user; its install script applies the
 # package's user preset.
 [[ -L $mountroot/etc/systemd/user/pipewire.service.wants/aurora-camera-denoise.service ]]
@@ -209,6 +227,9 @@ chroot "$mountroot" userdel -r alarm
 chroot "$mountroot" usermod -L root
 rm -f "$mountroot/etc/ssh/"ssh_host_* "$mountroot/var/lib/systemd/random-seed"
 printf 'uninitialized\n' > "$mountroot/etc/machine-id"
+# The key that brltty makes when it is installed goes too:
+# aurora-install-keys makes it on each Mac at its first boot.
+rm -f "$mountroot/etc/brlapi.key"
 # An install's first boot applies every preset (enable-only, as Arch builds
 # systemd). Apply them here, so the image already has what they enable.
 chroot "$mountroot" systemctl preset-all --preset-mode=enable-only
@@ -300,6 +321,8 @@ mkdir -p "$mountroot/boot/efi/m1n1"
 # In the C locale t6040-j616s-tether.dtb sorts before t6040-j616s.dtb, and aura
 # boots the last tree of a board, so the board's main tree has to come last.
 LC_ALL=C chroot "$mountroot" update-m1n1 /boot/efi/m1n1/boot.bin
+# Stage 2 carries the pinned U-Boot commit (its banner's -g<commit>).
+python3 "$root/scripts/check-boot-pins.py" --boot-bin "$mountroot/boot/efi/m1n1/boot.bin"
 # The image gets boot-ctxr.bin only with an aura that has no monitor, the rule
 # update-m1n1 follows on an installed Mac. Look for the marker while the root is mounted.
 monitor_free=false
@@ -362,10 +385,17 @@ fi
 if $monitor_free; then
   python3 "$root/scripts/prepare-ctxr-stage2.py" "$root/out/$profile-installer/esp/m1n1"
 fi
+# The installer's ESP, as shipped, carries the pinned U-Boot.
+python3 "$root/scripts/check-boot-pins.py" --boot-bin "$root/out/$profile-installer/esp/m1n1/boot.bin"
 # Check the boot configuration and file sizes on the final installer ESP.
 python3 "$root/scripts/check-basics.py" --profile "${profile#arch-}" --esp "$root/out/$profile-installer/esp" \
   --boot-image "$root/out/$profile-installer/boot.img" --boot-uuid "$boot_uuid" --efi-uuid "$efi_uuid" \
   --root-uuid "$root_uuid"
+# The finalizer removes pacman's own keyring last, so private keys are looked
+# for in the root filesystem as the installer writes it.
+mount -o ro,loop,subvol=root "$root/out/$profile-installer/root.img" "$mountroot"
+python3 "$root/scripts/check-basics.py" --profile "${profile#arch-}" --keys-root "$mountroot"
+umount "$mountroot"
 if [[ -n $edge_tag ]]; then
   cp "$root/out/$profile-edge-image-proof.json" "$root/out/$profile-installer/edge-image-proof.json"
 fi

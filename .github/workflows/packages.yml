@@ -30,11 +30,19 @@ jobs:
       packages: ${{ steps.plan.outputs.packages }}
       kernel: ${{ steps.plan.outputs.kernel }}
       touchid: ${{ steps.plan.outputs.touchid }}
+      reuse-source: ${{ steps.reuse-source.outputs.source }}
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
           fetch-depth: 0
           persist-credentials: false
+      - name: Find the merged pull request's build
+        id: reuse-source
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/reuse-pr-build.py --find >> "$GITHUB_OUTPUT"
       - id: plan
         run: |
           python3 - <<'PY' >> "$GITHUB_OUTPUT"
@@ -189,6 +197,8 @@ jobs:
   build:
     needs: metadata
     if: needs.metadata.outputs.packages != '[]'
+    # Firefox needs 24 GB of swap to link, and Namespace machines refuse swapon:
+    # it always builds on GitHub's machine.
     runs-on: >-
       ${{ (matrix.package == 'mesa-aurora-fex-guest' || matrix.package == 'aurora-flatpak-gl-x86_64') &&
           ((vars.AURORA_NAMESPACE_CI == 'on' && github.repository == 'aurora-silicon/alarm-aurora' &&
@@ -198,12 +208,13 @@ jobs:
           (vars.AURORA_UBICLOUD_ARM64 == 'on' && github.repository == 'aurora-silicon/alarm-aurora' &&
            ((github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')) ||
             (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.type == 'User' && github.actor != 'dependabot[bot]')) &&
-           (matrix.package == 'mesa-aurora' && 'ubicloud-standard-30-arm' || 'ubicloud-standard-16-arm')) ||
+           (matrix.package == 'mesa-aurora' && 'ubicloud-standard-30-arm' || matrix.package == 'kwin-aurora' && 'ubicloud-standard-16-arm')) ||
           (vars.AURORA_NAMESPACE_CI == 'on' && vars.AURORA_NAMESPACE_ALARM_ARM64 == 'on' &&
+           matrix.package != 'firefox' &&
            github.repository == 'aurora-silicon/alarm-aurora' &&
            ((github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')) ||
             (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.type == 'User' && github.actor != 'dependabot[bot]')) &&
-           'namespace-profile-linux-arm64-8x16' || 'ubuntu-24.04-arm') }}
+           (matrix.package == 'mesa-aurora' && 'nscloud-ubuntu-24.04-arm64-32x64' || 'namespace-profile-linux-arm64-8x16') || 'ubuntu-24.04-arm') }}
     timeout-minutes: 360
     permissions:
       contents: read
@@ -218,18 +229,34 @@ jobs:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
           persist-credentials: false
+      # The pull request built this package from the tree that is now main: take
+      # those files over instead of compiling them again. Anything in doubt builds.
+      - name: Reuse the pull request's build
+        id: reuse
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        timeout-minutes: 10
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PACKAGE: ${{ matrix.package }}
+          REUSE_SOURCE: ${{ needs.metadata.outputs.reuse-source }}
+        run: |
+          set -euo pipefail
+          python3 scripts/reuse-pr-build.py --package "$PACKAGE" > reuse.txt 2> >(tee build.log >&2)
+          cat reuse.txt >> "$GITHUB_OUTPUT"
       - name: Reuse the signed ALARM root archive
-        if: matrix.package != 'mesa-aurora-fex-guest'
+        if: steps.reuse.outputs.reused != 'true' && matrix.package != 'mesa-aurora-fex-guest'
         uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: cache/base
           key: alarm-base-v1-${{ hashFiles('images/base.json', 'keys/archlinuxarm-build-system.asc') }}
-      # Compiler cache for the two long C/C++ builds. The key changes only when
+      # Compiler cache for the long C/C++ builds. The key changes only when
       # the recipe (and so the source pin) or the build root changes; PRs and
       # main restore the newest entry, and only main saves.
+      # reuse-pr-build.py has the same list: main always builds these itself.
       - name: Restore compiler cache
         id: ccache
-        if: matrix.package == 'linux-aurora' || matrix.package == 'mesa-aurora'
+        if: contains(fromJSON('["kwin-aurora","linux-aurora","mesa-aurora"]'), matrix.package)
         uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: cache/ccache
@@ -237,7 +264,7 @@ jobs:
           restore-keys: |
             alarm-ccache-v1-${{ matrix.package }}-${{ runner.arch }}-
       - name: Prepare build capacity for Firefox
-        if: matrix.package == 'firefox'
+        if: steps.reuse.outputs.reused != 'true' && matrix.package == 'firefox'
         run: |
           sudo rm -rf /usr/local/lib/android /opt/ghc /usr/share/dotnet /usr/local/share/boost /opt/hostedtoolcache /usr/local/.ghcup || true
           docker system prune -af || true
@@ -246,7 +273,7 @@ jobs:
           free -g
           df -h "$GITHUB_WORKSPACE"
       - name: Build package in signed ALARM root filesystem
-        if: matrix.package != 'mesa-aurora-fex-guest' && matrix.package != 'aurora-flatpak-gl' && matrix.package != 'aurora-flatpak-gl-x86_64'
+        if: steps.reuse.outputs.reused != 'true' && matrix.package != 'mesa-aurora-fex-guest' && matrix.package != 'aurora-flatpak-gl' && matrix.package != 'aurora-flatpak-gl-x86_64'
         run: |
           set -euo pipefail
           jobs="$(nproc)"
@@ -256,17 +283,23 @@ jobs:
           case '${{ matrix.package }}' in
             linux-aurora) ccache_size=5G ;;
             mesa-aurora) ccache_size=2G ;;
+            # The kernel recipe and Meson call ccache themselves. KWin gets
+            # Arch's links to it first in PATH, which ci-build-package passes on.
+            kwin-aurora)
+              ccache_size=1G
+              ccache_args=(-e PATH=/usr/lib/ccache/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin)
+              ;;
           esac
           if [[ -n $ccache_size ]]; then
             mkdir -p cache/ccache
-            ccache_args=(
+            ccache_args+=(
               -e CCACHE_DIR=/src/cache/ccache
               -e CCACHE_MAXSIZE="$ccache_size"
               -e CCACHE_COMPRESSION=true
               -e CCACHE_COMPRESSIONLEVEL=6
               -e CCACHE_COMPILERCHECK=content
               -e CCACHE_NOHASHDIR=true
-              -e "CCACHE_SLOPPINESS=time_macros,include_file_mtime,include_file_ctime,random_seed"
+              -e "CCACHE_SLOPPINESS=time_macros,file_macro,locale,pch_defines,include_file_ctime,include_file_mtime,random_seed"
             )
           fi
           docker run --rm --privileged \
@@ -296,32 +329,50 @@ jobs:
                 chroot out/container /bin/bash /src/scripts/test-gnome-settings-daemon-upgrade /tmp/package-build
               fi
             ' build '${{ matrix.package }}' 2>&1 | tee build.log
+      # aurora-silicon/mesa builds the extension once for every distribution.
+      # Without a verified payload the package builds it from source.
+      - name: Fetch the shared Flatpak GL build
+        if: steps.reuse.outputs.reused != 'true' && matrix.package == 'aurora-flatpak-gl'
+        timeout-minutes: 60
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          package=packages/aurora-flatpak-gl
+          mesa=$(sed -n 's/^_commit=//p' "$package/PKGBUILD")
+          libva=$(python3 -c 'import json; print(json.load(open("sources.json"))["libva-v4l2-request-avd"]["commit"])')
+          python3 scripts/fetch-flatpak-gl.py "$mesa" out/flatpak-gl.tar --libva "$libva"
       - name: Build Flatpak GL in signed ALARM OCI root
-        if: matrix.package == 'aurora-flatpak-gl'
+        if: steps.reuse.outputs.reused != 'true' && matrix.package == 'aurora-flatpak-gl'
         run: |
           set -euo pipefail
           python3 scripts/fetch-base.py
           docker import cache/base/ArchLinuxARM-aarch64.tar.gz aurora-alarm-build
           docker run --rm --privileged --security-opt apparmor=unconfined \
+            -e AURORA_FLATPAK_GL_REPO_TAR=/src/out/flatpak-gl.tar \
             -v "$PWD:/src" -w /src aurora-alarm-build \
             /bin/bash scripts/ci-build-alarm-container aurora-flatpak-gl 2>&1 | tee build.log
       - name: Build x86 FEX guest layer in Arch multilib container
-        if: matrix.package == 'mesa-aurora-fex-guest'
+        if: steps.reuse.outputs.reused != 'true' && matrix.package == 'mesa-aurora-fex-guest'
         run: |
           set -euo pipefail
           docker run --rm -v "$PWD:/src" -w /src archlinux:base-devel \
             bash scripts/ci-build-fex-guest 2>&1 | tee build.log
       - name: Build the x86_64 Flatpak GL extension in an Arch container
-        if: matrix.package == 'aurora-flatpak-gl-x86_64'
+        if: steps.reuse.outputs.reused != 'true' && matrix.package == 'aurora-flatpak-gl-x86_64'
         run: |
           set -euo pipefail
           # flatpak-builder needs namespaces for its build sandbox.
           docker run --rm --privileged --security-opt apparmor=unconfined \
             -v "$PWD:/src" -w /src archlinux:base-devel \
             bash scripts/ci-build-flatpak-gl-x86_64 2>&1 | tee build.log
-      # Provenance for the exact package bytes; publication verifies it.
+      # Provenance for the exact package bytes; publication verifies it. A pull
+      # request's own lets main reuse the build (scripts/reuse-pr-build.py). A
+      # fork's run has no token to sign with.
       - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
-        if: success() && github.event_name != 'pull_request'
+        if: success() && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
+        # Without one, main builds the package itself. That must not fail the pull request.
+        continue-on-error: ${{ github.event_name == 'pull_request' }}
         with:
           subject-path: out/packages/*.pkg.tar.*
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
@@ -344,7 +395,7 @@ jobs:
           retention-days: 30
       - name: Save compiler cache
         if: >-
-          success() && (matrix.package == 'linux-aurora' || matrix.package == 'mesa-aurora') &&
+          success() && steps.ccache.outcome == 'success' &&
           steps.ccache.outputs.cache-hit != 'true' &&
           github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
         uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
@@ -382,7 +433,7 @@ jobs:
           github.repository == 'aurora-silicon/alarm-aurora' &&
           ((github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')) ||
            (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.type == 'User' && github.actor != 'dependabot[bot]')) &&
-          'namespace-profile-linux-arm64-8x16' || 'ubuntu-24.04-arm' }}
+          'nscloud-ubuntu-24.04-arm64-32x64' || 'ubuntu-24.04-arm' }}
     timeout-minutes: 360
     permissions:
       contents: read

@@ -44,11 +44,22 @@ class ArchUpdate(bootchain.Update):
         modules = {p.parent.name: p for p in self.path('/usr/lib/modules').glob('*/vmlinuz')}
         for version in modules:
             self.validate_version(version)
-        pkgbases = set()
+        named = {}
         for version in modules:
             pkgbase = self.path(f'/usr/lib/modules/{version}/pkgbase')
             if pkgbase.is_file():
-                pkgbases.add(pkgbase.read_text().strip())
+                named.setdefault(pkgbase.read_text().strip(), []).append(version)
+        pkgbases = set(named)
+        # One /boot/vmlinuz-<pkgbase> can hold only one kernel: the installed
+        # package's. kernel-modules-hook (in Omarchy's default set) puts the
+        # running kernel's modules back during the update; that copy no longer
+        # boots, so its trees must not reach Stage 2.
+        if any(len(versions) > 1 for versions in named.values()):
+            owned = self.packaged_kernels()
+            for versions in named.values():
+                if owned.intersection(versions):
+                    for version in set(versions) - owned:
+                        del modules[version]
         images = dict(modules)
         # GRUB boots every /boot/vmlinuz-<pkgbase> mkinitcpio left there. One
         # whose package is gone has no provable device trees, so it is checked
@@ -63,6 +74,16 @@ class ArchUpdate(bootchain.Update):
         if self.action == 'remove':
             images.pop(self.version, None)
         return images
+
+    def packaged_kernels(self):
+        """Kernel releases whose vmlinuz an installed package owns, from pacman's local database."""
+        owned = set()
+        for files in self.path('/var/lib/pacman/local').glob('*/files'):
+            for line in files.read_text(errors='replace').splitlines():
+                match = re.fullmatch(r'usr/lib/modules/([^/]+)/vmlinuz', line)
+                if match:
+                    owned.add(match[1])
+        return owned
 
     def dtb_dir(self, version):
         self.validate_version(version)

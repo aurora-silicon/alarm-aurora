@@ -2,16 +2,24 @@
 # gh-release-paced TAG DIR TITLE NOTES: publish DIR/* as the release TAG without one large burst of uploads.
 # GitHub's secondary rate limit refuses a several-hundred-asset `gh release create` when the organisation is busy,
 # and a failed create used to start again from nothing (testing-20261205.6 was lost that way three times). This creates a draft (or resumes the draft an interrupted run
-# left), uploads the files in batches with a pause between them, and publishes the draft only when every asset
+# left), uploads the files in batches at a bounded rate, and publishes the draft only when every asset
 # is uploaded with the SHA-256 of the local file and no other asset is attached. An asset is skipped only when
 # GitHub reports it uploaded with that digest; anything else is uploaded again (--clobber), and assets that are
 # not in DIR are deleted from the draft. A published tag is refused.
-# Uses gh-retry for every call; needs GH_TOKEN, GITHUB_REPOSITORY and GITHUB_SHA. BATCH (default 40) and PAUSE
-# seconds (default 45) tune the pacing.
+# Every snapshot is a new tag whose signed metadata names only its own assets, and GitHub cannot copy an asset
+# between releases, so files that did not change since the last snapshot are uploaded too.
+# Pacing: at most RATE files (default 80, GitHub's documented limit on content-creating requests a minute) go out in
+# any 60 seconds, in batches of BATCH (default 40). A batch waits only for the part of that minute its predecessors
+# have not used up already, so a slow batch adds no pause. When GitHub still answers with a rate limit, the script
+# waits (GH_RETRY_RATE_DELAY seconds, default 60, doubling, for up to GH_RETRY_RATE_ATTEMPTS attempts, default 8),
+# uploads only the files the draft is still missing, and keeps to half of RATE for the rest of the run.
+# Uses gh-retry for every call; needs GH_TOKEN, GITHUB_REPOSITORY and GITHUB_SHA.
 set -euo pipefail
 tag=$1 dir=$2 title=$3 notes=$4
 here=$(cd "$(dirname "$0")" && pwd); r="$here/gh-retry"; repo=(--repo "$GITHUB_REPOSITORY")
-batch=${BATCH:-40} pause=${PAUSE:-45}
+batch=${BATCH:-40} rate=${RATE:-80}
+half=$(((rate + 1) / 2))
+err=$(mktemp); trap 'rm -f "$err"' EXIT
 state=$("$r" release view "$tag" "${repo[@]}" --json isDraft --jq .isDraft 2>/dev/null || true)
 case $state in
   true) echo "gh-release-paced: resuming draft $tag" ;;
@@ -37,17 +45,49 @@ while read -r name _ _ aid; do
   [[ -n $name && -z ${want[$name]+x} ]] || continue
   echo "gh-release-paced: deleting $name, which is not in $dir"; "$r" api -X DELETE "repos/$GITHUB_REPOSITORY/releases/assets/$aid" > /dev/null
 done <<< "$inventory"
+# sent: "TIME FILES" of each upload of the last minute, dated by its end. pace N waits until N more files fit into
+# the minute (61, because the clock is read in whole seconds).
+sent=()
+pace() {
+  local used=0 e wait
+  for e in "${sent[@]}"; do used=$((used + ${e#* })); done
+  while ((${#sent[@]})); do
+    wait=$((${sent[0]% *} + 61 - $(date +%s)))
+    if ((wait > 0)); then
+      if ((used + $1 <= rate)); then break; fi
+      sleep "$wait"
+    fi
+    used=$((used - ${sent[0]#* })); sent=("${sent[@]:1}")
+  done
+}
 for ((i = 0; i < ${#files[@]}; i += batch)); do
-  declare -A ok=()
-  remote
-  while read -r name st dg _; do [[ $st == uploaded && $dg == "${want[$name]:-}" ]] && ok[$name]=1; done <<< "$inventory"
-  todo=()
-  for f in "${files[@]:i:batch}"; do [[ -n ${ok[${gname[$f]}]:-} ]] || todo+=("$dir/$f"); done
-  unset ok
-  ((${#todo[@]})) || continue
-  GH_RETRY_DELAY=${GH_RETRY_DELAY:-60} "$r" release upload "$tag" "${todo[@]}" "${repo[@]}" --clobber
-  echo "gh-release-paced: batch $((i / batch + 1)): uploaded ${#todo[@]} files"
-  if ((i + batch < ${#files[@]})); then sleep "$pause"; fi
+  limits=0 backoff=${GH_RETRY_RATE_DELAY:-60}
+  while :; do
+    declare -A ok=()
+    remote
+    while read -r name st dg _; do [[ $st == uploaded && $dg == "${want[$name]:-}" ]] && ok[$name]=1; done <<< "$inventory"
+    todo=()
+    for f in "${files[@]:i:batch}"; do [[ -n ${ok[${gname[$f]}]:-} ]] || todo+=("$dir/$f"); done
+    unset ok
+    ((${#todo[@]})) || break
+    pace "${#todo[@]}"
+    # gh-retry would send the whole batch again after a rate limit, so it gets one attempt at those; it still
+    # retries other transient failures. A primary limit is waited out by the listing that follows.
+    rc=0
+    GH_RETRY_DELAY=${GH_RETRY_DELAY:-60} GH_RETRY_RATE_ATTEMPTS=1 \
+      "$r" release upload "$tag" "${todo[@]}" "${repo[@]}" --clobber 2> "$err" || rc=$?
+    cat "$err" >&2
+    sent+=("$(date +%s) ${#todo[@]}")
+    if ((rc == 0)); then
+      echo "gh-release-paced: batch $((i / batch + 1)): uploaded ${#todo[@]} files"; break
+    fi
+    limits=$((limits + 1))
+    if ! grep -qiE 'rate limit|HTTP 429' "$err" || ((limits >= ${GH_RETRY_RATE_ATTEMPTS:-8})); then exit "$rc"; fi
+    rate=$half
+    echo "gh-release-paced: rate limited; waiting ${backoff}s, then at most $rate files a minute" >&2
+    sleep "$backoff"
+    backoff=$((backoff * 2)); if ((backoff > ${GH_RETRY_MAX_DELAY:-600})); then backoff=${GH_RETRY_MAX_DELAY:-600}; fi
+  done
 done
 bad=0; n=0
 remote

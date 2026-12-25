@@ -1,0 +1,293 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: MIT
+"""Verify that an initramfs's Apple NVMe and keyboard modules match its kernel.
+
+Checks every critical Apple Silicon boot module (NVMe + keyboard) that exists
+as a loadable module under /usr/lib/modules/<kver>:
+  1. Present inside the initrd under usr/lib/modules/<kver>/ or lib/modules/<kver>/.
+  2. Decompressed bytes match the installed module in /usr/lib/modules/<kver>/.
+  3. If signed, the module's signing key ID (modinfo -F sig_key) is embedded in
+     the (decompressed) kernel image, proving the initrd and vmlinuz came from
+     the same kernel build (same BTF / module signing key).
+
+When a mismatch is found and --rebuild is given, rebuilds the initrd once,
+prints what happened, and re-verifies.
+"""
+
+from __future__ import annotations
+
+import argparse
+import gzip
+import hashlib
+import lzma
+import os
+from pathlib import Path
+import shutil
+import struct
+import subprocess
+import sys
+import tempfile
+
+CRITICAL_MODULES = (
+    "nvme-apple",
+    "apple-mailbox",
+    "dockchannel-hid",
+    "spi-hid-apple",
+    "hid-apple",
+)
+
+
+def _norm_mod(name: str) -> str:
+    base = name
+    for ext in (".ko.zst", ".ko.xz", ".ko.gz", ".ko"):
+        if base.endswith(ext):
+            base = base[: -len(ext)]
+            break
+    return base.replace("_", "-")
+
+
+def _decompress_bytes(data: bytes, name: str = "") -> bytes:
+    if data.startswith(b"\x28\xb5\x2f\xfd") or name.endswith(".zst"):
+        zstd_bin = shutil.which("zstd") or shutil.which("unzstd")
+        if zstd_bin:
+            return subprocess.check_output([zstd_bin, "-dcq"], input=data)
+        try:
+            from compression import zstd as py_zstd  # Python 3.14+
+            return py_zstd.decompress(data)
+        except ImportError as exc:
+            raise RuntimeError("zstd decompression required but zstd binary is missing") from exc
+    if data.startswith(b"\x1f\x8b") or name.endswith(".gz"):
+        return gzip.decompress(data)
+    if data.startswith(b"\xfd7zXZ\x00") or name.endswith(".xz"):
+        return lzma.decompress(data)
+    if data.startswith(b"\x02\x21\x4c\x18") or name.endswith(".lz4"):
+        return subprocess.check_output(["lz4", "-dcq"], input=data)
+    return data
+
+
+def _decompress_kernel(vmlinuz: Path) -> bytes:
+    data = vmlinuz.read_bytes()
+    # EFI zboot (CONFIG_EFI_ZBOOT, used by Fedora arm64): MZ header with "zimg" at offset 4.
+    if len(data) > 32 and data[:2] == b"MZ" and data[4:8] == b"zimg":
+        payload_off, payload_size = struct.unpack_from("<II", data, 8)
+        if 0 < payload_off and payload_off + payload_size <= len(data):
+            return _decompress_bytes(data[payload_off : payload_off + payload_size])
+    return _decompress_bytes(data, vmlinuz.name)
+
+
+def _iter_cpio_newc(stream: bytes):
+    """Yield (path, data) for every regular file in a single newc cpio archive, plus end offset."""
+    pos = 0
+    n = len(stream)
+    while pos + 110 <= n:
+        magic = stream[pos : pos + 6]
+        if magic not in (b"070701", b"070702"):
+            return
+        filesize = int(stream[pos + 54 : pos + 62], 16)
+        namesize = int(stream[pos + 94 : pos + 102], 16)
+        mode = int(stream[pos + 14 : pos + 22], 16)
+        name_start = pos + 110
+        name_end = name_start + namesize
+        if name_end > n:
+            return
+        name = stream[name_start:name_end].rstrip(b"\x00").decode("utf-8", "replace")
+        data_start = (name_end + 3) & ~3
+        data_end = data_start + filesize
+        if data_end > n:
+            return
+        next_pos = (data_end + 3) & ~3
+        if name == "TRAILER!!!":
+            yield None, next_pos
+            return
+        if (mode & 0o170000) == 0o100000:  # S_IFREG
+            yield name, stream[data_start:data_end]
+        pos = next_pos
+
+
+def _extract_initrd_modules(initrd: Path, kver: str, wanted: set[str]) -> dict[str, tuple[str, bytes]]:
+    """Read only the wanted .ko* files for kver from a (possibly multi-segment) initrd."""
+    raw = initrd.read_bytes()
+    found: dict[str, tuple[str, bytes]] = {}
+    prefixes = (f"usr/lib/modules/{kver}/", f"lib/modules/{kver}/")
+
+    def scan_cpio(buf: bytes) -> int:
+        end_pos = len(buf)
+        for item, val in _iter_cpio_newc(buf):
+            if item is None:
+                end_pos = val
+                break
+            rel = item.lstrip("./")
+            if not rel.startswith(prefixes):
+                continue
+            fname = os.path.basename(rel)
+            if ".ko" not in fname:
+                continue
+            mod = _norm_mod(fname)
+            if mod in wanted:
+                found[mod] = (fname, val)
+        return end_pos
+
+    pos = 0
+    n = len(raw)
+    while pos < n:
+        while pos < n and raw[pos] == 0:
+            pos += 1
+        if pos >= n:
+            break
+        chunk = raw[pos:]
+        if chunk.startswith((b"070701", b"070702")):
+            consumed = scan_cpio(chunk)
+            if consumed <= 0:
+                break
+            pos += consumed
+            continue
+        # Compressed segment (zstd, gzip, xz, lz4): decompress and scan all concatenated cpios inside.
+        dec = _decompress_bytes(chunk)
+        dpos = 0
+        dn = len(dec)
+        while dpos < dn:
+            while dpos < dn and dec[dpos] == 0:
+                dpos += 1
+            if dpos >= dn or not dec[dpos : dpos + 6] in (b"070701", b"070702"):
+                break
+            consumed = scan_cpio(dec[dpos:])
+            if consumed <= 0:
+                break
+            dpos += consumed
+        break
+    return found
+
+
+def _find_installed_modules(modules_dir: Path, targets: tuple[str, ...]) -> dict[str, Path]:
+    wanted = set(targets)
+    found: dict[str, Path] = {}
+    if not modules_dir.is_dir():
+        return found
+    for root, _, files in os.walk(modules_dir):
+        for fname in files:
+            if ".ko" not in fname:
+                continue
+            mod = _norm_mod(fname)
+            if mod in wanted and mod not in found:
+                found[mod] = Path(root) / fname
+    return found
+
+
+def _modinfo_field(ko_bytes: bytes, td: Path, name: str, field: str) -> str:
+    p = td / name
+    if not p.exists():
+        p.write_bytes(ko_bytes)
+    modinfo = shutil.which("modinfo") or "/sbin/modinfo"
+    if not os.path.exists(modinfo):
+        return ""
+    proc = subprocess.run(
+        [modinfo, "-F", field, str(p)],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    return proc.stdout.strip() if proc.returncode == 0 else ""
+
+
+def check_pair(kver: str, vmlinuz: Path, initrd: Path, modules_dir: Path, targets: tuple[str, ...]) -> list[str]:
+    errors: list[str] = []
+    if not vmlinuz.is_file() or vmlinuz.stat().st_size == 0:
+        return [f"kernel image missing or empty: {vmlinuz}"]
+    if not initrd.is_file() or initrd.stat().st_size == 0:
+        return [f"initrd missing or empty: {initrd}"]
+
+    installed = _find_installed_modules(modules_dir, targets)
+    if not installed:
+        return []
+
+    try:
+        in_initrd = _extract_initrd_modules(initrd, kver, set(installed))
+    except Exception as exc:
+        return [f"could not read initrd {initrd}: {exc}"]
+
+    vmlinuz_raw: bytes | None = None
+    with tempfile.TemporaryDirectory(prefix="aurora-initrd-check-") as td_s:
+        td = Path(td_s)
+        for mod, disk_path in sorted(installed.items()):
+            if mod not in in_initrd:
+                errors.append(f"missing {mod} ({disk_path.name}) in {initrd}")
+                continue
+            in_name, in_raw = in_initrd[mod]
+            try:
+                in_ko = _decompress_bytes(in_raw, in_name)
+                disk_ko = _decompress_bytes(disk_path.read_bytes(), disk_path.name)
+            except Exception as exc:
+                errors.append(f"failed to decompress {mod}: {exc}")
+                continue
+            if hashlib.sha256(in_ko).digest() != hashlib.sha256(disk_ko).digest():
+                errors.append(f"{mod} in {initrd} differs from {disk_path}")
+            vm = _modinfo_field(in_ko, td, f"{mod}.ko", "vermagic")
+            if vm and not vm.startswith(f"{kver} "):
+                errors.append(f"{mod} in {initrd} has vermagic {vm.split()[0]!r}, expected {kver!r}")
+            sk = _modinfo_field(in_ko, td, f"{mod}.ko", "sig_key")
+            if sk:
+                try:
+                    raw_sk = bytes.fromhex(sk.replace(":", ""))
+                except ValueError:
+                    raw_sk = b""
+                if raw_sk:
+                    if vmlinuz_raw is None:
+                        try:
+                            vmlinuz_raw = _decompress_kernel(vmlinuz)
+                        except Exception as exc:
+                            errors.append(f"failed to read kernel {vmlinuz}: {exc}")
+                            vmlinuz_raw = b""
+                    if vmlinuz_raw and raw_sk not in vmlinuz_raw:
+                        errors.append(
+                            f"{mod} in {initrd} (sig_key {sk[:11]}...) does not match {vmlinuz}"
+                        )
+    return errors
+
+
+def main(argv: list[str] | None = None) -> int:
+    ap = argparse.ArgumentParser(description="Verify initrd nvme/keyboard modules match kernel.")
+    ap.add_argument("kver", help="Kernel release (uname -r)")
+    ap.add_argument("vmlinuz", type=Path, help="Path to kernel image")
+    ap.add_argument("initrd", type=Path, help="Path to initrd/initramfs image")
+    ap.add_argument("--modules-dir", type=Path, default=None, help="Override /usr/lib/modules/<kver>")
+    ap.add_argument("--rebuild", nargs=argparse.REMAINDER, default=None, help="Command to rebuild initrd on mismatch")
+    args = ap.parse_args(argv)
+
+    modules_dir = args.modules_dir or Path("/usr/lib/modules") / args.kver
+    errors = check_pair(args.kver, args.vmlinuz, args.initrd, modules_dir, CRITICAL_MODULES)
+    if not errors:
+        return 0
+
+    reason = "; ".join(errors)
+    print(f"aurora-initrd-check: {args.initrd} does not match {args.vmlinuz}: {reason}", file=sys.stderr)
+    if not args.rebuild:
+        return 1
+
+    cmd = args.rebuild
+    if cmd and cmd[0] == "--":
+        cmd = cmd[1:]
+    if not cmd:
+        return 1
+
+    print(f"aurora-initrd-check: rebuilding {args.initrd}...", file=sys.stderr)
+    rc = subprocess.run(cmd, check=False).returncode
+    if rc != 0:
+        print(f"aurora-initrd-check: ERROR: rebuild failed (exit {rc}); do not restart until fixed.", file=sys.stderr)
+        return rc
+
+    errors2 = check_pair(args.kver, args.vmlinuz, args.initrd, modules_dir, CRITICAL_MODULES)
+    if not errors2:
+        print(f"aurora-initrd-check: rebuilt {args.initrd}; nvme and keyboard modules now match {args.vmlinuz}.", file=sys.stderr)
+        return 0
+
+    print(
+        f"aurora-initrd-check: ERROR: {args.initrd} still does not match {args.vmlinuz} after rebuild: "
+        + "; ".join(errors2)
+        + ". Do not restart until fixed.",
+        file=sys.stderr,
+    )
+    return 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

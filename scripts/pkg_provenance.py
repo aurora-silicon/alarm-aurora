@@ -19,6 +19,10 @@ WORKFLOW_ID = 388352247
 GCP_LABEL = 'aurora-gcp-arm64'
 GCP_PACKAGES = frozenset({'aura', 'linux-aurora', 'mesa-aurora'})
 NAMESPACE_ARM64_LABEL = 'namespace-profile-linux-arm64-8x16'
+# The kernel and Mesa use the 32-vCPU size when Ubicloud is switched off. The 8-vCPU
+# label stays valid for those built before that.
+NAMESPACE_KERNEL_LABEL = 'nscloud-ubuntu-24.04-arm64-32x64'
+NAMESPACE_LARGE_PACKAGES = frozenset({'linux-aurora', 'mesa-aurora'})
 NAMESPACE_AMD64_LABEL = 'namespace-profile-linux-amd64-build'
 NAMESPACE_AMD64_PACKAGES = frozenset({'mesa-aurora-fex-guest', 'aurora-flatpak-gl-x86_64'})
 # Ubicloud registers one just-in-time runner per job in the repository's
@@ -113,8 +117,9 @@ def gcp_build_invocations(metadata, repository, package, *, jobs=None, api=None,
         pages = fetch(f'repos/{repository}/actions/runs/{run}/{route}', paginate=True)
         jobs = (job for page in pages for job in page['jobs'])
     job_name = f'build ({pkg})'
-    expected_ns_label = (NAMESPACE_AMD64_LABEL if pkg in NAMESPACE_AMD64_PACKAGES
-                         else NAMESPACE_ARM64_LABEL)
+    ns_labels = [NAMESPACE_AMD64_LABEL if pkg in NAMESPACE_AMD64_PACKAGES else NAMESPACE_ARM64_LABEL]
+    if pkg in NAMESPACE_LARGE_PACKAGES:
+        ns_labels.append(NAMESPACE_KERNEL_LABEL)
     return {
         f'https://github.com/{repository}/actions/runs/{run}/attempts/{job["run_attempt"]}': job['id']
         for job in jobs
@@ -127,7 +132,7 @@ def gcp_build_invocations(metadata, repository, package, *, jobs=None, api=None,
               and GCP_LABEL in (job.get('labels') or ()))
              or (not staging
                  and job.get('runner_group_name') == 'Default' and job.get('runner_group_id') == 1
-                 and job.get('labels') == [expected_ns_label]
+                 and len(job.get('labels') or ()) == 1 and job['labels'][0] in ns_labels
                  and (job.get('runner_name') or '').startswith('nsc-runner-'))
              or (not staging and pkg not in NAMESPACE_AMD64_PACKAGES
                  and job.get('runner_group_name') == 'Default' and job.get('runner_group_id') == 1

@@ -37,8 +37,10 @@ defaults:
 concurrency:
   group: >-
     ${{ (github.event_name != 'workflow_run' ||
-         github.event.workflow_run.conclusion == 'success' ||
-         github.event.workflow_run.conclusion == 'failure') &&
+         (github.event.workflow_run.head_repository.full_name == github.repository &&
+          github.event.workflow_run.event != 'pull_request' &&
+          (github.event.workflow_run.conclusion == 'success' ||
+           github.event.workflow_run.conclusion == 'failure'))) &&
         'alarm-repository-publication' || format('alarm-repository-publication-skipped-{0}', github.run_id) }}
   cancel-in-progress: false
 env:
@@ -48,11 +50,15 @@ jobs:
     # Automatic runs start only once AUTO_PUBLISH_TESTING is enabled. A failed
     # main build plans too: what it did build still needs a passing run, and
     # request-builds retries or names the recipe that failed.
+    # The repository and the event of the finished run count, not only its branch.
     if: >-
       github.event_name == 'workflow_dispatch' ||
       (vars.AUTO_PUBLISH_TESTING == 'true' &&
-       (github.event_name == 'schedule' || github.event.workflow_run.conclusion == 'success' ||
-        github.event.workflow_run.conclusion == 'failure'))
+       (github.event_name == 'schedule' ||
+        (github.event.workflow_run.head_repository.full_name == github.repository &&
+         github.event.workflow_run.event != 'pull_request' &&
+         (github.event.workflow_run.conclusion == 'success' ||
+          github.event.workflow_run.conclusion == 'failure'))))
     runs-on: ubuntu-24.04
     permissions:
       contents: read

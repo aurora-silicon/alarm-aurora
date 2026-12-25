@@ -1,14 +1,14 @@
 pkgbase=aurora-firstboot
-pkgname=(aurora-firstboot aurora-power-budget aurora-gamemode aurora-secboot)
+pkgname=(aurora-firstboot aurora-power-budget aurora-gamemode aurora-secboot aurora-attestation-client aurora-attestation-verifier)
 pkgver=0.1.13
-pkgrel=22
+pkgrel=28
 pkgdesc='Aurora per-install root encryption and Linux owner setup'
 arch=('any')
 license=('MIT')
 url='https://github.com/aurora-silicon/aurora-platform'
-_commit=661f308941e2331d4dc404cbcc8896e8e7a638fe
+_commit=94ff350e9f6370fc8ecc8263f1b17cd84c3f77af
 source=("$pkgbase-$_commit.tar.gz::https://codeload.github.com/aurora-silicon/aurora-platform/tar.gz/$_commit")
-sha256sums=('947743a8c0a004c96a9bbcb656adac29bb4e5b8dee5c418b771f99a7b3591dd6')
+sha256sums=('13a9bf807c215b35675a1444269b73904896a67f7dfde0a5daf87b2100badc53')
 package_aurora-firstboot() {
   depends=('bash' 'cryptsetup>=2.8' 'btrfs-progs' 'util-linux' 'coreutils' 'systemd' 'python' 'shadow' 'sudo' 'kbd' 'procps-ng' 'mkinitcpio')
   install=aurora-firstboot.install
@@ -17,6 +17,18 @@ package_aurora-firstboot() {
   install -Dm644 /dev/stdin "$pkgdir/usr/lib/systemd/system-preset/90-aurora-firstboot.preset" <<'EOF'
 enable aurora-firstboot.service
 enable aurora-initrd-keymap.path
+EOF
+  # From aurora-platform#163; drop this once the pinned commit contains it.
+  install -Dm644 /dev/stdin "$pkgdir/usr/lib/systemd/system/plasmalogin.service.d/aurora-notch.conf" <<'EOF'
+[Service]
+# KWin does not know about the camera notch: title bars and fullscreen windows
+# would end up behind it and the rounded corners. Give Plasma the picture that
+# starts below the notch (the kernel keeps the rows beside it black). Macs
+# without a notch have no such file. To keep the full panel, run
+# 'aurora-control notch on': its saved choice is applied before the login
+# screen, and the panel is then not switched here and back again. Every write
+# is a display commit, so a notch that is hidden already is left alone.
+ExecStartPre=-+/bin/sh -c 'if [ "$(cat /var/lib/aurora/control/notch 2>/dev/null)" = shown ]; then exit 0; fi; for f in /sys/class/drm/card*-eDP-*/notch; do if [ "$(cat "$f" 2>/dev/null)" = shown ]; then echo hidden > "$f"; fi; done'
 EOF
 }
 package_aurora-power-budget() {
@@ -51,4 +63,17 @@ package_aurora-secboot() {
   install -Dm644 /dev/stdin "$pkgdir/usr/lib/systemd/system-preset/90-aurora-secboot.preset" <<'EOF'
 enable aurora-secboot-adopt.service
 EOF
+}
+package_aurora-attestation-client() {
+  pkgdesc='Opt-in Aurora SEP and TPM attestation quote collector'
+  depends=('python>=3.11')
+  optdepends=('tpm2-tools: TPM_GUEST quote collection via aurora-quote')
+  make -C "aurora-platform-$_commit" install-attestation-client DESTDIR="$pkgdir" PREFIX=/usr
+  install -Dm644 "aurora-platform-$_commit/LICENSE" "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+}
+package_aurora-attestation-verifier() {
+  pkgdesc='Opt-in Aurora reference attestation verifier, CoRIM, and Keylime policy tools'
+  depends=('python>=3.11' 'python-cbor2' 'python-cryptography' 'openssl')
+  make -C "aurora-platform-$_commit" install-attestation-stage1 DESTDIR="$pkgdir" PREFIX=/usr
+  install -Dm644 "aurora-platform-$_commit/LICENSE" "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
 }

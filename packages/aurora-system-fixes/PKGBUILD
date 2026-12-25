@@ -1,11 +1,11 @@
 pkgname=aurora-system-fixes
 pkgver=1
-pkgrel=29
+pkgrel=34
 pkgdesc='Aurora systemd drop-ins awaiting named upstream fixes'
 arch=('any')
 url='https://github.com/aurora-silicon/alarm-aurora'
 license=('MIT')
-depends=('systemd' 'bluez>=5.87' 'ethtool' 'iw' 'procps-ng')
+depends=('systemd' 'bluez>=5.87' 'ethtool' 'iw' 'procps-ng' 'zram-generator')
 source=(malcontent-signal.conf malcontent-webd-update-signal.conf LICENSE 50-after-swapfile.conf
         61-aurora-dmi-id.rules 60-aurora-dmi-vendor.hwdb 60-aurora-gpu-switcheroo.hwdb
         drkonqi-ordering.conf nm-dispatcher-persist.conf
@@ -17,13 +17,15 @@ source=(malcontent-signal.conf malcontent-webd-update-signal.conf LICENSE 50-aft
         60_aurora-apple-keys.gschema.override
         70-aurora-accel.rules aurora-accel.sysusers 36-aurora-accel-permissions.hook
         10-aurora-oomd.conf 10-aurora-oomd-defaults.conf
-        50-aurora-user-slice-protect.conf 50-aurora-session-protect-user-service.conf
-        50-aurora-session-protect.conf
+        10-aurora-user-slice-protect.conf 10-aurora-session-protect-user-service.conf
+        10-aurora-session-protect.conf
         99-aurora-mthp-2m.conf
         66-aurora-ddc-i2c.rules
         binfmt-eager-mount.conf
         90-aurora-shutdown-timeouts.conf 90-aurora-user-shutdown-timeouts.conf
-        90-aurora-mount-ratelimit.conf)
+        90-aurora-mount-ratelimit.conf
+        aurora-install-keys aurora-install-keys.service
+        zram-generator.conf)
 sha256sums=('d4e37dcfda529120f3a0e24e8b60fea6e16e4fb115a91e77bf1d03565f2621c5' '866a2b6a4d7c7408a0a3b9d33a932c548c4fedec6917d414f237f0064e7aa6f1' '811207d92b81da5b5e97cdfa52542769d8783325da5b422262ccecfa2d23c5a9'
             '47f566640dbb31023b46db86695608adea7782e00f49f622e50be21491455a10'
             'bfc15b89689f807c5e66bae31359c2842b28af57b73f0fde6f9396c7ad0ac54c'
@@ -32,7 +34,7 @@ sha256sums=('d4e37dcfda529120f3a0e24e8b60fea6e16e4fb115a91e77bf1d03565f2621c5' '
             '290e49ac91460cf801e49ffc0233efca075e0305855fa8ef81e90262d7ed1fcc'
             'faa2b065fd84a14cf1e106eec88fb337b2b787fd9d08e58301f85a3288e685cc'
             'feeb17ec5c2c7400d55b1611e75d7e0c7a1b7919c72d9a268631b4ecf2cb7092'
-            '9918f2149f39949a87dec085e4ee980fbe372e10c977ba12a42643f4aa4bd71f'
+            'ddb992c74fbf572dcbbcae619d7494621ea967e555b476fb36aea449202c3b62'
             '0be29e0fa34810c330a19fce2fbcd15e38892f8c7b7087f1d70887fc05c9ba93'
             '3b56dc068cde8dc880a10e4fb3ecb0202a7486e30dc1b9dec0751bfdca802810'
             '63ff486b0b413a27da093e16f61c22c31f76b4429877980e4f8b0789c86828a9'
@@ -52,11 +54,14 @@ sha256sums=('d4e37dcfda529120f3a0e24e8b60fea6e16e4fb115a91e77bf1d03565f2621c5' '
             '5fe7231752174a2cbc6e4918296e735eadd51d9a6d57226788da8be334f35eed'
             '8fec9c26c85e51145caf67625e20c0986983563793a7fa3199e7eeb786777e81'
             'd904787e41f6256748c04b8d0351b00fd23a6df7a9e2f5bdfa50eecafe9c3280' '77ecd5e506958b91ad8befacb87114c947d7babf0c8ba2c230b99a5f155758ae'
-            'c11fa14914c190656f8c8f73742f81e95abbb4c88a7e3d435c73095dceffc01a')
+            'c11fa14914c190656f8c8f73742f81e95abbb4c88a7e3d435c73095dceffc01a'
+            '6fac400c63bdbb9c0f7a053c392a5c3a77dfa97800a3d7a3cc609479b32f895b'
+            '77951ce4812bf05853165926833b239f3e23ee0656dfaef0d8c703d9fca56d43'
+            '334d0a4842b302a6c157fe996d0f3a4fd98e95b51cdb6e99f109080345df9513')
 
 package() {
   # Built in this repository, so not a build-time dependency.
-  depends+=('aurora-panel-nits' 'aurora-nvram' 'aurora-btsync' 'aurora-wifisync')
+  depends+=('aurora-panel-nits' 'aurora-nvram' 'aurora-btsync' 'aurora-wifisync' 'aurora-control')
   install -Dm644 50-after-swapfile.conf \
     "$pkgdir/usr/lib/systemd/system/var-swap-swapfile2.swap.d/50-after-swapfile.conf"
   install -Dm644 61-aurora-dmi-id.rules "$pkgdir/usr/lib/udev/rules.d/61-aurora-dmi-id.rules"
@@ -89,6 +94,9 @@ package() {
   # A stalled reboot or kexec is reset within the Apple watchdog's ~178 s range (systemd default: 10 min).
   install -Dm644 90-aurora-reboot-watchdog.conf "$pkgdir/usr/lib/systemd/system.conf.d/90-aurora-reboot-watchdog.conf"
   install -Dm644 90-aurora-mount-ratelimit.conf "$pkgdir/usr/lib/systemd/system.conf.d/90-aurora-mount-ratelimit.conf"
+  # zram swap as on Fedora. The lowest-priority path, so /etc/systemd/zram-generator.conf
+  # and any zram-generator.conf.d drop-in (Omarchy's 90-omarchy.conf) win.
+  install -Dm644 zram-generator.conf "$pkgdir/usr/lib/systemd/zram-generator.conf"
   install -Dm644 90-aurora-shutdown-timeouts.conf "$pkgdir/usr/lib/systemd/system.conf.d/90-aurora-shutdown-timeouts.conf"
   install -Dm644 90-aurora-user-shutdown-timeouts.conf "$pkgdir/usr/lib/systemd/user.conf.d/90-aurora-shutdown-timeouts.conf"
   # Protect the Wayland compositor (session.slice) from GPU/RAM hogs in app.slice
@@ -97,10 +105,10 @@ package() {
   # Omarchy's 10-oomd.conf / /etc/systemd/oomd.conf.d/10-omarchy.conf.
   install -Dm644 10-aurora-oomd.conf "$pkgdir/usr/lib/systemd/user/app.slice.d/10-aurora-oomd.conf"
   install -Dm644 10-aurora-oomd-defaults.conf "$pkgdir/usr/lib/systemd/oomd.conf.d/10-aurora-oomd-defaults.conf"
-  install -Dm644 50-aurora-user-slice-protect.conf "$pkgdir/usr/lib/systemd/system/user.slice.d/50-aurora-session-protect.conf"
-  install -Dm644 50-aurora-user-slice-protect.conf "$pkgdir/usr/lib/systemd/system/user-.slice.d/50-aurora-session-protect.conf"
-  install -Dm644 50-aurora-session-protect-user-service.conf "$pkgdir/usr/lib/systemd/system/user@.service.d/50-aurora-session-protect.conf"
-  install -Dm644 50-aurora-session-protect.conf "$pkgdir/usr/lib/systemd/user/session.slice.d/50-aurora-session-protect.conf"
+  install -Dm644 10-aurora-user-slice-protect.conf "$pkgdir/usr/lib/systemd/system/user.slice.d/10-aurora-session-protect.conf"
+  install -Dm644 10-aurora-user-slice-protect.conf "$pkgdir/usr/lib/systemd/system/user-.slice.d/10-aurora-session-protect.conf"
+  install -Dm644 10-aurora-session-protect-user-service.conf "$pkgdir/usr/lib/systemd/system/user@.service.d/10-aurora-session-protect.conf"
+  install -Dm644 10-aurora-session-protect.conf "$pkgdir/usr/lib/systemd/user/session.slice.d/10-aurora-session-protect.conf"
   install -d "$pkgdir/usr/lib/systemd/system/multi-user.target.wants" \
              "$pkgdir/usr/lib/systemd/system/sockets.target.wants"
   ln -s ../systemd-oomd.service "$pkgdir/usr/lib/systemd/system/multi-user.target.wants/systemd-oomd.service"
@@ -111,6 +119,11 @@ package() {
   install -Dm644 aurora-power-defaults.service "$pkgdir/usr/lib/systemd/system/aurora-power-defaults.service"
   install -d "$pkgdir/usr/lib/systemd/system/sysinit.target.wants"
   ln -s ../aurora-power-defaults.service "$pkgdir/usr/lib/systemd/system/sysinit.target.wants/aurora-power-defaults.service"
+  # The BrlAPI key is made on each Mac, once, before anything uses it. Wanted by
+  # sysinit.target from the package itself, so upgrades get it too.
+  install -Dm755 aurora-install-keys "$pkgdir/usr/lib/aurora/aurora-install-keys"
+  install -Dm644 aurora-install-keys.service "$pkgdir/usr/lib/systemd/system/aurora-install-keys.service"
+  ln -s ../aurora-install-keys.service "$pkgdir/usr/lib/systemd/system/sysinit.target.wants/aurora-install-keys.service"
   # Enable 802.11 power save on Apple Broadcom (brcmfmac) radios.
   install -Dm644 85-aurora-brcmfmac-powersave.conf \
     "$pkgdir/usr/lib/NetworkManager/conf.d/85-aurora-brcmfmac-powersave.conf"
