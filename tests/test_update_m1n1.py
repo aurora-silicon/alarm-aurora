@@ -440,7 +440,7 @@ def git_blob(path):
 FEDORA_BLOBS = {
     'bootchain.py': '78f551b67c7c46182ec9a8385637bd6db56cb892',
     'test_bootchain.py': '0f38ff2f459d26a7d77e01bfe47a5d3a9d83c4e1',
-    'aurora-stage2-commit.service': 'aee5c77b793022b0dbedf3220729378fc978d65d',
+    'aurora-stage2-commit.service': '741bacf9ee8eed1f4760542ea932ae4499d6d309',
     'aurora-stage2-guard.service': '693a255c2bedb707e55fb0e7db45ae9d9d87949d',
     'aurora-stage2-guard.timer': '02dfb37c3eb71a9531276a026b25c62ac84ef1cb',
     '90-aurora-stage2.preset': 'e7e350b52d42ea65cae85d97bb1bb5cf778c1608',
