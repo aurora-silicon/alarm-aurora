@@ -141,5 +141,53 @@ class AuroraInitrdCheckTests(unittest.TestCase):
         self.assertIn("sig_key", res.stderr)
 
 
+class CheckAllTests(unittest.TestCase):
+    """Which kernels aurora-initrd-check-all hands to the checker."""
+
+    def setUp(self):
+        td = tempfile.TemporaryDirectory()
+        self.addCleanup(td.cleanup)
+        self.root = Path(td.name)
+        for path in ("boot/vmlinuz-linux-aurora", "boot/initramfs-linux-aurora.img",
+                     "etc/mkinitcpio.d/linux-aurora.preset"):
+            self._write(path, "x")
+        self.checker = self._script("checker", f'echo "$1" >>"{self.root}/checked"')
+
+    def _write(self, path, text):
+        p = self.root / path
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(text)
+        return p
+
+    def _script(self, path, body):
+        p = self._write(path, f"#!/bin/sh\n{body}\n")
+        p.chmod(0o755)
+        return p
+
+    def _checked(self, releases, owned):
+        for release in releases:
+            self._write(f"usr/lib/modules/{release}/pkgbase", "linux-aurora\n")
+        cases = "".join(f"*/{r}/pkgbase) exit 0 ;; " for r in owned)
+        self._script("bin/pacman", f'case $2 in {cases}*) exit 1 ;; esac')
+        env = {**os.environ, "PATH": f"{self.root}/bin:{os.environ['PATH']}",
+               "AURORA_INITRD_CHECK": str(self.checker), "AURORA_INITRD_CHECK_ROOT": str(self.root)}
+        res = subprocess.run(["bash", str(SCRIPT.with_name("aurora-initrd-check-all"))],
+                             capture_output=True, text=True, env=env)
+        self.assertEqual(res.returncode, 0, res.stderr)
+        log = self.root / "checked"
+        return log.read_text().split() if log.exists() else []
+
+    def test_replaced_kernel_put_back_by_kernel_modules_hook_is_skipped(self):
+        new, old = "7.3.0-1-100-ARCH", "7.3.0-1-97-ARCH"
+        self.assertEqual(self._checked([new, old], owned=[new]), [new])
+
+    def test_installed_kernel_is_checked(self):
+        self.assertEqual(self._checked(["7.3.0-1-100-ARCH"], owned=["7.3.0-1-100-ARCH"]), ["7.3.0-1-100-ARCH"])
+
+    def test_every_kernel_is_checked_when_pacman_names_no_owner(self):
+        releases = ["7.3.0-1-100-ARCH", "7.3.0-1-97-ARCH"]
+        self.assertEqual(self._checked(releases, owned=[]), releases)
+
+
 if __name__ == "__main__":
     unittest.main()
