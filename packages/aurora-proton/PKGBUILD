@@ -2,7 +2,7 @@
 # DXVK and vkd3d-proton built with Aurora's patches.
 pkgname=aurora-proton
 pkgver=11.9
-pkgrel=22
+pkgrel=23
 pkgdesc='Native ARM64 Proton SVE, audio, win32u Vulkan VR, FEX Wine, Borealis DXVK and vkd3d-proton fixes with verified first-launch GE preparation'
 arch=('aarch64')
 url='https://github.com/GloriousEggroll/proton-ge-custom'
@@ -22,8 +22,8 @@ _commit=01bfbf67b35418fdd705f2be09e0bfb43eece24b
 _geversion=11-9
 _wine_commit=981e2f0b9007fd70a6e0ed6119cb18f4164e26f9
 _staging_commit=6cc805ea57132eeaf44764e9213823c9b8d0d300
-_fex_commit=22fc93e530a5b4c20f91c6f161d86f03a0d909d3
-_fex_sha256=061ca98a3ef8b7d9c4a3cc55943459d8792633130d2d09b1eaa05725494fe87c
+_fex_commit=490e05937947d6fc933edbbbb76d519e86f9c755
+_fex_sha256=b08f0eab0ba4f5a58564939c969f187f7a4c0a13793ed4b47691de9d15add448
 _llvm_mingw_ver=20261117
 _llvm_mingw_archive="llvm-mingw-${_llvm_mingw_ver}-ucrt-ubuntu-22.04-aarch64.tar.xz"
 _revision=Aurora-Proton${_geversion}-${pkgrel}.alarm
@@ -44,19 +44,15 @@ _fex_bundled=(
 # fixes (#13). GE's own vkd3d-proton patches (patches/vkd3d-proton/ in the GE source
 # archive above) go on top, as GE applies them. Built ARM64X with the llvm-mingw
 # above; its d3d12.dll and d3d12core.dll replace GE's at first-launch preparation.
-_vkd3d_commit=1c37226c5e398b26e186b6573ff8445b7e73bde5
-_steam_native_commit=44e93652cd067c9ba32f9c7c5479eaf88146ebf5
-_steam_native_sha256=b51e41e139c76912426773cbd3f3cf3a32c241556bbc043d9d25b4caa413977a
-# Newer Steam trees lack the GE-Proton11-9 fast-wake patch and verifier.
-# Take the yield backoff, win32u message-poll yield (#81), and unaligned image
-# section sharing (#82) patches and tests from this revision.
-_yield_commit=eba36db5d8d1f7ed43a13aa0566f912fe7b5fd4a
-_yield_archive="aurora-steam-native-$_yield_commit.tar.gz"
+_vkd3d_commit=b24492091c811f228d8eef76b702a23df027f12a
+_steam_native_commit=6ef14deeeb138eed85cc2fef336ddbdecd71f7dd
+_steam_native_sha256=7e890805c956344d931e865cc2f17aee70bf3a0c76e82300d8d908b02456d2b2
 # Apply to the same GE tree for ntdll, win32u, and wineserver. Adaptive spin needs alert-futex.
 _ntdll_patches=(
   wine-arm64-alert-futex.patch
   wine-arm64-alert-adaptive-spin.patch
   wine-arm64-slim-syscall-dispatcher.patch
+  wine-arm64-fast-emulation-return.patch
   wine-ntdll-virtual-query-seqlock.patch
   wine-uninterrupted-section-abort.patch
   wine-arm64-el0-qpc.patch
@@ -81,7 +77,7 @@ _ge_vkd3d_patches=(
 # DXVK from Aurora's fork (aurora-silicon/dxvk), carrying Aurora's Borealis
 # optimizations (#1/#2/#4/#5/#6) and GE's Wine-Wayland/HDR fixes (#8). Its
 # dxbc-spirv shares the SPIRV-Headers archive already pinned for vkd3d-proton.
-_dxvk_commit=33b1a491a3cb92a8b807963060e232511c04cd5f
+_dxvk_commit=c729a40ec1cd2a3546210fde7cf593be82089565
 _dxvk_bundled=(
   'Vulkan-Headers KhronosGroup/Vulkan-Headers 6802bb4733b63ed5efd3adb308a6c885ef180ea1 include/vulkan'
   'SPIRV-Headers KhronosGroup/SPIRV-Headers 04f10f650d514df88b76d25e83db360142c7b174 include/spirv'
@@ -129,7 +125,6 @@ source+=(
 source+=(
   "vkd3d-proton-$_vkd3d_commit.tar.gz::https://codeload.github.com/aurora-silicon/vkd3d-proton/tar.gz/$_vkd3d_commit"
   "aurora-steam-native-$_steam_native_commit.tar.gz::https://codeload.github.com/aurora-silicon/aurora-steam-native/tar.gz/$_steam_native_commit"
-  "$_yield_archive::https://codeload.github.com/aurora-silicon/aurora-steam-native/tar.gz/$_yield_commit"
 )
 # Vulkan-Headers ee2ec5fd is the same archive FEX pins above; it is listed once.
 _vkd3d_inputs=("vkd3d-proton-$_vkd3d_commit.tar.gz" "aurora-steam-native-$_steam_native_commit.tar.gz")
@@ -172,18 +167,17 @@ sha256sums=(
   '056083dfaab71503ec084654f3f2d2ece9925976517542874e1784215926d9b1'
   '618d130c651d2c556c52e2ac8ef2f7215a50c3203f72cff17764553413ccd797'
   '3427e2a3e073f2ad811a22c44875a33cc73345e7d1cbd63bc1d83b0ea56ba0fb'
-  'f72bc628d5947d735d25d736585066a3b39b5089a831df0093fe6c2f2d50da7c'
+  '038532beeac9b01af7956bb422f863cc3a3705909492ca8fb22716a5c2617a9a'
   'bf17023a1d537ba43f001db3bea578ea6c2912df85050055e2b04411b0520989'
   'aaf3f1026eba09ea96cb951c56d559b4a096745fae8f4e6fd847e4e1c38cccd9'
-  'd4135692aa3cc3be9ed4cce9a898c600c5f451d2b875f4b6883b26fafb6307d8'
+  '5afb5bc4a96d3a9d793fd566cae4548b67e337dc6d9b012611ea5627088ca4db'
   "$_steam_native_sha256"
-  'dbde6c407536e8bb29f78ae3e37b407128083c2d7b64921770319e29af77638c'
   '028424e4934f2ed8567319939e79d0a87e529ac7c504501b8b406f98598bdadd'
   '94886d30708cfcd1dfd3704543a5364712d44e28d7dffccf0eaa9c1b7727a10f'
   '310e2629c52ec63e37dcb01588283a685b639d4c01522bc91b282fd3b737c581'
   'e18c95c4784b32e447dccc3d61d731c26103ceb8850ba5911eb8f5b1b56178a4'
   '5b6f38b430f1c68c7395c570053403da14eb4cecc7fcb4040e7a5248c2f63874'
-  '2a02d3e06e132bd557f25018f5a5d07e0e81ff8f73608c5866a4a9ccb8b2c179'
+  'a7e4183aabc95f6a04b690199c76973bf08ca362009e3412fc0d37d8a8c0cfee'
   '9044fbb356160e43201dc2094acb44c8a906722a63a35f48fc0f051579db9bb6'
   '1b220e3eec1714f0451b0e3652979bd280edf10893f617837b88e6359a804ded'
   'b5ce21249c1efe5ae16fa8500dc8f62e46c36f8b4b2ac971eeb8ddb0153ce141'
@@ -195,7 +189,6 @@ noextract=(
   'GE-Proton11-9.tar.gz'
   "$_staging_commit.tar.gz"
   "$_llvm_mingw_archive"
-  "$_yield_archive"
   "fex-$_fex_commit.tar.gz"
 )
 for _b in "${_fex_bundled[@]}"; do
@@ -229,8 +222,6 @@ prepare() {
   done
   tar -xzf "$srcdir/aurora-steam-native-$_steam_native_commit.tar.gz" -C "$srcdir/steam-native" \
     --strip-components=1
-  tar -xzf "$srcdir/$_yield_archive" -C "$srcdir/steam-native" --strip-components=1 \
-    "aurora-steam-native-$_yield_commit/proton/"{wine-arm64-yield-spin-backoff.patch,test-yield-spin-backoff.sh,yield-spin-backoff-test.c,wine-win32u-message-poll-yield.patch,wine-share-unaligned-image-sections.patch}
   local _patch
   for _patch in "${_vkd3d_patches[@]}"; do
     patch -d "$srcdir/vkd3d-src" -Np1 -F0 --no-backup-if-mismatch \
@@ -397,7 +388,6 @@ package() {
   install -m644 "$srcdir/arm64x.py" "$destination/arm64x.py"
   python "$srcdir/verify-proton.py" --arm64x --ntdll "$destination/ntdll.dll" \
     "$srcdir/bundle/files/lib/wine/aarch64-windows" "$srcdir/arm64x.json"
-  YIELD_COMMIT=$_yield_commit YIELD_ARCHIVE=$_yield_archive \
   NTDLL_PATCHES="${_ntdll_patches[*]}" \
   DXVK_COMMIT=$_dxvk_commit DXVK_DLLS="${_dxvk_dlls[*]}" DXVK_INPUTS="${_dxvk_inputs[*]}" \
   DXVK_PATCHES="${_dxvk_patches[*]}" GE_DXVK_PATCHES="${_ge_dxvk_patches[*]}" \
@@ -497,11 +487,6 @@ manifest = {
     "ntdll_patches": {
         "repository": "https://github.com/aurora-silicon/aurora-steam-native",
         "commit": os.environ["STEAM_NATIVE_COMMIT"],
-        "commit_overrides": {
-            "proton/wine-arm64-yield-spin-backoff.patch": os.environ["YIELD_COMMIT"],
-            "proton/wine-win32u-message-poll-yield.patch": os.environ["YIELD_COMMIT"],
-            "proton/wine-share-unaligned-image-sections.patch": os.environ["YIELD_COMMIT"],
-        },
         "order": ["proton/" + name for name in os.environ["NTDLL_PATCHES"].split()],
     },
     "ntdll_sha256": ntdll_sha,
@@ -519,7 +504,6 @@ inputs = [
     "video.xml",
     "wine-pulse-cap-8ch.patch",
     llvm_mingw_archive,
-    os.environ["YIELD_ARCHIVE"],
     f"fex-{fex_commit}.tar.gz",
 ]
 for row in fex_bundled:
