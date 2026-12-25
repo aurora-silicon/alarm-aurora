@@ -1,0 +1,29 @@
+#!/bin/sh
+# SPDX-License-Identifier: MIT
+# Remembers across a power loss that Stage 2 has to be refreshed.
+#   --mark    a kernel changed: due from now on
+#   --clear   the package transaction ran update-aura to its end
+#   (none)    at boot, while it is still due: run update-aura
+# The mark is on disk before the boot menu gets the new kernel. If the power
+# goes before update-aura is through, the new kernel boots with the old
+# kernel's device trees, and nothing else repairs that.
+set -u
+due=${AURORA_STAGE2_DUE:-/var/lib/update-aura/stage2-due}
+case "${1:-}" in
+    --mark)
+        mkdir -p "${due%/*}" && : > "$due" && sync "$due" "${due%/*}"
+        ;;
+    --clear)
+        rm -f -- "$due"
+        ;;
+    '')
+        echo "update-aura: the last update stopped before Stage 2 was refreshed; finishing it" >&2
+        # A failure keeps the mark: the next boot tries again.
+        update-aura || exit
+        rm -f -- "$due"
+        ;;
+    *)
+        echo "usage: aurora-stage2-due [--mark|--clear]" >&2
+        exit 2
+        ;;
+esac

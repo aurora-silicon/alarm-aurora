@@ -22,7 +22,7 @@
 # Stage 1; the stage2-sign-hook marker tells aurora-secboot stage1 build so.
 pkgname=update-aura
 pkgver=20261023
-pkgrel=33
+pkgrel=35
 pkgdesc='Aurora Silicon Stage 2 updater and maintenance scripts'
 arch=('any')
 url='https://github.com/aurora-silicon/alarm-aurora'
@@ -53,12 +53,16 @@ source=("asahi-scripts-${pkgver}.tar.gz::https://github.com/asahi-alarm/asahi-sc
         90-aurora-stage2.preset
         functions.sh
         initcpio-hook-aurora
-        aurora-upgrade-offer.sh)
+        aurora-upgrade-offer.sh
+        aurora-stage2-due
+        aurora-stage2-due.service
+        05-aurora-stage2-due.hook
+        91-aurora-stage2-due.preset)
 install=update-aura.install
 sha256sums=(
   '64c7e8d50f7ad37d58a64d1f1bc7c8848d7507093f40172e6dbce75c72b26ce4'
   'a0382425fb2ad35261c89301d4875497e020516bd91af0ba83f0503c9bdf6c8d'
-  'bd6afb8f6495691f81e45e9ce1bd5029127c4dd744a949a4a783a949e4642322'
+  '3a701952b83a0dd33567774d75e20670b32452b4b022fd853c774e165a4647ce'
   '3c830924a063285aaced0f53b172f67b63aaa408f21d0c4dad6925adb0fef7df'
   'dcc46ba5e68ef36a615e38d16523a232d494de2a8d55343c40b59221711f3b17'
   '06996ad502703b6ee92f1b6e1f23867e7b911fe66bf372c71fa8aecfaacc304c'
@@ -71,11 +75,15 @@ sha256sums=(
   '8bd2a28377b57da2a44197656d2dd8e04864333bacb5f3652d242f322f427baf'
   'ff003b78e5aa14131aa17bc9812f444f99d6829c09da627c45d874c1c90d48a0'
   '6955db0b7c8dbd696764ad1ba77ad9a3d08bdcceaea717f116238a29feaf7b8e'
+  '9c49b8369c91f675b22ed26c119d83ae8fe068ee40e207ba6bee35349949e2e5'
+  'd90acc5aa72aed7b2b2143da2c3fca210e3c50c64c85b1b6dfcce8c47379e79e'
+  'c77ab9cb671caa8acc74a5014ebc548b6b0fe7364efd27bd66dcc3550ea99c7d'
+  '73b504dc27b660f7be9a3b3e1b82189a58c1727d2e5ce033db3ad963e0930152'
 )
 b2sums=(
   'd39055c0fea22fd52821197bdb78610ab943e5e1418d344795dab82b381b94eddd89641bdf60357411b2c14caf96eb19a4a23bd258d3a00127e70679a7ca8770'
   'a4afe6ee9c6d8905f7c0ea66c9b41f40759c90c141f1ab712ec1e4a8d0f9af743920e800de0023c2029136f50f93460bd8febf114e3ba1e7eaeb03e5b7617e9b'
-  '6fdd4967483eb6311fbe46e4793acdb755d987d2c8e422e2eed4a16b4886b03cea16b4bd9babe8d7557145a2843d5c94634b8cbeb411e833eec34aeebd380116'
+  'f0aa8533167e3dfcfad36a2951cb1c5340758818948c1aa24b7ad5674fa40c34d7e54e10722bf5a68e72642365ed1220e7ee1a82c8a5a029f0c2685b4bf90df0'
   '4c07ef3608fe6c9893a8b66e986f705fee00354f03f6b86245c85ac3a714142b0154739b1cfb60d6220b2b6267a8f432302e4060c26a7d0fd6afea87c923b712'
   'be4cb7efb51f151308c6204036582ff16b8d3749de4574ade08e8aaaca093a6f8f19162b566dc3e3a87cb5d280486e4925f2b3221ee7846c2c65f8fde1bb4ea6'
   '44e4e19898c8991ad1bdba63d97f46640a5fe6652167c44d7d5592e8aeeec3783c26b2db6bb9aac171dc23448f948ef7f2d0ff4cb76470ba3f4b5e12f012209a'
@@ -88,6 +96,10 @@ b2sums=(
   '93ae0ee5ad459c963c7a94229db6a3ddb78dc819095a5174781cf2122f5e5288d375ed5198601b995442fde8a98dc1ddbd2a30bfa3657b5c1ff1d6676658b3dc'
   '965016153b195c42d4ae370cb42bb11a2b48f86f2fc35008219ab1cbf7f57af301f5c95252218f18411155c9d978eab1c0d21756bac5715ebbe0aebcc3495895'
   '4cd2bb198a0d6e766e6860abc2ce907d7eb0252a4e7adb7b3f15eed585c7053af8c4276023fa18611c584df81663f96e54590015148d287c89a1d2d7002615d6'
+  '307a45f7415a7375f31d2b6ebe156f2a8a2036f9b368d437cad240b9cd22ebb0046c272a1d5eb54c1998580e966357489ede7785783f1720810638839eb6fea3'
+  '7a970ff910162c84a37c56f75bed2b269c1a8b5b8ea8759a190baa58d591c763f4ae271b64af5c0540ded7d1fc81ee4bc9e49f6804d1d02134275d93b852686f'
+  '3147d774b91a30b6321a8dd79850a62a78e655112011b167bf6207e74f8fe15542a5bcfd4f8ee6958b12637a4ac5579144f96aac3215ed5c3c694f271d5cb203'
+  'f3ca1f6feea07a12fc34a7765155405d27a76dc16d82da1e37320ccc26be5b76df035e79088e5fc275928bea7805b1b1d9151d76ba2990d3e583cb2c8e564b51'
 )
 
 prepare() {
@@ -158,6 +170,12 @@ package() {
   install -Dm644 -t "$pkgdir/usr/lib/systemd/system" aurora-stage2-commit.service \
     aurora-stage2-guard.service aurora-stage2-guard.timer
   install -Dm644 90-aurora-stage2.preset "$pkgdir/usr/lib/systemd/system-preset/90-aurora-stage2.preset"
+  # Finishes a Stage 2 refresh that a power loss interrupted. 90-aurora-stage2.preset
+  # is Fedora's file, so this unit has its own.
+  install -Dm755 aurora-stage2-due "$pkgdir/usr/libexec/aurora/aurora-stage2-due"
+  install -Dm644 aurora-stage2-due.service "$pkgdir/usr/lib/systemd/system/aurora-stage2-due.service"
+  install -Dm644 91-aurora-stage2-due.preset "$pkgdir/usr/lib/systemd/system-preset/91-aurora-stage2-due.preset"
+  install -Dm644 05-aurora-stage2-due.hook "$pkgdir/usr/share/libalpm/hooks/05-aurora-stage2-due.hook"
   # aurora-secboot stage1 build --enforce looks for this marker before it builds
   # a Stage 1 that refuses unsigned Stage 2s.
   install -Dm644 /dev/null "$pkgdir/usr/share/aurora/stage2-sign-hook"

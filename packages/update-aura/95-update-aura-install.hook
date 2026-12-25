@@ -14,4 +14,5 @@ Target = usr/lib/asahi-boot/*
 [Action]
 Description = Updating Stage 2 (aura) image...
 When = PostTransaction
-Exec = /usr/bin/update-aura
+# Not due any more once it ran to its end; its message says if it was refused.
+Exec = /usr/bin/sh -c '/usr/bin/update-aura; status=$?; /usr/libexec/aurora/aurora-stage2-due --clear; exit $status'

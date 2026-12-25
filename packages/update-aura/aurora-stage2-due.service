@@ -1,0 +1,16 @@
+[Unit]
+Description=Finish a Stage 2 update that was interrupted
+ConditionPathExists=/var/lib/update-aura/stage2-due
+# A running trial is committed first; update-aura leaves an open one alone.
+After=local-fs.target multi-user.target aurora-stage2-commit.service
+# Avoid the target's implicit ordering before its wanted services.
+DefaultDependencies=no
+Before=shutdown.target
+Conflicts=shutdown.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/libexec/aurora/aurora-stage2-due
+
+[Install]
+WantedBy=multi-user.target

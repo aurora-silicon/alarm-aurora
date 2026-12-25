@@ -19,6 +19,10 @@ the ESP at boot. `update-aura` composes aura, the newest installed kernel's devi
 (`/usr/lib/modules/<release>/dtbs`) and U-Boot into the ESP Stage 2. GRUB boots with the device tree
 U-Boot hands it, so there is no `/boot/dtb` link to keep.
 
+If the power goes before that hook is through, the new kernel boots with the old Stage 2. `05-aurora-stage2-due.hook`
+therefore writes `/var/lib/update-aura/stage2-due` before any hook touches the boot loader, and the `95-` hook removes it.
+While it is there, `aurora-stage2-due.service` runs `update-aura` at the next boot.
+
 The updater is fedora-aurora's (aurora-silicon/fedora-aurora#193): `packages/update-aura/bootchain.py`,
 its test suite, the units and the preset are Fedora's `packages/update-aura` files byte for byte
 (`tests/test_update_m1n1.py` checks their git blob ids). `bootchain_arch.py` gives that code Arch's
