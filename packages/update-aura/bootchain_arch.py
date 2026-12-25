@@ -196,8 +196,9 @@ class ArchUpdate(bootchain.Update):
                     raise Refused('Stage 2 read-back failed')
                 if previous is not None:
                     bootchain.replace_file(target.with_name(target.name + '.old'), previous)
-                os.replace(staged, target)
-                bootchain.sync_dir(target.parent)
+                with bootchain.keep_open(target):
+                    os.replace(staged, target)
+                    bootchain.sync_renamed(target)
             finally:
                 staged.unlink(missing_ok=True)
         elif (unloaded := self.stage1_hold(target)):
