@@ -6,7 +6,7 @@ on:
         description: Optional native build IDs, oldest first (later runs win). Empty resolves the newest build of every recipe
         default: ''
       base-release:
-        description: Optional snapshot to carry unchanged recipes from. Empty uses the newest testing-* release
+        description: Optional snapshot to carry unchanged recipes from and to compare versions with. Empty uses the newest testing-* release
         default: ''
       release-tag:
         description: Optional new tag. Empty creates testing-YYYYMMDD.N
@@ -237,9 +237,13 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           ALLOW_DOWNGRADE: ${{ inputs.allow-downgrade || false }}
           BUILD_RUN: ${{ inputs.build-run }}
+          BASE_RELEASE: ${{ inputs.base-release }}
         run: |
           set -euo pipefail
-          previous=$("$GITHUB_WORKSPACE/scripts/gh-retry" api "repos/$GITHUB_REPOSITORY/releases?per_page=100" \
+          # A named base is what the new snapshot replaces, as on Fedora. The newest
+          # snapshot may never have been deployed and hold packages main took back.
+          previous=$BASE_RELEASE
+          [[ -n $previous ]] || previous=$("$GITHUB_WORKSPACE/scripts/gh-retry" api "repos/$GITHUB_REPOSITORY/releases?per_page=100" \
             --jq '[.[] | select(.tag_name | startswith("testing-"))] | sort_by(.created_at) | last | .tag_name // ""')
           if [[ -z $previous ]]; then echo 'No previous snapshot.'; echo 'status=new' >> "$GITHUB_OUTPUT"; exit 0; fi
           "$GITHUB_WORKSPACE/scripts/gh-retry" release download "$previous" --repo "$GITHUB_REPOSITORY" --pattern aurora.db.tar.gz --dir previous-db
