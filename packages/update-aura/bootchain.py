@@ -551,6 +551,32 @@ def sync_dir(path):
 
 
 @contextmanager
+def keep_open(path):
+    """Keep the blocks of the file at path allocated while another one is renamed over it."""
+    fd = os.open(path, os.O_RDONLY) if path.exists() else None
+    try:
+        yield
+    finally:
+        if fd is not None:
+            os.close(fd)
+
+
+def sync_renamed(path):
+    """Make a rename to path durable, while keep_open() still holds the replaced file.
+
+    On FAT the directory fsync removes the old name, but does not write the
+    target's own entry; the file fsync does. In the other order both names can
+    own the same blocks on disk.
+    """
+    sync_dir(path.parent)
+    fd = os.open(path, os.O_RDONLY)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+
+@contextmanager
 def staged_file(path, data):
     """Same-directory staging; exceptions never expose a partially written file."""
     fd, name = tempfile.mkstemp(prefix=f'.{path.name}.', dir=path.parent)
@@ -570,8 +596,9 @@ def staged_file(path, data):
 
 def replace_file(path, data):
     with staged_file(path, data) as staged:
-        os.replace(staged, path)
-        sync_dir(path.parent)
+        with keep_open(path):
+            os.replace(staged, path)
+            sync_renamed(path)
 
 
 def grub_vercmp(a, b):
@@ -1572,8 +1599,9 @@ class Update:
         self.flush_esp()
         if backup.read_bytes() != previous or pin.read_bytes() != digest:
             raise Refused('CTXR rollback readback failed')
-        os.replace(candidate, target)
-        sync_dir(target.parent)
+        with keep_open(target):
+            os.replace(candidate, target)
+            sync_renamed(target)
         self.flush_esp()
         if (target.read_bytes() != payload or backup.read_bytes() != previous
                 or pin.read_bytes() != digest or self.marker(marker) != ('spent', relative)):
@@ -2487,9 +2515,10 @@ class Update:
                 self.verify_ctxr_backup(backup, saved, details)
                 self.verify_ctxr_selection(details, payload, trial_boot=True)
             # Same-directory rename publishes exactly the verified trial file.
-            os.replace(candidate, target)
-            published = True
-            sync_dir(target.parent)
+            with keep_open(target):
+                os.replace(candidate, target)
+                published = True
+                sync_renamed(target)
             self.flush_esp()
             if hashlib.sha256(target.read_bytes()).hexdigest() != details['sha256']:
                 raise Refused('committed Stage 2 read-back sha256 mismatch')
@@ -2518,18 +2547,24 @@ class Update:
                 self.verify_ctxr_backup(backup, saved, details)
             # Restore both original names before allocating any more ESP space.
             # A failed restore must leave the older backup in .prev.saved.
-            if published:
-                os.replace(backup, target)
-            if rotating:
-                os.replace(saved, backup)
-            elif ctxr and not published:
-                # The receipt records an absent backup. Before publication
-                # the new .prev is a duplicate, after it the restore above
-                # has already consumed .prev. Preserve unexpected files.
-                if self.file_hash(backup) == self.file_hash(target) == details['previous_sha256']:
-                    backup.unlink()
+            with keep_open(target):
+                if published:
+                    os.replace(backup, target)
+                if rotating:
+                    os.replace(saved, backup)
+                elif ctxr and not published:
+                    # The receipt records an absent backup. Before publication
+                    # the new .prev is a duplicate, after it the restore above
+                    # has already consumed .prev. Preserve unexpected files.
+                    if self.file_hash(backup) == self.file_hash(target) == details['previous_sha256']:
+                        backup.unlink()
+                try:
+                    sync_renamed(target)
+                except OSError:
+                    self.flush_esp()
+                    raise
+            # The replaced image is released first: the candidate may need its space.
             try:
-                sync_dir(target.parent)
                 if published:
                     replace_file(candidate, payload)
                     if not rotating and not ctxr:
@@ -2662,8 +2697,9 @@ class Update:
                     raise Refused('Stage 2 read-back failed')
                 if previous is not None:
                     replace_file(target.with_name(target.name + '.old'), previous)
-                os.replace(staged, target)
-                sync_dir(target.parent)
+                with keep_open(target):
+                    os.replace(staged, target)
+                    sync_renamed(target)
             finally:
                 staged.unlink(missing_ok=True)
         elif (unloaded := self.stage1_hold(target)):

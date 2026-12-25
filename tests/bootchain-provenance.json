@@ -1,11 +1,11 @@
 {
   "repository": "https://github.com/aurora-silicon/fedora-aurora",
-  "commit": "31754baca78229d22a5eb61dcd1851c194850002",
+  "commit": "0b6eb70bae36d0f81572ca500899009505f5117c",
   "source_directory": "packages/update-aura",
   "copy_directory": "packages/update-aura",
   "upstream_files_sha256": {
-    "bootchain.py": "3c830924a063285aaced0f53b172f67b63aaa408f21d0c4dad6925adb0fef7df",
-    "test_bootchain.py": "06996ad502703b6ee92f1b6e1f23867e7b911fe66bf372c71fa8aecfaacc304c"
+    "bootchain.py": "97d667127b00d55b913b3acfe5c921c4d7578720aed0c25aac7f7d0e4fc272b6",
+    "test_bootchain.py": "f2d042426234c7d6ea3a5326fc024444543f5a2ffbea2c8fd357b786b443ff68"
   },
-  "adaptations": "None in these files: change them in fedora-aurora first and copy them here. Arch-specific paths are handled in bootchain_arch.py. Vendored from fedora-aurora#1014 (31754baca782, on fedora-aurora main c6883c40): keeps the live Stage 2 when the U-Boot is older than the source the aura release needs (UBOOT_MINIMUMS)."
+  "adaptations": "None in these files: change them in fedora-aurora first and copy them here. Arch-specific paths are handled in bootchain_arch.py. Vendored from fedora-aurora#1014 (31754baca782, on fedora-aurora main c6883c40): keeps the live Stage 2 when the U-Boot is older than the source the aura release needs (UBOOT_MINIMUMS). Then 0b6eb70bae36: syncs the renamed Stage 2 before its directory."
 }
