@@ -157,7 +157,7 @@ this recipe with every file it uses (`build-ntdll.sh`, `build-fex-wine.sh`,
 `verify-proton.py`, `arm64x.py`, `prepare-proton.py`, `wine-sve-guard.patch`,
 `wine-pulse-cap-8ch.patch`, the vendored `e813ca57` reversal) and the exact upstream inputs (Valve Wine 981e2f0b,
 GE-Proton11-9's source tree, Wine-Staging 6cc805ea, Vulkan-Docs v1.4.357
-`vk.xml`/`video.xml`, Aurora FEX 0b43167b plus its ten pinned submodules,
+`vk.xml`/`video.xml`, Aurora FEX 125e8f23 plus its ten pinned submodules,
 Aurora vkd3d-proton bdbbec85 with its pinned SPIRV-Headers, Vulkan-Headers,
 dxil-spirv and dxbc-spirv, Aurora DXVK c729a40e with its own header,
 libdisplay-info and dxbc-spirv pins, and the aurora-steam-native 6ef14dee tree

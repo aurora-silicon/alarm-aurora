@@ -258,10 +258,10 @@
   },
   "fex-emu": {
     "repository": "https://github.com/aurora-silicon/fex",
-    "commit": "0b43167b5989f7d3c4fa72b9f5224153f280ce29",
-    "source_url": "https://codeload.github.com/aurora-silicon/fex/tar.gz/0b43167b5989f7d3c4fa72b9f5224153f280ce29",
-    "archive_root": "fex-0b43167b5989f7d3c4fa72b9f5224153f280ce29",
-    "sha256": "f454787b498034f0796e598ce946a5e1e8936e80818a855e62d27e32e0f47926",
+    "commit": "125e8f23711509a9f24ea348b34cbceaacf66ade",
+    "source_url": "https://codeload.github.com/aurora-silicon/fex/tar.gz/125e8f23711509a9f24ea348b34cbceaacf66ade",
+    "archive_root": "fex-125e8f23711509a9f24ea348b34cbceaacf66ade",
+    "sha256": "449cb923b8a7be08c96b76bbb840831189b25e0f232e88d0cd7de31e40eee98c",
     "version": "2610",
     "extra_sources": {
       "cpp-optparse": {
@@ -427,7 +427,7 @@
   "aurora-proton": {
     "repository": "https://github.com/GloriousEggroll/proton-ge-custom",
     "commit": "01bfbf67b35418fdd705f2be09e0bfb43eece24b",
-    "fex_commit": "0b43167b5989f7d3c4fa72b9f5224153f280ce29",
+    "fex_commit": "125e8f23711509a9f24ea348b34cbceaacf66ade",
     "version": "11.9",
     "upstream_version": "11-9",
     "source_url": "https://github.com/GloriousEggroll/proton-ge-custom/releases/download/GE-Proton11-9/GE-Proton11-9-aarch64.tar.gz",
@@ -553,7 +553,7 @@
     "corresponding_source": {
       "archive_file": "aurora-proton-11.9-24-source.tar",
       "source_url": "https://github.com/aurora-silicon/alarm-aurora/releases/download/source-cache/aurora-proton-11.9-24-source.tar",
-      "sha256": "ba1cb30e4126c472fb8cb863572b5e2729345767bf1c662ad9f398e26b3e2f37"
+      "sha256": "8085acca377181461c1700ee735226f72f06ddc826b2bb8fc9c78f3d71ca73ad"
     },
     "vkd3d_commit": "bdbbec853205ee8f2e0cef0eb6b0170104583460"
   },
