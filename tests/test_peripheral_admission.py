@@ -109,13 +109,14 @@ class PeripheralAdmissionTests(unittest.TestCase):
             root = Path(temporary)
             self.neo(root)
             self.firmware(root, 'apple/tpmtfw-j700.bin', 'apple/j700-aop-als-cal.bin', *MT7932_FIRMWARE)
+            # In initrd (bluetooth=False), Wi-Fi and Bluetooth are deferred to real root.
             calls, stderr = self.admit(root, NEO)
-            self.assertEqual(calls, ['xhci-pci', 'dockchannel-hid', 'aop', 'mt7932-fullmac'], stderr)
+            self.assertEqual(calls, ['xhci-pci', 'dockchannel-hid', 'aop'], stderr)
             calls, stderr = self.admit(root, NEO, bluetooth=True)
             self.assertEqual(calls, ['xhci-pci', 'dockchannel-hid', 'aop', 'mt7932-fullmac', 'mt7932_bt_pcie'], stderr)
 
             (root / 'firmware' / MT7932_FIRMWARE[0]).unlink()
-            calls, stderr = self.admit(root, NEO)
+            calls, stderr = self.admit(root, NEO, bluetooth=True)
             self.assertEqual(calls, ['xhci-pci', 'dockchannel-hid', 'aop'])
             self.assertIn(b'required firmware is missing: ' + MT7932_FIRMWARE[0].encode(), stderr)
 
@@ -172,12 +173,13 @@ class PeripheralAdmissionTests(unittest.TestCase):
             root = Path(temporary)
             calls, stderr = self.admit(root, NEO)
             self.assertEqual(calls, ['xhci-pci', 'dockchannel-hid', 'aop'], stderr)
-        # An MT7932 behind wifi0 on another board is admitted as on the Neo.
+        # An MT7932 behind wifi0 on another board is admitted in real root as on the Neo.
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             self.firmware(root, 'apple/tpmtfw-j413.bin', *MT7932_FIRMWARE)
-            calls, stderr = self.admit(root, M2, radio='pci14c3,7932', trackpad_firmware='apple/tpmtfw-j413.bin')
-            self.assertEqual(calls, ['xhci-pci', 'dockchannel-hid', 'aop', 'mt7932-fullmac'], stderr)
+            calls, stderr = self.admit(root, M2, radio='pci14c3,7932', trackpad_firmware='apple/tpmtfw-j413.bin',
+                                       bluetooth=True)
+            self.assertEqual(calls, ['xhci-pci', 'dockchannel-hid', 'aop', 'mt7932-fullmac', 'mt7932_bt_pcie'], stderr)
 
     def test_other_macs_keep_their_keyboard_driver(self):
         # M2 and later MacBooks use the same driver; desktops only load it.
@@ -405,19 +407,18 @@ class PeripheralAdmissionTests(unittest.TestCase):
                 self.assertGreaterEqual(elapsed, 2.5)
                 self.assertLess(elapsed, 10)
 
-    def test_initrd_bundles_wireless_regulatory_db_and_rebuilds_on_upgrade(self):
+    def test_initrd_omits_radio_modules_and_keeps_wireless_regdb_for_real_root(self):
         install_hook = (PACKAGE / 'aurora-vendor.install').read_text().splitlines()
-        self.assertIn("  add_module 'mt7932-fullmac?'", install_hook)
-        self.assertIn("  add_module 'mt7932_bt_pcie?'", install_hook)
+        self.assertNotIn("  add_module 'mt7932-fullmac?'", install_hook)
+        self.assertNotIn("  add_module 'mt7932_bt_pcie?'", install_hook)
         self.assertNotIn('  add_module mt7932-fullmac', install_hook)
         self.assertNotIn('  add_module mt7932_bt_pcie', install_hook)
-        self.assertIn('  add_file /usr/lib/firmware/regulatory.db', install_hook)
-        self.assertIn('  add_file /usr/lib/firmware/regulatory.db.p7s', install_hook)
+        self.assertNotIn('  add_file /usr/lib/firmware/regulatory.db', install_hook)
+        self.assertNotIn('  add_file /usr/lib/firmware/regulatory.db.p7s', install_hook)
         alpm_hook = (PACKAGE / 'aurora-firmware.hook').read_text().splitlines()
-        for target in ('usr/lib/initcpio/install/aurora-vendor',
-                       'usr/lib/firmware/regulatory.db',
-                       'usr/lib/firmware/regulatory.db.p7s'):
-            self.assertIn(f'Target = {target}', alpm_hook)
+        self.assertIn('Target = usr/lib/initcpio/install/aurora-vendor', alpm_hook)
+        self.assertNotIn('Target = usr/lib/firmware/regulatory.db', alpm_hook)
+        self.assertNotIn('Target = usr/lib/firmware/regulatory.db.p7s', alpm_hook)
         self.assertTrue(any(l.startswith("Exec = /usr/bin/sh -c 'for preset in /etc/mkinitcpio.d/*.preset") and 'exec /usr/bin/mkinitcpio -P' in l for l in alpm_hook))
         pkgbuild = (PACKAGE / 'PKGBUILD').read_text()
         self.assertIn("'wireless-regdb'", pkgbuild)

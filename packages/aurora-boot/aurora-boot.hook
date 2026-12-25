@@ -17,6 +17,7 @@ Target = usr/lib/initcpio/install/aurora-lib-guard
 Target = usr/lib/initcpio/hooks/aurora-lib-guard
 Target = usr/libexec/aurora/aurora-lib-guard
 Target = usr/lib/aurora/initrd/aurora-lib-guard.service
+Target = usr/lib/initcpio/install/aurora-initrd-trim
 
 [Action]
 # Omarchy (limine-mkinitcpio) and other loaders that build their own
