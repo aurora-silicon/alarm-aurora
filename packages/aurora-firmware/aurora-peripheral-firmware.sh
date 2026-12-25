@@ -31,7 +31,12 @@ dt_nodes() {
 # the firmware is reachable, and every PCI xHCI probes once. A Mac without the
 # file probes the same way it would have at autoload. This comes first: under
 # set -e, a failed optional load below would otherwise leave the ports unbound.
-"$modprobe_command" xhci-pci
+if [ "${AURORA_ADMIT_INPUT_ONLY:-0}" = 1 ]; then
+  input_status=0
+  "$modprobe_command" xhci-pci || input_status=$?
+else
+  "$modprobe_command" xhci-pci
+fi
 
 # LEGACY-BUILTIN-XHCI(2027-03-15): a kernel with xhci-pci built in probed the
 # controller long before this handoff and nothing retried it. Such a kernel
@@ -51,6 +56,14 @@ if [ -d "$xhci_module" ] && [ ! -e "$xhci_module/initstate" ] &&
       echo "Aurora: ASMedia xHCI $name probe failed" >&2
     fi
   done
+fi
+
+# Early real-root input and emergency-shell admission: load only USB xHCI and
+# built-in DockChannel keyboard/trackpad drivers, without waiting on AOP or
+# Wi-Fi/Bluetooth (admitted later by aurora-peripherals.service).
+if [ "${AURORA_ADMIT_INPUT_ONLY:-0}" = 1 ]; then
+  "$modprobe_command" dockchannel-hid || input_status=$?
+  exit "$input_status"
 fi
 
 # An AOP ambient light sensor whose node names a calibration file reads it

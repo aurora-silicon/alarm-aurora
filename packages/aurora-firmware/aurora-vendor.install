@@ -16,12 +16,20 @@ build() {
   add_module 'xhci-pci?'
   add_module vfat
   add_file /usr/lib/modprobe.d/aurora-firmware-order.conf
-  for binary in bash mount umount mkdir tr cpio grep find modprobe udevadm cp rm sha256sum; do
+  for binary in bash mount umount mkdir tr cpio grep find modprobe udevadm blkid sleep cp mv rm sha256sum; do
     add_binary "$(command -v "$binary")"
   done
   add_file /usr/libexec/aurora/peripheral-firmware
   add_file /usr/libexec/aurora/load-vendor-firmware
   add_file /usr/lib/aurora/initrd/aurora-vendor-firmware.service /usr/lib/systemd/system/aurora-vendor-firmware.service
   add_symlink /usr/lib/systemd/system/initrd.target.wants/aurora-vendor-firmware.service ../aurora-vendor-firmware.service
+  add_file /usr/lib/systemd/system/aurora-emergency-input.service
+  add_symlink /usr/lib/systemd/system/emergency.target.wants/aurora-emergency-input.service ../aurora-emergency-input.service
+  # Mark fresh first-boot images so initrd vendor firmware and peripheral
+  # admission stay enabled on boot 1 before firstboot completes.
+  if [[ -n ${BUILDROOT:-} && -e ${AURORA_FIRSTBOOT_PENDING:-/var/lib/aurora/firstboot/pending} ]]; then
+    mkdir -p "$BUILDROOT/etc/aurora"
+    : > "$BUILDROOT/etc/aurora/initrd-firstboot"
+  fi
 }
 help() { echo 'Extract vendor firmware and admit Apple peripherals in the systemd initrd.'; }
