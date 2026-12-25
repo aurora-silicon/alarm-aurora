@@ -22,7 +22,7 @@
 # Stage 1; the stage2-sign-hook marker tells aurora-secboot stage1 build so.
 pkgname=update-aura
 pkgver=20261023
-pkgrel=33
+pkgrel=34
 pkgdesc='Aurora Silicon Stage 2 updater and maintenance scripts'
 arch=('any')
 url='https://github.com/aurora-silicon/alarm-aurora'
