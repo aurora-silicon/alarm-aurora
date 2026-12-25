@@ -1,4 +1,5 @@
-"""Verify compiler cache (kernel + Mesa) and nproc parallelism wiring."""
+"""Verify compiler cache and nproc parallelism wiring."""
+import json
 import os
 from pathlib import Path
 import re
@@ -130,7 +131,7 @@ class KernelBuildCacheTests(unittest.TestCase):
         key = "alarm-ccache-v1-${{ matrix.package }}-${{ runner.arch }}-${{ hashFiles(format('packages/{0}/**', matrix.package), 'images/base.json') }}"
         self.assertEqual(text.count(f'key: {key}'), 2)
         self.assertIn('alarm-ccache-v1-${{ matrix.package }}-${{ runner.arch }}-\n', text)
-        self.assertIn("if: matrix.package == 'linux-aurora' || matrix.package == 'mesa-aurora'", text)
+        self.assertIn("success() && steps.ccache.outcome == 'success' &&", text)
         self.assertIn("steps.ccache.outputs.cache-hit != 'true'", text)
         self.assertIn("github.ref == 'refs/heads/main' && github.event_name != 'pull_request'", text)
         self.assertIn('linux-aurora) ccache_size=5G ;;', text)
@@ -144,9 +145,22 @@ class KernelBuildCacheTests(unittest.TestCase):
             '-e CCACHE_COMPRESSIONLEVEL=6',
             '-e CCACHE_COMPILERCHECK=content',
             '-e CCACHE_NOHASHDIR=true',
-            '-e "CCACHE_SLOPPINESS=time_macros,include_file_mtime,include_file_ctime,random_seed"',
+            '-e "CCACHE_SLOPPINESS=time_macros,file_macro,locale,pch_defines,include_file_ctime,include_file_mtime,random_seed"',
         ):
             self.assertIn(env_flag, text)
+
+    def test_docker_gets_ccache_arguments_for_exactly_the_cached_packages(self):
+        text = WORKFLOW.read_text()
+        cached = json.loads(re.search(r"fromJSON\('(\[[^']+\])'\), matrix\.package", text).group(1))
+        script = text.split('          ccache_args=()\n', 1)[1].split('          docker run ', 1)[0]
+        script = 'ccache_args=()\n' + script.replace("'${{ matrix.package }}'", '"$1"') + 'printf "%s\\n" "${ccache_args[@]}"\n'
+        for package in (*cached, 'libinput'):
+            with self.subTest(package=package), tempfile.TemporaryDirectory() as tmpdir:
+                args = subprocess.run(['bash', '-euo', 'pipefail', '-c', script, 'test', package], cwd=tmpdir,
+                                      capture_output=True, text=True, check=True).stdout.split('\n')
+                self.assertEqual('CCACHE_DIR=/src/cache/ccache' in args, package in cached)
+                links = any(arg.startswith('PATH=/usr/lib/ccache/bin:') for arg in args)
+                self.assertEqual(links, package in cached and package not in ('linux-aurora', 'mesa-aurora'))
 
     def test_packages_workflow_yaml_and_shell_syntax(self):
         subprocess.run(['bash', '-n', str(PKGBUILD)], check=True)

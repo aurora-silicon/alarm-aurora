@@ -18,6 +18,7 @@ ESP/limine.conf                              the menu, written by aurora-limine-
 ESP/Aurora/limine/<pkgbase>/Image            copy of /boot/vmlinuz-<pkgbase>
 ESP/Aurora/limine/<pkgbase>/initramfs.img    copy of /boot/initramfs-<pkgbase>.img
 ESP/Aurora/limine/<pkgbase>/linux.efi        the two as a UKI, on a Mac with a CTXR exec window only
+ESP/Aurora/limine/@previous/                 the previous kernel (below)
 ESP/Aurora/limine/state                      pending, switched, or native (absent: not moved)
 ESP/EFI/limine/BOOTAA64.EFI                  Limine while the move is pending
 ESP/EFI/BOOT/BOOTAA64.EFI                    U-Boot's loader slot: GRUB, then Limine once switched
@@ -120,6 +121,45 @@ binary in U-Boot's slot is the installed one, and reports a pending one-shot and
 the running kernel. Exit 0 means every check passed, 1 that one failed. An install that does not use
 Aurora's Limine is skipped with exit 0; `--require` makes that a failure.
 
+## The previous kernel
+
+pacman removes the old kernel when it installs the new one, so if the new one does not start there is nothing else
+in the menu to start. So an upgrade that replaces the running kernel keeps it: `aurora-limine-update` copies the files it
+started from to `Aurora/limine/@previous/` and lists them as `<name> (previous kernel <release>)`, after the
+installed kernels. The default stays the new kernel. `10-aurora-limine-keep.hook` sets the modules aside before the
+transaction, and they go back to `/usr/lib/modules/<release>` without `pkgbase`, `vmlinuz` and the device trees, so
+`update-aura` and `mkinitcpio` do not take them for an installed kernel.
+
+- Only a kernel that is running is kept. After two upgrades without a restart, the entry is still the kernel that runs.
+- The new kernel comes first. When the ESP is short of room, or anything about keeping the old one fails, the old one
+  goes, with a message.
+- It needs this version of `aurora-boot` to be installed before the upgrade starts. The first `pacman -Syu` that brings
+  both does not keep a kernel yet.
+- The device trees are the new kernel's: Stage 2 hands them over, and it follows the installed kernel. If the new
+  kernel's trees are what fails, this entry does not help. A kernel whose `dtb-abi` generation is lower than every
+  installed kernel's could not start with those trees, so it is not kept.
+- If its initramfs was rebuilt since the last restart, the copy has the rebuilt one.
+- `kernel-modules-hook` deletes modules no package owns at the next boot, so with it installed nothing is kept.
+
+To go back, press a key while Limine counts down and choose the entry. To stay on that kernel, install its packages
+from pacman's cache. pacman does not own the kept modules, so it needs to be told to replace them:
+
+```
+cd /var/cache/pacman/pkg
+sudo pacman -U --overwrite 'usr/lib/modules/*' linux-aurora-<version>-aarch64.pkg.tar.xz \
+  linux-aurora-headers-<version>-aarch64.pkg.tar.xz aurora-userpages-<version>-aarch64.pkg.tar.xz
+```
+
+The next `pacman -Syu` would bring the newer kernel again; `IgnorePkg = linux-aurora linux-aurora-headers aurora-userpages`
+in `/etc/pacman.conf` holds it back until a fixed one is out.
+
+To switch it off, which also removes the copy and its modules:
+
+```
+sudo mkdir -p /etc/aurora && sudo touch /etc/aurora/no-previous-kernel
+sudo /usr/lib/aurora/aurora-limine-update
+```
+
 ## One-shot boots
 
 `aurora-limine-oneshot get | set ID | clear` edits Limine's `LoaderEntryOneShot` in `ubootefi.var`. Limine
@@ -135,6 +175,8 @@ and its CRC unchanged, reads it back, and renames it over the original.
 - The menu keyboard works under U-Boot; `LoaderEntryOneShot` selects an entry once.
 - U-Boot's `BootNext` to a short-form `File()` path starts Limine with GRUB not involved; the store editor
   round-trips U-Boot's file byte-identical.
+- Previous kernel, in QEMU with edk2 and Limine 12.12.0: with a new kernel that hangs at its first instruction, the
+  entry in `@previous` started 7.3 up to its initramfs, as a UKI and as `protocol: linux`. Not yet on a Mac.
 - Not yet run on hardware: the packaged scripts themselves, and Limine in `EFI/BOOT/BOOTAA64.EFI` permanently.
 
 ## Later

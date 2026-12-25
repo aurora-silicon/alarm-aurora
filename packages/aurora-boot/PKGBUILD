@@ -1,11 +1,11 @@
 pkgname=aurora-boot
 pkgver=20261018
-pkgrel=45
+pkgrel=51
 pkgdesc='Aurora Alarm boot integration'
 arch=('any')
 license=('MIT')
 url='https://github.com/aurora-silicon/alarm-aurora'
-source=('90-aurora.conf' 'initialize-keyring' 'aurora-alarm-keyring.service' 'aurora-boot.hook' '80-aurora-image.preset' 'aurora-usb4.install' 'aurora-display.install' 'aurora-early-kms.install' 'aurora-early-kms' 'aurora-early-kms.service' '40-aurora-console.cfg' 'aurora-grub.hook' 'aurora-early-kms-wait' 'aurora-kms-handover.service' '45-aurora-mte.cfg' '10-aurora-kmod-static-nodes.conf' 'aurora-limine-migrate' 'aurora-limine-update' 'aurora-limine-cmdline' 'aurora-ubootvar' 'aurora-limine-oneshot' 'aurora-limine.hook' 'aurora-limine-confirm.service' 'aurora-limine.initcpio-post' 'aurora-limine-check' 'aurora-lib-guard.install' 'aurora-lib-guard.hook' 'aurora-lib-guard' 'aurora-lib-guard.service' 'aurora-install-modules')
+source=('90-aurora.conf' 'initialize-keyring' 'aurora-alarm-keyring.service' 'aurora-boot.hook' '80-aurora-image.preset' 'aurora-usb4.install' 'aurora-display.install' 'aurora-early-kms.install' 'aurora-early-kms' 'aurora-early-kms.service' '40-aurora-console.cfg' 'aurora-grub.hook' 'aurora-early-kms-wait' 'aurora-kms-handover.service' '45-aurora-mte.cfg' '10-aurora-kmod-static-nodes.conf' 'aurora-limine-migrate' 'aurora-limine-update' 'aurora-limine-cmdline' 'aurora-ubootvar' 'aurora-limine-oneshot' 'aurora-limine.hook' 'aurora-limine-keep.hook' 'aurora-limine-confirm.service' 'aurora-limine.initcpio-post' 'aurora-limine-check' 'aurora-lib-guard.install' 'aurora-lib-guard.hook' 'aurora-lib-guard' 'aurora-lib-guard.service' 'aurora-install-modules' 'aurora-initrd-check' 'aurora-initrd-check-all' 'aurora-initrd-check.hook')
 sha256sums=('50b7a7a281eec75ee350db73052d35377c0298340fd185ee1bb1721189d3f657'
             'd48870e0eb131c58b92147cd99663fd731ef3c956540b48e598e5c7989123fdd'
             'd1abff109369303df4e5ead2977d2642e0c13ce8a43a8841b97f9625aed6b59c'
@@ -22,12 +22,13 @@ sha256sums=('50b7a7a281eec75ee350db73052d35377c0298340fd185ee1bb1721189d3f657'
             'c9c484403313cec79d278d4f2dff226fc876856924fb2c6aa75078b2e8cb3d74'
             '0083299b672fcb4942dbe7a1e87938fbf32e0980299e3e0cb2c38276169220ac'
             'a1e727c7b6be0c16dbbefcfe119df2b4b1f25bfcbde0bbe61cd56c560159f43f'
-            '12ad26e21150696d41f693c3f9a7a3baf3dbb51604dcacf3159f3183d000daa7'
-            'a0a544235e1e3b1d3ecb648322245fc92d1e461175c8f94032f28c2fe7506a75'
+            '787547afef5105d9be6c059621f785449e91c9b8ebf8d92ec6f010d43bc836a3'
+            '34210a1045e946dc11db0ff8e1c555793e421a82424200b95c95d3ac03f4d7c8'
             'adb42efe4e324a1e93d558fdc34fed4b2300ff47857f850940ddcedffade6847'
             '673a5428723e85f492ed01a8c6b0b3429834bf3dcd03eec635ba2ecafb3b23ae'
             '67485bed74cc405250e4e51584ed64726afea9002162516df1397cb71b9e3eae'
             '055a09f4de9319bfb77b5cc0b752f2bd972520785aeacf13cb8725220cb5a523'
+            'c610eab7712d5842969fb2317880c4beeb9d2cc69e0b664c6cb0cc8e70d80fad'
             'f616604c4f5f6f1951867fbf3cccf342dce831254432557b1f4ef074c316b170'
             'f8e12c35e54effc684f4004ead1c1f42fb683b15bc22ff3dba0bd5d7530be506'
             'e055b8fe810989452786d1e893eb0362754ede3f44e3ac6452580c3415226a34'
@@ -35,7 +36,10 @@ sha256sums=('50b7a7a281eec75ee350db73052d35377c0298340fd185ee1bb1721189d3f657'
             'b5c9add9a4c45e7e31c7935752fafaa8e561a55e5cf04bdfca6c1c5d6c661fd5'
             '7d1615a1c53c32d9922d341590b03aaa61f6545085b9994c71f2d28c2abf6b38'
             '2f56a59d0d0da82d42f04162574176f6e15b5de3f763b515ce7f0b6998d8a948'
-            'd99f6323612fb4c50884caad332f63091b1028fe9889dbda8f8d30d1176f920e')
+            'd99f6323612fb4c50884caad332f63091b1028fe9889dbda8f8d30d1176f920e'
+            'eeed7299e113bfef5242844e376a9fced3be2790258940bf46605e5189167a6e'
+            'be2c5bf4167630a5e06a977c8ea4c2ef1142fc4bfb15012b7d66bd7ff5f44e59'
+            'f1145de0b5b5cda50bfa4fa8fd77b044ba52dd0b58418e8c2a2bc8f8656bfa64')
 package() {
   # T6050 boots without arm64.nomte (45-aurora-mte.cfg): aura 1.0.0b13 reserves the MTE tag
   # storage, and linux-aurora 7.3.0.aurora1-37 keeps MTE off on an Apple SoC that reserves none.
@@ -63,6 +67,9 @@ package() {
   install -Dm644 45-aurora-mte.cfg "$pkgdir/etc/default/grub.d/45-aurora-mte.cfg"
   install -Dm644 aurora-grub.hook "$pkgdir/usr/share/libalpm/hooks/95-aurora-grub.hook"
   install -Dm644 aurora-boot.hook "$pkgdir/usr/share/libalpm/hooks/95-aurora-boot.hook"
+  install -Dm755 aurora-initrd-check "$pkgdir/usr/libexec/aurora/aurora-initrd-check"
+  install -Dm755 aurora-initrd-check-all "$pkgdir/usr/libexec/aurora/aurora-initrd-check-all"
+  install -Dm644 aurora-initrd-check.hook "$pkgdir/usr/share/libalpm/hooks/96-aurora-initrd-check.hook"
   # Limine: opt-in move from GRUB (aurora-limine-migrate), docs/limine-boot.md. GRUB stays installed.
   local f
   for f in aurora-limine-migrate aurora-limine-update aurora-limine-cmdline aurora-ubootvar aurora-limine-oneshot aurora-limine-check; do
@@ -74,6 +81,8 @@ package() {
   ln -s ../lib/aurora/aurora-limine-check "$pkgdir/usr/bin/aurora-limine-check"
   # After 90-mkinitcpio-install and the 95-* hooks that rebuild the initramfs.
   install -Dm644 aurora-limine.hook "$pkgdir/usr/share/libalpm/hooks/99-aurora-limine.hook"
+  # Before pacman removes the running kernel's modules; and before any other hook touches them.
+  install -Dm644 aurora-limine-keep.hook "$pkgdir/usr/share/libalpm/hooks/10-aurora-limine-keep.hook"
   # Also refresh the ESP copies after direct mkinitcpio -P runs outside pacman (e.g. aurora-initrd-keymap).
   install -Dm755 aurora-limine.initcpio-post "$pkgdir/usr/lib/initcpio/post/95-aurora-limine"
   install -Dm644 aurora-limine-confirm.service "$pkgdir/usr/lib/systemd/system/aurora-limine-confirm.service"

@@ -201,6 +201,18 @@ EOF
         self.assertIn('install -Dm644 90-aurora-user-shutdown-timeouts.conf '
                       '"$pkgdir/usr/lib/systemd/user.conf.d/90-aurora-shutdown-timeouts.conf"', recipe)
 
+    def test_zram_swap_as_on_fedora(self):
+        directory = ROOT / 'packages' / 'aurora-system-fixes'
+        conf = (directory / 'zram-generator.conf').read_text()
+        self.assertEqual([line for line in conf.splitlines() if line and not line.startswith('#')],
+                         ['[zram0]', 'zram-size = min(ram, 8192)'])
+        recipe = (directory / 'PKGBUILD').read_text()
+        self.assertRegex(recipe, r"(?m)^depends=\([^)]*'zram-generator'")
+        # Not a zram-generator.conf.d drop-in: that would override the user's
+        # /etc/systemd/zram-generator.conf.
+        self.assertIn('install -Dm644 zram-generator.conf "$pkgdir/usr/lib/systemd/zram-generator.conf"', recipe)
+        self.assertNotIn('$pkgdir/usr/lib/systemd/zram-generator.conf.d', recipe)
+
     def test_oomd_protects_compositor_from_app_slice_memory_hogs(self):
         # Match Fedora's oomd thresholds (80%/20s) without MemoryHigh=, protect
         # session.slice via MemoryMin/MemoryLow, enable systemd-oomd, and sort
@@ -218,28 +230,30 @@ EOF
         self.assertIn('DefaultMemoryPressureLimit=80%', defaults.splitlines())
         self.assertIn('DefaultMemoryPressureDurationSec=20s', defaults.splitlines())
         self.assertLess('10-aurora-oomd-defaults.conf', '10-omarchy.conf')
-        user_protect = (directory / '50-aurora-user-slice-protect.conf').read_text()
+        user_protect = (directory / '10-aurora-user-slice-protect.conf').read_text()
         self.assertIn('[Slice]', user_protect.splitlines())
         self.assertIn('MemoryMin=256M', user_protect.splitlines())
         self.assertIn('MemoryLow=512M', user_protect.splitlines())
-        svc_protect = (directory / '50-aurora-session-protect-user-service.conf').read_text()
+        svc_protect = (directory / '10-aurora-session-protect-user-service.conf').read_text()
         self.assertIn('[Service]', svc_protect.splitlines())
         self.assertIn('MemoryMin=256M', svc_protect.splitlines())
         self.assertIn('MemoryLow=512M', svc_protect.splitlines())
-        sess_protect = (directory / '50-aurora-session-protect.conf').read_text()
+        sess_protect = (directory / '10-aurora-session-protect.conf').read_text()
         self.assertIn('[Slice]', sess_protect.splitlines())
         self.assertIn('MemoryMin=256M', sess_protect.splitlines())
         self.assertIn('MemoryLow=512M', sess_protect.splitlines())
         self.assertIn('ManagedOOMMemoryPressure=auto', sess_protect.splitlines())
         self.assertIn('ManagedOOMSwap=auto', sess_protect.splitlines())
+        # These sort before Omarchy's 10-omarchy*.conf too, so its values win.
+        self.assertLess('10-aurora-session-protect.conf', '10-omarchy-memory.conf')
         recipe = (directory / 'PKGBUILD').read_text()
         for src, dst in (
             ('10-aurora-oomd.conf', '"$pkgdir/usr/lib/systemd/user/app.slice.d/10-aurora-oomd.conf"'),
             ('10-aurora-oomd-defaults.conf', '"$pkgdir/usr/lib/systemd/oomd.conf.d/10-aurora-oomd-defaults.conf"'),
-            ('50-aurora-user-slice-protect.conf', '"$pkgdir/usr/lib/systemd/system/user.slice.d/50-aurora-session-protect.conf"'),
-            ('50-aurora-user-slice-protect.conf', '"$pkgdir/usr/lib/systemd/system/user-.slice.d/50-aurora-session-protect.conf"'),
-            ('50-aurora-session-protect-user-service.conf', '"$pkgdir/usr/lib/systemd/system/user@.service.d/50-aurora-session-protect.conf"'),
-            ('50-aurora-session-protect.conf', '"$pkgdir/usr/lib/systemd/user/session.slice.d/50-aurora-session-protect.conf"'),
+            ('10-aurora-user-slice-protect.conf', '"$pkgdir/usr/lib/systemd/system/user.slice.d/10-aurora-session-protect.conf"'),
+            ('10-aurora-user-slice-protect.conf', '"$pkgdir/usr/lib/systemd/system/user-.slice.d/10-aurora-session-protect.conf"'),
+            ('10-aurora-session-protect-user-service.conf', '"$pkgdir/usr/lib/systemd/system/user@.service.d/10-aurora-session-protect.conf"'),
+            ('10-aurora-session-protect.conf', '"$pkgdir/usr/lib/systemd/user/session.slice.d/10-aurora-session-protect.conf"'),
         ):
             self.assertIn(f'install -Dm644 {src} {dst}', recipe)
         self.assertIn('multi-user.target.wants/systemd-oomd.service', recipe)
