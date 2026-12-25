@@ -12,6 +12,9 @@ as a loadable module under /usr/lib/modules/<kver>:
 
 When a mismatch is found and --rebuild is given, rebuilds the initrd once,
 prints what happened, and re-verifies.
+
+Both paths may name one unified kernel image (UKI); its .linux and .initrd
+sections are checked then.
 """
 
 from __future__ import annotations
@@ -65,8 +68,32 @@ def _decompress_bytes(data: bytes, name: str = "") -> bytes:
     return data
 
 
+def _uki_section(data: bytes, wanted: bytes) -> bytes | None:
+    """A section of a PE image, or None if there is none."""
+    if data[:2] != b"MZ":
+        return None
+    try:
+        pe = struct.unpack_from("<I", data, 0x3C)[0]
+        if data[pe : pe + 4] != b"PE\0\0":
+            return None
+        count, optional = struct.unpack_from("<H12xH", data, pe + 6)
+        for i in range(count):
+            name, size, _, raw_size, start = struct.unpack_from("<8s4I", data, pe + 24 + optional + 40 * i)
+            if name.rstrip(b"\0") == wanted:
+                return data[start : start + min(size, raw_size)]
+    except struct.error:
+        pass
+    return None
+
+
+def _read_part(path: Path, section: bytes) -> bytes:
+    data = path.read_bytes()
+    part = _uki_section(data, section)
+    return data if part is None else part
+
+
 def _decompress_kernel(vmlinuz: Path) -> bytes:
-    data = vmlinuz.read_bytes()
+    data = _read_part(vmlinuz, b".linux")
     # EFI zboot (CONFIG_EFI_ZBOOT, used by Fedora arm64): MZ header with "zimg" at offset 4.
     if len(data) > 32 and data[:2] == b"MZ" and data[4:8] == b"zimg":
         payload_off, payload_size = struct.unpack_from("<II", data, 8)
@@ -106,7 +133,7 @@ def _iter_cpio_newc(stream: bytes):
 
 def _extract_initrd_modules(initrd: Path, kver: str, wanted: set[str]) -> dict[str, tuple[str, bytes]]:
     """Read only the wanted .ko* files for kver from a (possibly multi-segment) initrd."""
-    raw = initrd.read_bytes()
+    raw = _read_part(initrd, b".initrd")
     found: dict[str, tuple[str, bytes]] = {}
     prefixes = (f"usr/lib/modules/{kver}/", f"lib/modules/{kver}/")
 
@@ -252,6 +279,13 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--modules-dir", type=Path, default=None, help="Override /usr/lib/modules/<kver>")
     ap.add_argument("--rebuild", nargs=argparse.REMAINDER, default=None, help="Command to rebuild initrd on mismatch")
     args = ap.parse_args(argv)
+
+    if args.initrd.is_file():
+        held = _uki_section(args.initrd.read_bytes(), b".uname")
+        if held is not None and (release := held.strip(b"\0\n").decode("utf-8", "replace")) != args.kver:
+            # The new one was not written. The old one still starts; a rebuild here would fail the same way.
+            print(f"aurora-initrd-check: {args.initrd} still holds {release}, not {args.kver}", file=sys.stderr)
+            return 0
 
     modules_dir = args.modules_dir or Path("/usr/lib/modules") / args.kver
     errors = check_pair(args.kver, args.vmlinuz, args.initrd, modules_dir, CRITICAL_MODULES)

@@ -8,6 +8,7 @@ import importlib.util
 import os
 from pathlib import Path
 import stat
+import struct
 import subprocess
 import sys
 import tempfile
@@ -53,6 +54,16 @@ def _make_cpio_newc(entries: list[tuple[str, bytes]]) -> bytes:
     while len(out) % 4:
         out.append(0)
     return bytes(out)
+
+
+def _make_uki(sections: dict[str, bytes]) -> bytes:
+    start = 0x40 + 24 + 40 * len(sections)
+    table, body = b"", b""
+    for name, data in sections.items():
+        raw = data + b"\0" * (-len(data) % 512)
+        table += struct.pack("<8s4I16x", name.encode(), len(data), 0, len(raw), start + len(body))
+        body += raw
+    return b"MZ".ljust(0x3C, b"\0") + struct.pack("<I", 0x40) + struct.pack("<4s2xH12xH2x", b"PE", len(sections), 0) + table + body
 
 
 class AuroraInitrdCheckTests(unittest.TestCase):
@@ -140,6 +151,35 @@ class AuroraInitrdCheckTests(unittest.TestCase):
         self.assertNotEqual(res.returncode, 0)
         self.assertIn("sig_key", res.stderr)
 
+    def _write_uki(self, release, nvme):
+        self._write_initrd(nvme, self.kbd_good)
+        self.vmlinuz = self.initrd
+        self.initrd.write_bytes(_make_uki({".uname": release.encode(), ".linux": b"KERNEL", ".initrd": self.initrd.read_bytes()}))
+
+    def test_uki_with_matching_modules_passes(self):
+        self._write_uki(self.kver, self.nvme_good)
+        res = self._run()
+        self.assertEqual((res.returncode, res.stderr), (0, ""))
+
+    def test_uki_with_stale_or_missing_module_fails(self):
+        for nvme, message in ((self.nvme_old, "nvme-apple in"), (None, "missing nvme-apple")):
+            with self.subTest(message):
+                self._write_uki(self.kver, nvme)
+                res = self._run()
+                self.assertEqual(res.returncode, 1, res.stderr)
+                self.assertIn(message, res.stderr)
+
+    def test_cut_off_uki_fails(self):
+        self._write_uki(self.kver, self.nvme_good)
+        self.initrd.write_bytes(self.initrd.read_bytes()[:-600])
+        self.assertEqual(self._run().returncode, 1)
+
+    def test_uki_of_the_replaced_kernel_is_named_and_not_rebuilt(self):
+        self._write_uki("7.3.0-10-aurora", self.nvme_old)
+        res = self._run("--rebuild", "false")
+        self.assertEqual(res.returncode, 0, res.stderr)
+        self.assertIn("still holds 7.3.0-10-aurora, not 7.3.0-11-aurora", res.stderr)
+
 
 class CheckAllTests(unittest.TestCase):
     """Which kernels aurora-initrd-check-all hands to the checker."""
@@ -164,7 +204,7 @@ class CheckAllTests(unittest.TestCase):
         p.chmod(0o755)
         return p
 
-    def _checked(self, releases, owned):
+    def _checked(self, releases, owned, status=0):
         for release in releases:
             self._write(f"usr/lib/modules/{release}/pkgbase", "linux-aurora\n")
         cases = "".join(f"*/{r}/pkgbase) exit 0 ;; " for r in owned)
@@ -173,7 +213,7 @@ class CheckAllTests(unittest.TestCase):
                "AURORA_INITRD_CHECK": str(self.checker), "AURORA_INITRD_CHECK_ROOT": str(self.root)}
         res = subprocess.run(["bash", str(SCRIPT.with_name("aurora-initrd-check-all"))],
                              capture_output=True, text=True, env=env)
-        self.assertEqual(res.returncode, 0, res.stderr)
+        self.assertEqual(res.returncode, status, res.stderr)
         log = self.root / "checked"
         return log.read_text().split() if log.exists() else []
 
@@ -187,6 +227,22 @@ class CheckAllTests(unittest.TestCase):
     def test_every_kernel_is_checked_when_pacman_names_no_owner(self):
         releases = ["7.3.0-1-100-ARCH", "7.3.0-1-97-ARCH"]
         self.assertEqual(self._checked(releases, owned=[]), releases)
+
+    def _omarchy(self, checker):
+        self._write("var/lib/omarchy/limine.enabled", "")
+        self._write("boot/efi/EFI/Linux/omarchy_linux-aurora.efi", "x")
+        self._script("bin/limine-update", "")
+        self.checker = self._script("checker", f'echo "${{2##*/}}" >>"{self.root}/checked"; {checker}')
+
+    def test_omarchy_start_file_is_checked_too(self):
+        self._omarchy("exit 0")
+        self.assertEqual(self._checked(["7.3.0-1-100-ARCH"], owned=["7.3.0-1-100-ARCH"]),
+                         ["vmlinuz-linux-aurora", "omarchy_linux-aurora.efi"])
+
+    def test_a_failure_does_not_hide_the_next_check(self):
+        self._omarchy("exit 1")
+        self.assertEqual(self._checked(["7.3.0-1-100-ARCH"], owned=["7.3.0-1-100-ARCH"], status=1),
+                         ["vmlinuz-linux-aurora", "omarchy_linux-aurora.efi"])
 
 
 if __name__ == "__main__":
