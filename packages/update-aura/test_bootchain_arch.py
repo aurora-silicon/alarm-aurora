@@ -135,6 +135,37 @@ class ArchLayout(unittest.TestCase):
         self.assertEqual(self.backup.read_bytes(), b'GOOD-STAGE2')
         self.assertEqual(self.target.read_bytes(), payload)
 
+    def test_restored_modules_of_the_replaced_kernel_do_not_choose_the_trees(self):
+        # kernel-modules-hook restores the running kernel's directory before update-aura runs.
+        self.put('/etc/machine-id', b'0123456789abcdef0123456789abcdef\n')
+        for old, new in (('7.3.0-1-90-ARCH', '7.4.0-aurora3'), ('7.4.0-aurora3', '7.3.0-1-90-ARCH')):
+            with self.subTest(old=old, new=new):
+                self.kernel(old, 1, pkgbase='linux-aurora')
+                blob = self.kernel(new, 5, pkgbase='linux-aurora').read_bytes()
+                self.put('/var/lib/pacman/local/linux-aurora-1-1/files',
+                         f'%FILES%\nusr/lib/modules/{new}/vmlinuz\n'.encode())
+                self.apply()
+                self.assertTrue(self.target.read_bytes().startswith(b'AURA' + blob))
+
+    def test_restored_modules_without_trees_do_not_stop_the_update(self):
+        old = self.kernel('7.3.0-1-90-ARCH', pkgbase='linux-aurora')
+        old.unlink()
+        old.parent.rmdir()
+        blob = self.kernel('7.4.0-aurora3', 5, pkgbase='linux-aurora').read_bytes()
+        self.put('/var/lib/pacman/local/linux-aurora-1-1/files',
+                 b'%FILES%\nusr/lib/modules/7.4.0-aurora3/vmlinuz\n')
+        self.apply()
+        self.assertTrue(self.target.read_bytes().startswith(b'AURA' + blob))
+
+    def test_two_kernels_of_one_name_without_an_owner_are_both_checked(self):
+        old = self.kernel('7.3.0-1-90-ARCH', pkgbase='linux-custom')
+        old.unlink()
+        old.parent.rmdir()
+        self.kernel('7.4.0-aurora3', 5, pkgbase='linux-custom')
+        with self.assertRaises(bootchain.Refused):
+            self.apply()
+        self.unchanged()
+
     def test_retained_older_generation_refuses_and_names_pacman(self):
         self.kernel('7.1.0-1-1-ARCH', generation=0, pkgbase='linux-aurora-old')
         self.kernel('7.2.0-1-1-ARCH', generation=1)
