@@ -491,7 +491,7 @@ class Recipes(unittest.TestCase):
         self.assertIn('vercmp "$2" 20261023-4', install)
         self.assertRegex(PKGBUILD.read_text(), r'(?m)^pkgname=update-aura$')
         self.assertRegex(PKGBUILD.read_text(), r'(?m)^pkgver=20261023$')
-        self.assertRegex(PKGBUILD.read_text(), r'(?m)^pkgrel=33$')
+        self.assertRegex(PKGBUILD.read_text(), r'(?m)^pkgrel=35$')
         self.assertIn("depends+=('aurora-stub-tools>=0.1.0-1')", PKGBUILD.read_text())
         self.assertIn("aurora-upgrade-offer.sh", PKGBUILD.read_text())
         self.assertRegex(PKGBUILD.read_text(), r"(?m)^conflicts=\('asahi-scripts' 'aurora-sep<1-33'\)$")
@@ -511,8 +511,9 @@ class Recipes(unittest.TestCase):
         for line in ('Operation = Install', 'Operation = Upgrade', 'Operation = Remove',
                      'Target = usr/lib/modules/*/dtbs/*', 'Target = usr/lib/modules/*/dtb-abi',
                      'Target = usr/lib/aurora-boot/*', 'Target = usr/lib/asahi-boot/*',
-                     'When = PostTransaction', 'Exec = /usr/bin/update-aura'):
+                     'When = PostTransaction'):
             self.assertIn(line + '\n', hook)
+        self.assertIn("\nExec = /usr/bin/sh -c '/usr/bin/update-aura; ", hook)
 
     def test_aura_needs_the_capability_only_this_package_provides(self):
         self.assertRegex(

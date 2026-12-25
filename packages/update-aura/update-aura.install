@@ -25,6 +25,10 @@ _preset_stage2_units() {
     aurora-stage2-commit.service aurora-stage2-guard.timer >/dev/null 2>&1 || :
 }
 
+_preset_stage2_due() {
+  systemctl --preset-mode=enable-only preset aurora-stage2-due.service >/dev/null 2>&1 || :
+}
+
 _offer_boot_upgrade() {
   if [ -r /etc/profile.d/aurora-upgrade-offer.sh ]; then
     # shellcheck disable=SC1091
@@ -36,6 +40,7 @@ post_install() {
   systemctl stop macsmc-battery-charge-control-end-threshold.path >/dev/null 2>&1 || :
   _remove_obsolete_vendor_firmware
   _preset_stage2_units
+  _preset_stage2_due
   _offer_boot_upgrade
 }
 
@@ -45,6 +50,9 @@ post_upgrade() {
   # upgrade that brings them, as Fedora's %triggerun does.
   if [ "$(vercmp "$2" 20261023-4)" -lt 0 ]; then
     _preset_stage2_units
+  fi
+  if [ "$(vercmp "$2" 20261023-35)" -lt 0 ]; then
+    _preset_stage2_due
   fi
   _offer_boot_upgrade
 }
@@ -58,5 +66,6 @@ pre_upgrade() {
 }
 
 pre_remove() {
-  systemctl --no-reload disable aurora-stage2-commit.service aurora-stage2-guard.timer >/dev/null 2>&1 || :
+  systemctl --no-reload disable aurora-stage2-commit.service aurora-stage2-guard.timer \
+    aurora-stage2-due.service >/dev/null 2>&1 || :
 }
