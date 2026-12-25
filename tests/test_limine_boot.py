@@ -135,6 +135,11 @@ class Fixture(unittest.TestCase):
         self.esp = r / 'boot/efi'
         self.grub_efi = write(self.esp / 'EFI/BOOT/BOOTAA64.EFI', b'GRUB EFI')
         self.store = write(self.esp / 'ubootefi.var', store_bytes())
+        # The end of the grub.cfg that grub-mkconfig writes (41_custom).
+        write(r / 'boot/grub/grub.cfg', 'if [ -f  ${config_directory}/custom.cfg ]; then\n'
+              '  source ${config_directory}/custom.cfg\nfi\n')
+        self.custom = r / 'boot/grub/custom.cfg'
+        self.once = self.esp / 'Aurora/limine/grubenv'
         self.efivars = r / 'sys/firmware/efi/efivars'
         self.efivars.mkdir(parents=True)
         # Stand-ins for the commands that touch the mount table and units; each logs its call.
@@ -802,16 +807,24 @@ class MigrateTests(Fixture):
         write(self.efivars / f'LoaderEntrySelected-{uuid.UUID(bytes_le=LOADER)}',
               b'\x06\0\0\0' + 'Aurora-Linux-linux-aurora\0'.encode('utf-16le'))
 
-    def bootnext(self):
-        v = {(g, n): d for g, n, _, _, d, _ in ubootvar.parse(self.store.read_bytes())}
-        return v.get((GLOBAL, 'BootNext')), v.get((GLOBAL, 'Boot0002'))
+    def assert_staged(self):
+        # A GRUB environment block is exactly 1024 bytes; GRUB rewrites it in place.
+        block = self.once.read_bytes()
+        self.assertEqual(len(block), 1024)
+        self.assertEqual(block.rstrip(b'#'), b'# GRUB Environment Block\naurora_limine_once=1\n')
+        self.assertIn('chainloader "$aurora_limine_esp/EFI/limine/BOOTAA64.EFI"', self.custom.read_text())
+
+    def assert_not_staged(self):
+        self.assertFalse(self.once.exists())
+        self.assertFalse(self.custom.exists())
 
     def test_stage_confirm_undo(self):
         original = self.store.read_bytes()
         self.migrate()
         self.assertEqual(self.migrate('--status').stdout, 'pending\n')
-        self.assertEqual(self.bootnext()[0], b'\x02\x00')
+        self.assert_staged()
         self.assertEqual(self.grub_efi.read_bytes(), b'GRUB EFI')          # GRUB stays U-Boot's loader
+        self.assertEqual(self.store.read_bytes(), original)               # U-Boot does not read BootNext
         self.assertEqual((self.esp / 'EFI/limine/BOOTAA64.EFI').read_bytes(), self.limine.read_bytes())
         self.assertIn('systemctl enable aurora-limine-confirm.service', self.calls())
         self.assertIn('fsck.vfat -a /dev/esp', self.calls())
@@ -823,6 +836,7 @@ class MigrateTests(Fixture):
         self.assertEqual((self.esp / 'EFI/grub/grubaa64.efi').read_bytes(), b'GRUB EFI')
         self.assertIn('path: boot():/EFI/grub/grubaa64.efi', (self.esp / 'limine.conf').read_text())
         self.assertFalse((self.esp / 'EFI/limine').exists())
+        self.assert_not_staged()
         self.assertEqual(self.store.read_bytes(), original)
         self.assertEqual(self.calls()[-1], 'systemctl disable aurora-limine-confirm.service')
 
@@ -841,12 +855,60 @@ class MigrateTests(Fixture):
         self.assertFalse((self.esp / 'EFI/grub/grubaa64.efi').exists())
         self.assertEqual(self.store.read_bytes(), original)
         self.assertEqual(self.migrate('--status').stdout, 'pending\n')
+        self.assert_not_staged()
         # It can be staged again, and backed out.
         self.migrate()
-        self.assertEqual(self.bootnext()[0], b'\x02\x00')
+        self.assert_staged()
         self.migrate('--undo')
         self.assertEqual(self.store.read_bytes(), original)
         self.assertFalse((self.esp / 'limine.conf').exists())
+
+    def test_grub_clears_the_one_shot_and_reads_it_back_before_it_loads_limine(self):
+        self.migrate()
+        cfg = self.custom.read_text()
+        steps = ['set aurora_limine_once=0\n', 'if save_env -f ', 'load_env -f ',
+                 'if [ "$aurora_limine_once" = 0 ]; then', 'chainloader ']
+        at = cfg.index('if [ "$aurora_limine_once" = 1 ]; then')
+        for step in steps:
+            at = cfg.index(step, at)
+        self.assertEqual(cfg.count('chainloader '), 1)
+        self.assertNotIn('default', cfg)                                   # GRUB's own choice stays
+        # The images' own grub.cfg uses $aurora_esp and others: GRUB boots its entries after this file.
+        for name in re.findall(r'\bset (?:--\S+ )?(\w+)=|--set=1:(\w+)', cfg):
+            self.assertRegex(''.join(name), r'^aurora_limine_')
+        if shutil.which('grub-script-check'):
+            run(['grub-script-check', str(self.custom)])
+
+    def test_a_one_shot_grub_cannot_run_is_not_staged(self):
+        for name, text in (('grub.cfg', 'set timeout=5\n'), ('custom.cfg', 'set default=mine\n')):
+            with self.subTest(name=name):
+                f = self.root / 'boot/grub' / name
+                before = f.read_text() if f.exists() else None
+                f.write_text(text)
+                self.assertNotEqual(self.migrate(check=False).returncode, 0)
+                self.assertEqual(f.read_text(), text)
+                self.assertFalse((self.esp / 'Aurora').exists())
+                f.write_text(before) if before else f.unlink()
+
+    def test_undo_keeps_a_custom_cfg_that_is_not_ours(self):
+        self.migrate()
+        self.custom.write_text('set default=mine\n')
+        self.migrate('--undo')
+        self.assertEqual(self.custom.read_text(), 'set default=mine\n')
+        self.assertFalse(self.once.exists())
+
+    def test_a_bootnext_staged_by_an_older_version_is_cleared(self):
+        original = self.store.read_bytes()
+        self.migrate()
+        self.once.unlink()
+        self.custom.unlink()
+        num = run([str(BOOT / 'aurora-ubootvar'), '--store', str(self.store),
+                   'bootnext-set', 'Limine', r'\EFI\limine\BOOTAA64.EFI'], self.env).stdout
+        write(self.esp / 'Aurora/limine/bootnext', num)
+        self.migrate('--confirm')
+        self.assertEqual(self.store.read_bytes(), original)
+        self.assertFalse((self.esp / 'Aurora/limine/bootnext').exists())
+        self.assertEqual(self.grub_efi.read_bytes(), b'GRUB EFI')
 
     def test_confirm_without_a_staged_move_does_nothing(self):
         self.boot_through_limine()
@@ -860,7 +922,7 @@ class MigrateTests(Fixture):
                 f = write(self.esp / menu, 'someone else\n')
                 self.assertNotEqual(self.migrate(check=False).returncode, 0)
                 self.assertEqual(f.read_text(), 'someone else\n')
-                self.assertEqual(self.bootnext(), (None, None))
+                self.assert_not_staged()
                 f.unlink()
 
     def test_unmounted_esp_is_refused(self):
@@ -894,7 +956,7 @@ class MigrateTests(Fixture):
         self.migrate()
         self.assertEqual(self.migrate('--status').stdout, 'pending\n')
         self.assertEqual((self.esp / 'EFI/limine/BOOTAA64.EFI').read_bytes(), self.limine.read_bytes())
-        self.assertEqual(self.bootnext()[0], b'\x02\x00')
+        self.assert_staged()
         self.boot_through_limine()
         self.migrate('--confirm')
         self.assertEqual(self.migrate('--status').stdout, 'switched\n')
