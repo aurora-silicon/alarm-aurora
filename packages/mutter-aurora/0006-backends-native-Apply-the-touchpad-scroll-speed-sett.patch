@@ -9,12 +9,15 @@ default 1.0), but nothing applied it, and libinput has no scroll speed
 option of its own.
 
 Add a set_scroll_speed vfunc for touchpads. The native backend stores
-the factor on the MetaInputDeviceNative, from the input thread like the
-other device settings, and multiplies the finger scroll deltas from
-libinput by it before they become Clutter events. Everything downstream
-(wl_pointer.axis, the emulated discrete steps, clients' kinetic
-scrolling) then follows the setting. Wheel, continuous (button/pointing
-stick) and virtual input scrolling are left as they are.
+the factor on the MetaInputDeviceNative in the seat's input context.
+Apply it immediately when the caller owns that context so the first
+event after device add uses the configured speed. Otherwise queue a
+copy and ignore it if the device has since been detached.
+
+Multiply libinput finger scroll deltas before creating Clutter events.
+This also scales wl_pointer.axis, emulated discrete steps and clients'
+kinetic scrolling. Wheel, continuous (button/pointing stick) and
+virtual input scrolling are unchanged.
 
 The key is looked up first, so a schema without it leaves scrolling as
 it was.
@@ -25,9 +28,9 @@ Signed-off-by: Ryan Murray <ryan@aurorasilicon.org>
  src/backends/meta-input-settings.c            | 55 +++++++++++++++++++
  .../native/meta-input-device-native.c         | 11 ++++
  .../native/meta-input-device-native.h         |  6 ++
- .../native/meta-input-settings-native.c       | 10 ++++
+ .../native/meta-input-settings-native.c       | 32 +++++++++++
  src/backends/native/meta-seat-impl.c          |  8 +++
- 6 files changed, 93 insertions(+)
+ 6 files changed, 115 insertions(+)
 
 diff --git a/src/backends/meta-input-settings-private.h b/src/backends/meta-input-settings-private.h
 index 7397b56..466b199 100644
@@ -195,26 +198,48 @@ index 99578f6..558d28e 100644
 +void                     meta_input_device_native_set_scroll_speed_in_impl (MetaInputDeviceNative *device_native,
 +                                                                            double                 factor);
 diff --git a/src/backends/native/meta-input-settings-native.c b/src/backends/native/meta-input-settings-native.c
-index 39f8e76..04eeaac 100644
+index 39f8e76..2679bf2 100644
 --- a/src/backends/native/meta-input-settings-native.c
 +++ b/src/backends/native/meta-input-settings-native.c
-@@ -307,6 +307,15 @@ meta_input_settings_native_set_invert_scroll (MetaInputSettings  *settings,
+@@ -307,6 +307,37 @@ meta_input_settings_native_set_invert_scroll (MetaInputSettings  *settings,
                                                                inverted);
  }
  
++static gboolean
++set_scroll_speed (GTask *task)
++{
++  ClutterInputDevice *device = g_task_get_source_object (task);
++  double *factor = g_task_get_task_data (task);
++
++  if (meta_input_device_native_get_libinput_device (device))
++    meta_input_device_native_set_scroll_speed_in_impl (META_INPUT_DEVICE_NATIVE (device),
++                                                       *factor);
++
++  return G_SOURCE_REMOVE;
++}
++
 +static void
 +meta_input_settings_native_set_scroll_speed (MetaInputSettings  *settings,
 +                                             ClutterInputDevice *device,
 +                                             double              factor)
 +{
-+  meta_input_device_native_set_scroll_speed_in_impl (META_INPUT_DEVICE_NATIVE (device),
-+                                                     factor);
++  MetaSeatImpl *seat_impl = META_INPUT_SETTINGS_NATIVE (settings)->seat_impl;
++  g_autoptr (GTask) task = g_task_new (device, NULL, NULL, NULL);
++
++  g_task_set_task_data (task, g_memdup2 (&factor, sizeof (factor)), g_free);
++
++  /* Device add can be followed by scroll events in the same dispatch. */
++  if (g_main_context_is_owner (seat_impl->input_context))
++    set_scroll_speed (task);
++  else
++    meta_seat_impl_run_input_task (seat_impl, task,
++                                   (GSourceFunc) set_scroll_speed);
 +}
 +
  static gboolean
  device_set_scroll_method (struct libinput_device             *libinput_device,
                            enum libinput_config_scroll_method  method)
-@@ -914,6 +923,7 @@ meta_input_settings_native_class_init (MetaInputSettingsNativeClass *klass)
+@@ -914,6 +945,7 @@ meta_input_settings_native_class_init (MetaInputSettingsNativeClass *klass)
    input_settings_class->set_edge_scroll = meta_input_settings_native_set_edge_scroll;
    input_settings_class->set_two_finger_scroll = meta_input_settings_native_set_two_finger_scroll;
    input_settings_class->set_scroll_button = meta_input_settings_native_set_scroll_button;
