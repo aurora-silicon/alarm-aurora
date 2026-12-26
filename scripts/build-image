@@ -245,6 +245,12 @@ chroot "$mountroot" systemctl disable sshd.service
 chroot "$mountroot" systemctl enable systemd-resolved.service
 install -d -m 0755 "$mountroot/etc/NetworkManager/conf.d"
 printf '[main]\ndns=systemd-resolved\n' > "$mountroot/etc/NetworkManager/conf.d/20-aurora-dns.conf"
+# Arch's systemd-resolved also announces this computer as NAME.local. On a
+# network whose router repeats those announcements it takes its own for another
+# computer's and renames itself again and again (alarm3409.local). Look names up,
+# but don't announce one. (Fedora and Debian build systemd with this off.)
+install -d -m 0755 "$mountroot/etc/systemd/resolved.conf.d"
+printf '[Resolve]\nMulticastDNS=resolve\n' > "$mountroot/etc/systemd/resolved.conf.d/20-aurora-mdns.conf"
 ln -sfn /run/systemd/resolve/stub-resolv.conf "$mountroot/etc/resolv.conf"
 # Desktop first boot: aurora-firstboot asks for the disk password on the boot
 # splash, then the desktop's own setup creates the owner account (Plasma Setup
