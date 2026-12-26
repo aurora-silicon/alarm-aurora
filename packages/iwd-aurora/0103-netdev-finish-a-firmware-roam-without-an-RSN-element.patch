@@ -8,51 +8,130 @@ handshake_state_set_authenticator_ie(), which reads its length byte. An
 open network has no RSN element and a WPA1 one only has the WPA element,
 so bss->rsne is NULL there and iwd crashes on every roam.
 
-Use the WPA or OSEN element when there is no RSN element, in the order in
-which station_build_handshake_rsn() picks it, and none on an open
-network.
+Take the element that belongs to the connection: RSN, WPA or OSEN. If the
+new AP does not have it, the roam would be a downgrade, so disconnect.
+ATTR_REQ_IE replaces the supplicant IE before the scan result is there,
+so check there too that its kind stays the same.
 
-An open network has no EAPoL state machine either, so nothing would
-report the roam as done and station would stay in fw-roaming. Finish it
-right away then, as netdev_connect_event() does for a first connection.
-That is the case with neither a state machine nor a supplicant IE: WPS has
-no supplicant IE, and after a failed 4-way handshake the state machine is
-gone.
+An open network has no EAPoL state machine, so nothing would report the
+roam as done and station would stay in fw-roaming. Finish it right away
+then, as netdev_connect_event() does for a first connection. Open means
+neither a supplicant IE nor 802.1X settings, which WPS has.
+
+Do nothing when a disconnect is already on its way, as after a failed
+4-way handshake.
 
 Signed-off-by: kaczordodgers <336236323+kaczordodgers@users.noreply.github.com>
 ---
- src/netdev.c | 10 ++++++++--
- 1 file changed, 8 insertions(+), 2 deletions(-)
+ src/netdev.c | 59 ++++++++++++++++++++++++++++++++++++++--
+ 1 file changed, 56 insertions(+), 3 deletions(-)
 
 diff --git a/src/netdev.c b/src/netdev.c
-index 978973c..c097825 100644
+index 978973c..aa6a8db 100644
 --- a/src/netdev.c
 +++ b/src/netdev.c
-@@ -5323,6 +5323,7 @@ static bool netdev_get_fw_scan_cb(int err, struct l_queue *bss_list,
+@@ -5317,12 +5317,38 @@ static bool match_addr(const void *a, const void *b)
+ 	return memcmp(bss->addr, b, 6) == 0;
+ }
+ 
++/*
++ * The new AP has to offer the kind of element that this connection was made
++ * with, otherwise the roam is a downgrade.
++ */
++static const uint8_t *netdev_get_roam_ie(const struct handshake_state *hs,
++					const struct scan_bss *bss)
++{
++	if (hs->wpa_ie)
++		return bss->wpa;
++
++	if (hs->osen_ie)
++		return bss->osen;
++
++	return bss->rsne;
++}
++
++static void netdev_refuse_roam(struct netdev *netdev)
++{
++	l_error("Security of the roam target does not match, disconnecting");
++
++	netdev_disconnect_by_sme(netdev, NETDEV_RESULT_HANDSHAKE_FAILED,
++					MMPDU_REASON_CODE_INVALID_IE);
++}
++
+ static bool netdev_get_fw_scan_cb(int err, struct l_queue *bss_list,
+ 					const struct scan_freq_set *freqs,
+ 					void *user_data)
  {
  	struct netdev *netdev = user_data;
++	struct handshake_state *hs = netdev->handshake;
  	struct scan_bss *bss = NULL;
 +	const uint8_t *ap_ie;
  
  	/*
  	 * If we happened to be disconnected prior to  GET_SCAN coming back
-@@ -5350,9 +5351,14 @@ static bool netdev_get_fw_scan_cb(int err, struct l_queue *bss_list,
+@@ -5331,6 +5357,10 @@ static bool netdev_get_fw_scan_cb(int err, struct l_queue *bss_list,
+ 	if (!netdev->connected)
+ 		return false;
  
++	/* A handshake failed meanwhile, its disconnect is on the way */
++	if (netdev->disconnect_cmd_id)
++		return false;
++
+ 	if (err < 0) {
+ 		l_error("Failed to get scan after roam (%d)", err);
+ 		return false;
+@@ -5348,11 +5378,21 @@ static bool netdev_get_fw_scan_cb(int err, struct l_queue *bss_list,
+ 		return false;
+ 	}
+ 
++	if (hs->supplicant_ie) {
++		ap_ie = netdev_get_roam_ie(hs, bss);
++		if (!ap_ie) {
++			scan_bss_free(bss);
++			netdev_refuse_roam(netdev);
++			return false;
++		}
++
++		handshake_state_set_authenticator_ie(hs, ap_ie);
++	}
++
  	netdev->fw_roam_bss = bss;
  
 -	handshake_state_set_authenticator_ie(netdev->handshake, bss->rsne);
-+	/* Same order as station_build_handshake_rsn(), an open BSS has none */
-+	ap_ie = bss->rsne ?: bss->wpa ?: bss->osen;
-+	if (ap_ie)
-+		handshake_state_set_authenticator_ie(netdev->handshake, ap_ie);
- 
+-
 -	if (is_offload(netdev->handshake)) {
-+	/* Without RSN, WPA or EAP there is no handshake to wait for either */
-+	if (is_offload(netdev->handshake) ||
-+			(!netdev->sm && !netdev->handshake->supplicant_ie)) {
++	/* An open network has no handshake to wait for either. WPS has EAP. */
++	if (is_offload(hs) || (!hs->supplicant_ie && !hs->settings_8021x)) {
  		netdev_connect_ok(netdev);
  		return false;
  	}
+@@ -5385,6 +5425,9 @@ static void netdev_roam_event(struct l_genl_msg *msg, struct netdev *netdev)
+ 	uint16_t type, len;
+ 	const void *data;
+ 	const uint8_t *mac = NULL;
++	bool had_ie = netdev->handshake->supplicant_ie != NULL;
++	bool had_wpa = netdev->handshake->wpa_ie;
++	bool had_osen = netdev->handshake->osen_ie;
+ 
+ 	l_debug("");
+ 
+@@ -5409,6 +5452,16 @@ static void netdev_roam_event(struct l_genl_msg *msg, struct netdev *netdev)
+ 		return;
+ 	}
+ 
++	/* ATTR_REQ_IE has replaced our IE, it has to be of the same kind */
++	if (had_ie != (netdev->handshake->supplicant_ie != NULL) ||
++			had_wpa != netdev->handshake->wpa_ie ||
++			had_osen != netdev->handshake->osen_ie) {
++		if (!netdev->disconnect_cmd_id)
++			netdev_refuse_roam(netdev);
++
++		return;
++	}
++
+ 	/* Handshake completed in firmware, just get the roamed BSS */
+ 	if (is_offload(netdev->handshake))
+ 		goto get_fw_scan;
 -- 
 2.56.1
 
