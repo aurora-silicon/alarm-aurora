@@ -147,8 +147,11 @@ from pacman's cache. pacman does not own the kept modules, so it needs to be tol
 ```
 cd /var/cache/pacman/pkg
 sudo pacman -U --overwrite 'usr/lib/modules/*' linux-aurora-<version>-aarch64.pkg.tar.xz \
-  linux-aurora-headers-<version>-aarch64.pkg.tar.xz aurora-userpages-<version>-aarch64.pkg.tar.xz
+  aurora-userpages-<version>-aarch64.pkg.tar.xz
 ```
+
+If `pacman -Q linux-aurora-headers` finds the headers, add `linux-aurora-headers-<version>-aarch64.pkg.tar.xz` to the
+same command; otherwise leave them out.
 
 The next `pacman -Syu` would bring the newer kernel again; `IgnorePkg = linux-aurora linux-aurora-headers aurora-userpages`
 in `/etc/pacman.conf` holds it back until a fixed one is out.
