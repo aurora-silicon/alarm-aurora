@@ -1,7 +1,7 @@
 /*
  * A FullMAC driver roams by itself and reports CMD_ROAM. netdev.c then has
  * to end the roam, on a network with keys and on one without, and to refuse
- * an AP with less security than the connection has.
+ * an AP with less security than the one before.
  *
  * hwsim is a SoftMAC driver and cannot send CMD_ROAM, so this includes the
  * real netdev.c and gives it the event and the scan result by hand.
@@ -44,6 +44,33 @@ static const uint8_t osen[] = {
 	0x00, 0x00, 0x0f, 0xac, 0x04, 0x01, 0x00, 0x50, 0x6f, 0x9a, 0x01,
 	0x00, 0x00,
 };
+
+/* An RSN element with one pairwise cipher */
+#define RSN(group, pairwise, caps, n, ...) (const uint8_t[]) {		\
+	0x30, 16 + 4 * n, 0x01, 0x00, 0x00, 0x0f, 0xac, group,		\
+	0x01, 0x00, 0x00, 0x0f, 0xac, pairwise, n, 0x00, __VA_ARGS__,	\
+	caps, 0x00 }
+#define AKM(akm) 0x00, 0x0f, 0xac, akm
+#define TKIP 2
+#define CCMP 4
+#define MFPC 0x80
+#define MFPR 0xc0
+
+/* WPA2 and WPA3 on one AP, then WPA2 in its variants */
+#define mixed RSN(CCMP, CCMP, MFPC, 2, AKM(2), AKM(8))
+#define wpa3_mfpc RSN(CCMP, CCMP, MFPC, 1, AKM(8))
+#define wpa2_mfpc RSN(CCMP, CCMP, MFPC, 1, AKM(2))
+#define wpa2_mfpr RSN(CCMP, CCMP, MFPR, 1, AKM(2))
+#define wpa2_group_tkip RSN(TKIP, CCMP, 0, 1, AKM(2))
+#define wpa2_tkip RSN(TKIP, TKIP, 0, 1, AKM(2))
+#define wpa2_ft RSN(CCMP, CCMP, 0, 1, AKM(4))
+#define wpa2_eap RSN(CCMP, CCMP, 0, 1, AKM(1))
+#define unknown_akm RSN(CCMP, CCMP, MFPR, 1, AKM(24))
+#define two_akms RSN(CCMP, CCMP, 0, 2, AKM(2), AKM(6))
+
+/* ATTR_REQ_IE with the supported rates only, and with a cut off RSNE */
+static const uint8_t no_rsne[] = { 0x01, 0x01, 0x82 };
+static const uint8_t cut_rsne[] = { 0x30, 0x04, 0x01, 0x00, 0x00, 0x0f };
 
 static scan_notify_func_t scan_notify;
 static void *scan_data;
@@ -111,6 +138,9 @@ enum result {
 	HANDSHAKE,	/* iwd starts EAPoL, which ends it */
 	REFUSED,	/* iwd disconnects */
 	NOTHING,	/* a disconnect is already on its way */
+	UNCONNECTED,	/* CMD_ROAM without a connection */
+	NO_HANDSHAKE,	/* CMD_ROAM without a handshake */
+	LOST,		/* the handshake goes before the scan result */
 };
 
 struct roam {
@@ -123,6 +153,7 @@ struct roam {
 	const uint8_t *osen;
 	const uint8_t *req;		/* what the firmware says it sent */
 	bool wps;
+	const uint8_t *old;		/* the old AP, if not as our element */
 };
 
 static const struct roam roams[] = {
@@ -157,6 +188,70 @@ static const struct roam roams[] = {
 	{ "WPA1 in iwd to open", IN_IWD, REFUSED, wpa },
 	{ "WPA1 in iwd to WPA2", IN_IWD, REFUSED, wpa, rsne },
 	{ "OSEN to open", IN_IWD, REFUSED, osen },
+
+	{ "no connection", FW_PSK, UNCONNECTED, rsne, rsne, .req = rsne },
+	{ "no handshake", FW_PSK, NO_HANDSHAKE, rsne, rsne, .req = rsne },
+	{ "handshake lost before the scan", FW_PSK, LOST, rsne, rsne },
+
+	{ "WPA2, request without RSNE", FW_PSK, REFUSED, rsne, rsne,
+						.req = no_rsne },
+	{ "WPA3, request without RSNE", FW_SAE, REFUSED, sae, sae,
+						.req = no_rsne },
+	{ "OWE, request without RSNE", FW_OWE, REFUSED, owe, owe,
+						.req = no_rsne },
+	{ "WPA2 in iwd, request without RSNE", IN_IWD, REFUSED, rsne, rsne,
+						.req = no_rsne },
+	{ "WPA2, request with a cut off RSNE", FW_PSK, REFUSED, rsne, rsne,
+						.req = cut_rsne },
+	{ "WPA2, request with two AKMs", FW_PSK, REFUSED, rsne, rsne,
+						.req = two_akms },
+	{ "OSEN, request with OSEN", IN_IWD, HANDSHAKE, osen, .osen = osen,
+						.req = osen },
+	{ "open, request without RSNE", IN_IWD, DONE, .req = no_rsne },
+
+	{ "WPA3 to WPA2", FW_SAE, REFUSED, sae, rsne },
+	{ "WPA3 to WPA2, new request", FW_SAE, REFUSED, sae, rsne,
+						.req = rsne },
+	{ "WPA3 to WPA2 on a mixed AP", FW_SAE, REFUSED, sae, mixed,
+						.req = wpa2_mfpc },
+	{ "OWE to WPA2", FW_OWE, REFUSED, owe, rsne },
+	{ "OWE to WPA3", FW_OWE, REFUSED, owe, sae },
+	{ "OWE to an unknown AKM", FW_OWE, REFUSED, owe, unknown_akm },
+	{ "WPA2 to 802.1X", FW_PSK, REFUSED, rsne, wpa2_eap },
+	{ "MFP required by the old AP", FW_PSK, REFUSED, wpa2_mfpc, rsne,
+						.old = wpa2_mfpr },
+	{ "MFP required by us", FW_PSK, REFUSED, wpa2_mfpr, rsne,
+						.old = wpa2_mfpc },
+	{ "MFP required, request without", FW_PSK, REFUSED, wpa2_mfpr,
+						wpa2_mfpr, .req = rsne },
+	{ "CCMP to TKIP", FW_PSK, REFUSED, rsne, wpa2_tkip },
+	{ "CCMP to TKIP, new request", FW_PSK, REFUSED, rsne, rsne,
+						.req = wpa2_tkip },
+	{ "CCMP to group TKIP", FW_PSK, REFUSED, rsne, wpa2_group_tkip },
+	{ "CCMP to pairwise TKIP", FW_PSK, REFUSED, wpa2_group_tkip,
+						wpa2_tkip },
+
+	{ "mixed, WPA3 to WPA3", FW_SAE, DONE, wpa3_mfpc, mixed,
+					.req = wpa3_mfpc, .old = mixed },
+	{ "mixed, WPA3 to WPA2", FW_SAE, DONE, wpa3_mfpc, mixed,
+					.req = wpa2_mfpc, .old = mixed },
+	{ "mixed, WPA3 to an AP with WPA2 only", FW_SAE, DONE, wpa3_mfpc, rsne,
+						.req = rsne, .old = mixed },
+	{ "mixed, the same without a request", FW_SAE, DONE, wpa3_mfpc, rsne,
+						.old = mixed },
+	{ "mixed, the same with MFP required by us", FW_SAE, REFUSED, sae,
+						rsne, .old = mixed },
+	{ "mixed, WPA2 to WPA3", FW_PSK, DONE, wpa2_mfpc, mixed, .req = sae,
+						.old = mixed },
+	{ "mixed, WPA2 in iwd", IN_IWD, HANDSHAKE, wpa2_mfpc, mixed,
+					.req = wpa2_mfpc, .old = mixed },
+	{ "WPA3 to a mixed AP", FW_SAE, DONE, sae, mixed, .req = sae },
+	{ "WPA2 to WPA3", FW_PSK, DONE, rsne, sae, .req = sae },
+	{ "WPA2 to WPA2 with FT", FW_PSK, DONE, rsne, wpa2_ft,
+						.req = wpa2_ft },
+	{ "MFP optional, new AP without", FW_PSK, DONE, wpa2_mfpc, rsne,
+						.req = rsne },
+	{ "TKIP to CCMP", FW_PSK, DONE, wpa2_tkip, rsne, .req = rsne },
 };
 
 static uint8_t *copy(const uint8_t *ie)
@@ -184,8 +279,11 @@ static void run(const struct roam *r)
 	nhs = l_container_of(hs, struct netdev_handshake_state, super);
 	nhs->type = r->type;
 
-	if (r->own)
+	if (r->own) {
+		assert(handshake_state_set_authenticator_ie(hs,
+						r->old ? r->old : r->own));
 		assert(handshake_state_set_supplicant_ie(hs, r->own));
+	}
 
 	if (r->wps)
 		handshake_state_set_8021x_config(hs, l_settings_new());
@@ -207,8 +305,26 @@ static void run(const struct roam *r)
 		l_genl_msg_append_attr(msg, NL80211_ATTR_REQ_IE,
 						r->req[1] + 2, r->req);
 
+	if (r->result == UNCONNECTED || r->result == NO_HANDSHAKE) {
+		netdev->connected = r->result == NO_HANDSHAKE;
+
+		if (netdev->connected)
+			netdev->handshake = NULL;
+
+		netdev_roam_event(msg, netdev);
+		assert(!scan_notify && !roaming && !disconnects);
+		return;
+	}
+
 	netdev_roam_event(msg, netdev);
 	assert(!roamed && !netdev->operational);
+
+	if (r->result == LOST) {
+		netdev->handshake = NULL;
+		scan_notify(0, list, NULL, scan_data);
+		assert(!roamed && !disconnects);
+		return;
+	}
 
 	if (r->result == NOTHING) {
 		eapol_sm_free(netdev->sm);

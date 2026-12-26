@@ -1,4 +1,4 @@
-From 904c58a72553725bbc351f5752ec823619009429 Mon Sep 17 00:00:00 2001
+From 0b1f6a446338784444e0a1d6a633bd4cdb0f6412 Mon Sep 17 00:00:00 2001
 From: kaczordodgers <336236323+kaczordodgers@users.noreply.github.com>
 Date: Sat, 26 Dec 2026 14:11:41 +0100
 Subject: [PATCH] netdev: finish a firmware roam without an RSN element
@@ -9,28 +9,41 @@ open network has no RSN element and a WPA1 one only has the WPA element,
 so bss->rsne is NULL there and iwd crashes on every roam.
 
 Take the element that belongs to the connection: RSN, WPA or OSEN. If the
-new AP does not have it, the roam would be a downgrade, so disconnect.
-ATTR_REQ_IE replaces the supplicant IE before the scan result is there,
-so check there too that its kind stays the same.
+new AP does not have it, or asks for less than the AP before (WPA2 after
+WPA3 only, another network than OWE, a weaker cipher, no MFP where it was
+required), the roam would be a downgrade, so disconnect. Where the AP
+before offered WPA2 and WPA3, both stay allowed.
+
+ATTR_REQ_IE replaces the supplicant IE before the scan result is there. So
+it has to hold a valid element that passes the same check, if the
+connection has one.
 
 An open network has no EAPoL state machine, so nothing would report the
 roam as done and station would stay in fw-roaming. Finish it right away
 then, as netdev_connect_event() does for a first connection. Open means
 neither a supplicant IE nor 802.1X settings, which WPS has.
 
-Do nothing when a disconnect is already on its way, as after a failed
-4-way handshake.
+Do nothing without a connection or a handshake, or when a disconnect is
+already on its way, as after a failed 4-way handshake.
 
 Signed-off-by: kaczordodgers <336236323+kaczordodgers@users.noreply.github.com>
 ---
- src/netdev.c | 59 ++++++++++++++++++++++++++++++++++++++--
- 1 file changed, 56 insertions(+), 3 deletions(-)
+ src/netdev.c | 155 ++++++++++++++++++++++++++++++++++++++++++++++++---
+ 1 file changed, 146 insertions(+), 9 deletions(-)
 
 diff --git a/src/netdev.c b/src/netdev.c
-index 978973c..aa6a8db 100644
+index 978973c..7ad6458 100644
 --- a/src/netdev.c
 +++ b/src/netdev.c
-@@ -5317,12 +5317,38 @@ static bool match_addr(const void *a, const void *b)
+@@ -66,6 +66,7 @@
+ #include "src/frame-xchg.h"
+ #include "src/diagnostic.h"
+ #include "src/band.h"
++#include "src/common.h"
+ #include "src/pmksa.h"
+ 
+ #ifndef ENOTSUPP
+@@ -5317,18 +5318,130 @@ static bool match_addr(const void *a, const void *b)
  	return memcmp(bss->addr, b, 6) == 0;
  }
  
@@ -48,6 +61,88 @@ index 978973c..aa6a8db 100644
 +		return bss->osen;
 +
 +	return bss->rsne;
++}
++
++/*
++ * Compare the element of the new AP, or the one that the driver sent to it,
++ * with that of the AP before. If the AP before offered both WPA2 and WPA3,
++ * either is fine. The order of the cipher suites is that of their strength.
++ */
++static bool netdev_roam_ie_allowed(const struct handshake_state *hs,
++					const uint8_t *ie)
++{
++	int (*parse)(const uint8_t *data, size_t len,
++			struct ie_rsn_info *info) = ie_parse_rsne_from_data;
++	struct ie_rsn_info own = {};
++	struct ie_rsn_info old = {};
++	struct ie_rsn_info new = {};
++
++	if (!ie || !hs->supplicant_ie || !hs->authenticator_ie)
++		return false;
++
++	if (hs->wpa_ie)
++		parse = ie_parse_wpa_from_data;
++	else if (hs->osen_ie)
++		parse = ie_parse_osen_from_data;
++
++	if (parse(hs->supplicant_ie, IE_LEN(hs->supplicant_ie), &own) < 0 ||
++			parse(hs->authenticator_ie,
++				IE_LEN(hs->authenticator_ie), &old) < 0 ||
++			parse(ie, IE_LEN(ie), &new) < 0)
++		return false;
++
++	if (security_determine(0, &new) != security_determine(0, &old))
++		return false;
++
++	if (IE_AKM_IS_OWE(old.akm_suites) && !IE_AKM_IS_OWE(new.akm_suites))
++		return false;
++
++	if (IE_AKM_IS_SAE(old.akm_suites) && !IE_AKM_IS_SAE(new.akm_suites) &&
++			!(old.akm_suites & (IE_RSN_AKM_SUITE_PSK |
++					IE_RSN_AKM_SUITE_PSK_SHA256 |
++					IE_RSN_AKM_SUITE_FT_USING_PSK)))
++		return false;
++
++	if ((own.mfpr || old.mfpr) && !new.mfpc)
++		return false;
++
++	/* At least as strong as the weakest one that the AP before offered */
++	return new.group_cipher >= old.group_cipher &&
++		new.pairwise_ciphers >=
++			(old.pairwise_ciphers & -old.pairwise_ciphers);
++}
++
++/*
++ * ATTR_REQ_IE replaces our own element. A connection that has one needs a
++ * valid one in there, an open one or WPS must not get one.
++ */
++static bool netdev_roam_request_allowed(struct handshake_state *hs,
++					const uint8_t *ies, size_t ies_len)
++{
++	struct ie_tlv_iter iter;
++	bool found = false;
++
++	ie_tlv_iter_init(&iter, ies, ies_len);
++
++	while (ie_tlv_iter_next(&iter)) {
++		const uint8_t *data = ie_tlv_iter_get_data(&iter);
++		unsigned int len = ie_tlv_iter_get_length(&iter);
++		unsigned int tag = ie_tlv_iter_get_tag(&iter);
++
++		if (tag != IE_TYPE_RSN && (tag != IE_TYPE_VENDOR_SPECIFIC ||
++				(!is_ie_wpa_ie(data, len) &&
++				!is_ie_wfa_ie(data, len, IE_WFA_OI_OSEN))))
++			continue;
++
++		if (!netdev_roam_ie_allowed(hs, data - 2) ||
++				!handshake_state_set_supplicant_ie(hs,
++								data - 2))
++			return false;
++
++		found = true;
++	}
++
++	return found || !hs->supplicant_ie;
 +}
 +
 +static void netdev_refuse_roam(struct netdev *netdev)
@@ -69,24 +164,24 @@ index 978973c..aa6a8db 100644
  
  	/*
  	 * If we happened to be disconnected prior to  GET_SCAN coming back
-@@ -5331,6 +5357,10 @@ static bool netdev_get_fw_scan_cb(int err, struct l_queue *bss_list,
- 	if (!netdev->connected)
- 		return false;
- 
-+	/* A handshake failed meanwhile, its disconnect is on the way */
-+	if (netdev->disconnect_cmd_id)
+ 	 * just bail out now. This disconnect should already have been handled.
+ 	 */
+-	if (!netdev->connected)
++	if (!netdev->connected || !hs)
 +		return false;
 +
- 	if (err < 0) {
- 		l_error("Failed to get scan after roam (%d)", err);
++	/* A handshake failed meanwhile, its disconnect is on the way */
++	if (netdev->disconnect_cmd_id)
  		return false;
-@@ -5348,11 +5378,21 @@ static bool netdev_get_fw_scan_cb(int err, struct l_queue *bss_list,
+ 
+ 	if (err < 0) {
+@@ -5348,11 +5461,21 @@ static bool netdev_get_fw_scan_cb(int err, struct l_queue *bss_list,
  		return false;
  	}
  
 +	if (hs->supplicant_ie) {
 +		ap_ie = netdev_get_roam_ie(hs, bss);
-+		if (!ap_ie) {
++		if (!netdev_roam_ie_allowed(hs, ap_ie)) {
 +			scan_bss_free(bss);
 +			netdev_refuse_roam(netdev);
 +			return false;
@@ -105,24 +200,49 @@ index 978973c..aa6a8db 100644
  		netdev_connect_ok(netdev);
  		return false;
  	}
-@@ -5385,6 +5425,9 @@ static void netdev_roam_event(struct l_genl_msg *msg, struct netdev *netdev)
+@@ -5377,17 +5500,20 @@ static bool netdev_get_fw_scan_cb(int err, struct l_queue *bss_list,
+  */
+ static void netdev_roam_event(struct l_genl_msg *msg, struct netdev *netdev)
+ {
+-	struct netdev_handshake_state *nhs =
+-			l_container_of(netdev->handshake,
+-					struct netdev_handshake_state,
+-					super);
++	struct netdev_handshake_state *nhs;
+ 	struct l_genl_attr attr;
  	uint16_t type, len;
  	const void *data;
  	const uint8_t *mac = NULL;
-+	bool had_ie = netdev->handshake->supplicant_ie != NULL;
-+	bool had_wpa = netdev->handshake->wpa_ie;
-+	bool had_osen = netdev->handshake->osen_ie;
++	bool allowed = true;
  
  	l_debug("");
  
-@@ -5409,6 +5452,16 @@ static void netdev_roam_event(struct l_genl_msg *msg, struct netdev *netdev)
++	if (!netdev->connected || !netdev->handshake)
++		return;
++
++	nhs = l_container_of(netdev->handshake, struct netdev_handshake_state,
++				super);
+ 	netdev->operational = false;
+ 
+ 	if (L_WARN_ON(!l_genl_attr_init(&attr, msg)))
+@@ -5399,7 +5525,11 @@ static void netdev_roam_event(struct l_genl_msg *msg, struct netdev *netdev)
+ 			mac = data;
+ 			break;
+ 		case NL80211_ATTR_REQ_IE:
+-			parse_request_ies(netdev, data, len);
++			allowed = netdev_roam_request_allowed(
++						netdev->handshake, data, len);
++			if (allowed)
++				parse_request_ies(netdev, data, len);
++
+ 			break;
+ 		}
+ 	}
+@@ -5409,6 +5539,13 @@ static void netdev_roam_event(struct l_genl_msg *msg, struct netdev *netdev)
  		return;
  	}
  
-+	/* ATTR_REQ_IE has replaced our IE, it has to be of the same kind */
-+	if (had_ie != (netdev->handshake->supplicant_ie != NULL) ||
-+			had_wpa != netdev->handshake->wpa_ie ||
-+			had_osen != netdev->handshake->osen_ie) {
++	if (!allowed) {
 +		if (!netdev->disconnect_cmd_id)
 +			netdev_refuse_roam(netdev);
 +
