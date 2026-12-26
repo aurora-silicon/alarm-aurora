@@ -80,6 +80,8 @@ static const struct roam roams[] = {
 				CONNECTION_TYPE_PSK_OFFLOAD, false },
 	{ "WPA2, keys in iwd", rsne, NULL, CONNECTION_TYPE_FULLMAC, true },
 	{ "WPA1, keys in iwd", NULL, wpa, CONNECTION_TYPE_FULLMAC, true },
+	/* The state machine is gone, the disconnect is still on its way */
+	{ "WPA2, handshake failed", rsne, NULL, CONNECTION_TYPE_FULLMAC, false },
 };
 
 static void run(const struct roam *r)
@@ -100,6 +102,9 @@ static void run(const struct roam *r)
 	nhs = l_container_of(netdev->handshake,
 				struct netdev_handshake_state, super);
 	nhs->type = r->type;
+
+	if (ie)
+		netdev->handshake->supplicant_ie = l_memdup(ie, ie[1] + 2);
 
 	if (r->sm)
 		netdev->sm = eapol_sm_new(netdev->handshake);
@@ -129,6 +134,9 @@ static void run(const struct roam *r)
 		/* The 4-way handshake ends the roam, not the scan result */
 		assert(eapol_started == 1 && !roamed);
 		netdev_connect_ok(netdev);
+	} else if (ie && r->type == CONNECTION_TYPE_FULLMAC) {
+		assert(!eapol_started && !roamed && !netdev->operational);
+		return;
 	}
 
 	assert(roamed == 1 && roamed_bss == bss);

@@ -1,4 +1,4 @@
-From 60491859b26a8a2fd7f202a1563a4ebe1d05bbaf Mon Sep 17 00:00:00 2001
+From 904c58a72553725bbc351f5752ec823619009429 Mon Sep 17 00:00:00 2001
 From: kaczordodgers <336236323+kaczordodgers@users.noreply.github.com>
 Date: Sat, 26 Dec 2026 14:11:41 +0100
 Subject: [PATCH] netdev: finish a firmware roam without an RSN element
@@ -15,14 +15,16 @@ network.
 An open network has no EAPoL state machine either, so nothing would
 report the roam as done and station would stay in fw-roaming. Finish it
 right away then, as netdev_connect_event() does for a first connection.
+Look at the supplicant IE for that, as netdev_connect_common() does: the
+state machine is also gone after a failed 4-way handshake.
 
 Signed-off-by: kaczordodgers <336236323+kaczordodgers@users.noreply.github.com>
 ---
- src/netdev.c | 12 ++++++++----
- 1 file changed, 8 insertions(+), 4 deletions(-)
+ src/netdev.c | 9 +++++++--
+ 1 file changed, 7 insertions(+), 2 deletions(-)
 
 diff --git a/src/netdev.c b/src/netdev.c
-index 978973c..0b7807e 100644
+index 978973c..bf9f697 100644
 --- a/src/netdev.c
 +++ b/src/netdev.c
 @@ -5323,6 +5323,7 @@ static bool netdev_get_fw_scan_cb(int err, struct l_queue *bss_list,
@@ -33,7 +35,7 @@ index 978973c..0b7807e 100644
  
  	/*
  	 * If we happened to be disconnected prior to  GET_SCAN coming back
-@@ -5350,15 +5351,18 @@ static bool netdev_get_fw_scan_cb(int err, struct l_queue *bss_list,
+@@ -5350,9 +5351,13 @@ static bool netdev_get_fw_scan_cb(int err, struct l_queue *bss_list,
  
  	netdev->fw_roam_bss = bss;
  
@@ -44,18 +46,11 @@ index 978973c..0b7807e 100644
 +		handshake_state_set_authenticator_ie(netdev->handshake, ap_ie);
  
 -	if (is_offload(netdev->handshake)) {
-+	/* With no handshake to run in userspace the roam is done */
-+	if (is_offload(netdev->handshake) || !netdev->sm) {
++	/* Without RSN or WPA there is no handshake to wait for either */
++	if (is_offload(netdev->handshake) || !netdev->handshake->supplicant_ie) {
  		netdev_connect_ok(netdev);
  		return false;
  	}
- 
--	if (netdev->sm)
--		L_WARN_ON(!eapol_start(netdev->sm));
-+	L_WARN_ON(!eapol_start(netdev->sm));
- 
- 	return false;
- }
 -- 
-2.98.0
+2.56.1
 
