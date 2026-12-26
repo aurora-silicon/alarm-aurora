@@ -1,0 +1,30 @@
+pkgname=aurora-qos
+pkgver=0.1.13
+pkgrel=1
+pkgdesc='Keep hidden and minimized apps slow and low on energy and the focused app fast on Apple silicon'
+arch=('any')
+license=('MIT')
+url='https://github.com/aurora-silicon/aurora-platform'
+depends=('python' 'systemd')
+makedepends=('make')
+optdepends=('power-profiles-daemon: no boost for the focused app in Power Saver'
+            'pipewire: leave apps that play sound alone')
+backup=('etc/aurora/qos.conf')
+install=aurora-qos.install
+_commit=ff88a5f891ff7bc0f00823b71dbf725ac243cfa6
+source=("$pkgname-$_commit.tar.gz::https://codeload.github.com/aurora-silicon/aurora-platform/tar.gz/$_commit")
+sha256sums=('d79f6ea0fb75fe958453ac8806f490110972bb1b4c886f396885642e8a038cb6')
+
+check() {
+  cd "aurora-platform-$_commit"
+  python3 -m unittest tests.test_qos_adapters tests.test_qos_compositor_rt tests.test_qos_conflict \
+    tests.test_qos_enforcer tests.test_qos_topology
+}
+
+package() {
+  make -C "aurora-platform-$_commit" install-qos DESTDIR="$pkgdir" PREFIX=/usr SYSCONFDIR=/etc
+  install -Dm644 "aurora-platform-$_commit/LICENSE" "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+  install -Dm644 /dev/stdin "$pkgdir/usr/lib/systemd/system-preset/90-aurora-qos.preset" <<'EOF'
+enable aurora-qos.service
+EOF
+}
