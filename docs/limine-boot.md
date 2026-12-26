@@ -30,6 +30,21 @@ the default. A raw kernel entry is `protocol: linux` with `path` and `module_pat
 the kernel takes the devicetree Aura and U-Boot hand over, with its runtime fixups. A DTB loaded from a file
 lacks them (J413: black screen). The last entry, `GRUB (previous boot menu)`, is `protocol: efi`.
 
+### When mkinitcpio fails
+
+Pacman can still run the final Limine hook after an earlier hook reports a failure.
+On installations with `/etc/aurora/image-layout`, the updater checks each installed
+`linux-aurora*` kernel against its module tree and checks the initramfs for complete
+archives, the Aurora root helper and matching boot modules. If a check fails, it
+leaves the ESP and menu alone. Where the pre-transaction hook saved the running
+kernel's modules, the updater can put them back and keep the copy for a retry.
+
+**Keep the machine running** if you see a boot file error, even if pacman exits
+successfully. Keep the package cache. Check free space on `/`, `/boot` and the ESP
+and fix the reported error before rebuilding the initramfs. Check that the Limine
+update succeeded before restarting. This check cannot repair an ESP that already
+contains a broken image.
+
 ### Macs with a CTXR exec window
 
 A monitor-free aura (`/usr/share/aura/monitor-free`) gives M3 and later Macs a CTXR exec window

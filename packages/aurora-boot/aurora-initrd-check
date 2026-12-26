@@ -26,6 +26,7 @@ import lzma
 import os
 from pathlib import Path
 import shutil
+import stat
 import struct
 import subprocess
 import sys
@@ -110,7 +111,7 @@ def _decompress_kernel(vmlinuz: Path) -> bytes:
     return _decompress_bytes(data, vmlinuz.name)
 
 
-def _iter_cpio_newc(stream: bytes):
+def _iter_cpio_newc(stream: bytes, inventory: dict[str, tuple[int, bytes]] | None = None):
     """Yield (path, data) for every regular file in a single newc cpio archive, plus end offset."""
     pos = 0
     n = len(stream)
@@ -134,23 +135,40 @@ def _iter_cpio_newc(stream: bytes):
         if name == "TRAILER!!!":
             yield None, next_pos
             return
+        if inventory is not None:
+            path = name.removeprefix("./")
+            if path in ROOT_FILES:
+                inventory[path] = (mode, stream[data_start:data_end])
         if (mode & 0o170000) == 0o100000:  # S_IFREG
             yield name, stream[data_start:data_end]
         pos = next_pos
 
 
-def _extract_initrd_modules(initrd: Path, kver: str, wanted: set[str]) -> dict[str, tuple[str, bytes]]:
+# The aurora-root mkinitcpio hook supplies these on Aurora image installations.
+# Plain module checks and Omarchy UKIs do not require this layout.
+ROOT_FILES = (
+    "etc/aurora/image-layout",
+    "usr/lib/aurora/aurora-initrd-root",
+    "usr/lib/aurora/vendor/omarchy-mac-encrypt",
+    "usr/lib/systemd/system/aurora-initrd-root.service",
+    "usr/lib/systemd/system/sysroot.mount.d/aurora-root.conf",
+    "usr/lib/systemd/system/dev-mapper-root.device.d/aurora-root.conf",
+    "usr/lib/systemd/system/initrd.target.wants/aurora-initrd-root.service",
+)
+
+
+def _extract_initrd_modules(
+    initrd: Path, kver: str, wanted: set[str], inventory: dict[str, tuple[int, bytes]] | None = None,
+) -> dict[str, tuple[str, bytes]]:
     """Read only the wanted .ko* files for kver from a (possibly multi-segment) initrd."""
     raw = _read_part(initrd, b".initrd")
     found: dict[str, tuple[str, bytes]] = {}
     prefixes = (f"usr/lib/modules/{kver}/", f"lib/modules/{kver}/")
 
     def scan_cpio(buf: bytes) -> int:
-        end_pos = len(buf)
-        for item, val in _iter_cpio_newc(buf):
+        for item, val in _iter_cpio_newc(buf, inventory):
             if item is None:
-                end_pos = val
-                break
+                return val
             rel = item.lstrip("./")
             if not rel.startswith(prefixes):
                 continue
@@ -160,7 +178,9 @@ def _extract_initrd_modules(initrd: Path, kver: str, wanted: set[str]) -> dict[s
             mod = _norm_mod(fname)
             if mod in wanted:
                 found[mod] = (fname, val)
-        return end_pos
+        if inventory is not None:
+            raise ValueError("incomplete mkinitcpio archive (missing trailer)")
+        return len(buf)
 
     pos = 0
     n = len(raw)
@@ -224,7 +244,9 @@ def _modinfo_field(ko_bytes: bytes, td: Path, name: str, field: str) -> str:
     return proc.stdout.strip() if proc.returncode == 0 else ""
 
 
-def check_pair(kver: str, vmlinuz: Path, initrd: Path, modules_dir: Path, targets: tuple[str, ...]) -> list[str]:
+def check_pair(
+    kver: str, vmlinuz: Path, initrd: Path, modules_dir: Path, targets: tuple[str, ...], *, limine_source: bool = False,
+) -> list[str]:
     errors: list[str] = []
     if not vmlinuz.is_file() or vmlinuz.stat().st_size == 0:
         return [f"kernel image missing or empty: {vmlinuz}"]
@@ -232,11 +254,30 @@ def check_pair(kver: str, vmlinuz: Path, initrd: Path, modules_dir: Path, target
         return [f"initrd missing or empty: {initrd}"]
 
     installed = _find_installed_modules(modules_dir, targets)
-    if not installed:
+    if limine_source:
+        builtins = modules_dir / "modules.builtin"
+        builtin_names = set()
+        if builtins.is_file():
+            builtin_names = {_norm_mod(Path(p).name) for p in builtins.read_text().splitlines()}
+        for name in sorted(set(targets) - installed.keys() - builtin_names):
+            errors.append(f"missing installed module {name}")
+    elif not installed:
         return []
 
     try:
-        in_initrd = _extract_initrd_modules(initrd, kver, set(installed))
+        inventory = {} if limine_source else None
+        in_initrd = _extract_initrd_modules(initrd, kver, set(installed), inventory)
+        if inventory is not None:
+            for path in ROOT_FILES:
+                mode, data = inventory.get(path, (0, b""))
+                if "/initrd.target.wants/" in path:
+                    valid = stat.S_ISLNK(mode) and data == b"../aurora-initrd-root.service"
+                else:
+                    valid = stat.S_ISREG(mode) and bool(data)
+                    if path.endswith("/aurora-initrd-root"):
+                        valid = valid and bool(mode & 0o111)
+                if not valid:
+                    errors.append(f"missing or invalid {path}")
     except Exception as exc:
         return [f"could not read initrd {initrd}: {exc}"]
 
@@ -286,9 +327,10 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("initrd", type=Path, help="Path to initrd/initramfs image")
     ap.add_argument("--modules-dir", type=Path, default=None, help="Override /usr/lib/modules/<kver>")
     ap.add_argument("--rebuild", nargs=argparse.REMAINDER, default=None, help="Command to rebuild initrd on mismatch")
+    ap.add_argument("--limine-source", action="store_true", help="Check installed Aurora boot inputs before copying to the ESP")
     args = ap.parse_args(argv)
 
-    if args.initrd.is_file():
+    if not args.limine_source and args.initrd.is_file():
         try:
             held = _uki_section(args.initrd.read_bytes(), b".uname") or b""
         except ValueError:
@@ -300,7 +342,7 @@ def main(argv: list[str] | None = None) -> int:
             return 0
 
     modules_dir = args.modules_dir or Path("/usr/lib/modules") / args.kver
-    errors = check_pair(args.kver, args.vmlinuz, args.initrd, modules_dir, CRITICAL_MODULES)
+    errors = check_pair(args.kver, args.vmlinuz, args.initrd, modules_dir, CRITICAL_MODULES, limine_source=args.limine_source)
     if not errors:
         return 0
 
@@ -321,7 +363,7 @@ def main(argv: list[str] | None = None) -> int:
         print(f"aurora-initrd-check: ERROR: rebuild failed (exit {rc}); do not restart until fixed.", file=sys.stderr)
         return rc
 
-    errors2 = check_pair(args.kver, args.vmlinuz, args.initrd, modules_dir, CRITICAL_MODULES)
+    errors2 = check_pair(args.kver, args.vmlinuz, args.initrd, modules_dir, CRITICAL_MODULES, limine_source=args.limine_source)
     if not errors2:
         print(f"aurora-initrd-check: rebuilt {args.initrd}; nvme and keyboard modules now match {args.vmlinuz}.", file=sys.stderr)
         return 0
