@@ -72,6 +72,7 @@ struct roam {
 	const uint8_t *wpa;
 	enum connection_type type;
 	bool sm;			/* keys are set up in iwd */
+	bool wps;			/* EAP without an RSN element of ours */
 };
 
 static const struct roam roams[] = {
@@ -82,6 +83,7 @@ static const struct roam roams[] = {
 	{ "WPA1, keys in iwd", NULL, wpa, CONNECTION_TYPE_FULLMAC, true },
 	/* The state machine is gone, the disconnect is still on its way */
 	{ "WPA2, handshake failed", rsne, NULL, CONNECTION_TYPE_FULLMAC, false },
+	{ "WPS", rsne, NULL, CONNECTION_TYPE_FULLMAC, true, true },
 };
 
 static void run(const struct roam *r)
@@ -103,7 +105,7 @@ static void run(const struct roam *r)
 				struct netdev_handshake_state, super);
 	nhs->type = r->type;
 
-	if (ie)
+	if (ie && !r->wps)
 		netdev->handshake->supplicant_ie = l_memdup(ie, ie[1] + 2);
 
 	if (r->sm)

@@ -15,16 +15,17 @@ network.
 An open network has no EAPoL state machine either, so nothing would
 report the roam as done and station would stay in fw-roaming. Finish it
 right away then, as netdev_connect_event() does for a first connection.
-Look at the supplicant IE for that, as netdev_connect_common() does: the
-state machine is also gone after a failed 4-way handshake.
+That is the case with neither a state machine nor a supplicant IE: WPS has
+no supplicant IE, and after a failed 4-way handshake the state machine is
+gone.
 
 Signed-off-by: kaczordodgers <336236323+kaczordodgers@users.noreply.github.com>
 ---
- src/netdev.c | 9 +++++++--
- 1 file changed, 7 insertions(+), 2 deletions(-)
+ src/netdev.c | 10 ++++++++--
+ 1 file changed, 8 insertions(+), 2 deletions(-)
 
 diff --git a/src/netdev.c b/src/netdev.c
-index 978973c..bf9f697 100644
+index 978973c..c097825 100644
 --- a/src/netdev.c
 +++ b/src/netdev.c
 @@ -5323,6 +5323,7 @@ static bool netdev_get_fw_scan_cb(int err, struct l_queue *bss_list,
@@ -35,7 +36,7 @@ index 978973c..bf9f697 100644
  
  	/*
  	 * If we happened to be disconnected prior to  GET_SCAN coming back
-@@ -5350,9 +5351,13 @@ static bool netdev_get_fw_scan_cb(int err, struct l_queue *bss_list,
+@@ -5350,9 +5351,14 @@ static bool netdev_get_fw_scan_cb(int err, struct l_queue *bss_list,
  
  	netdev->fw_roam_bss = bss;
  
@@ -46,8 +47,9 @@ index 978973c..bf9f697 100644
 +		handshake_state_set_authenticator_ie(netdev->handshake, ap_ie);
  
 -	if (is_offload(netdev->handshake)) {
-+	/* Without RSN or WPA there is no handshake to wait for either */
-+	if (is_offload(netdev->handshake) || !netdev->handshake->supplicant_ie) {
++	/* Without RSN, WPA or EAP there is no handshake to wait for either */
++	if (is_offload(netdev->handshake) ||
++			(!netdev->sm && !netdev->handshake->supplicant_ie)) {
  		netdev_connect_ok(netdev);
  		return false;
  	}
