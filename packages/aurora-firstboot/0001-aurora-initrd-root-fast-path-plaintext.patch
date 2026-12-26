@@ -1,0 +1,198 @@
+From: Erik Bourget <erik@ebourget.net>
+Subject: aurora-initrd-root: fast-path finalized plaintext roots
+
+Once first-boot provisioning and per-install ID migration have completed
+with encryption declined, every subsequent boot still mounted the ESP
+twice and mounted/unmounted ext4 /boot just to rediscover phase=declined
+(138-255 ms in the initrd critical path).
+
+Record a build-time stamp (/etc/aurora/initrd-root-declined) inside the
+initramfs from mkinitcpio/aurora-root only when firstboot is finished
+(no pending or ids-changed markers), /etc/crypttab.initramfs has no
+active entries, /boot/omarchy/encrypt.state has format=1 and
+phase=declined, and the root filesystem matching image-layout is
+plaintext btrfs with a valid GPT partition UUID (not dm-crypt/LUKS).
+
+At boot, aurora_plaintext_fast_path() validates that the stamp matches
+/etc/aurora/image-layout, /proc/cmdline requests that exact root UUID
+with no LUKS or firstboot overrides, the live root partition is a
+non-LUKS btrfs filesystem with matching UUID and PARTUUID on the same
+disk as any handed-off ESP, and calls aurora_refuse_shared_ids (which
+mounts nothing) so duplicate/cloned ESP, Boot, or Root partitions on the
+same disk are still refused fail-closed before exiting 0 without
+mounting the ESP or ext4 /boot. Any missing stamp, mismatch, fresh
+image, or LUKS root falls through to the existing full path unchanged.
+
+Signed-off-by: Erik Bourget <erik@ebourget.net>
+---
+diff -ruN a/libexec/aurora-initrd-root b/libexec/aurora-initrd-root
+--- a/libexec/aurora-initrd-root	2026-12-24 06:41:56.000000000 -0500
++++ b/libexec/aurora-initrd-root	2026-12-25 00:13:56.505180894 -0500
+@@ -990,7 +990,105 @@
+ }
+ # END Aurora per-install IDs
+ 
++# BEGIN Aurora plaintext root fast path
++# After first boot completes with encryption declined and the initramfs is
++# rebuilt, mkinitcpio/aurora-root records this installation's finalized IDs
++# (including root_partuuid) in /etc/aurora/initrd-root-declined. When the
++# running command line and live root partition still match that plaintext
++# Btrfs root and no duplicate/cloned partition IDs exist on the disk, skip
++# mounting the ESP twice and mounting/unmounting ext4 /boot on every boot.
++# Any mismatch or encryption/firstboot request falls through to the full path
++# unchanged; shared IDs on the disk still fail closed via
++# aurora_refuse_shared_ids.
++aurora_plaintext_fast_path() {
++  local stamp=${AURORA_DECLINED_STAMP:-/etc/aurora/initrd-root-declined}
++  local cmdline_file=${AURORA_KERNEL_CMDLINE:-/proc/cmdline}
++  local dev_root=${AURORA_DEV_ROOT:-/dev}
++  local key value fmt='' phase='' stamp_root='' stamp_boot='' stamp_partuuid=''
++  [[ -f $stamp && ! -L $stamp && -r $stamp ]] || return 1
++  while IFS='=' read -r key value || [[ -n $key ]]; do
++    case $key in
++      format) fmt=$value ;;
++      phase) phase=$value ;;
++      root_uuid) stamp_root=$value ;;
++      boot_uuid) stamp_boot=$value ;;
++      root_partuuid) stamp_partuuid=${value,,} ;;
++      '') ;;
++      *) return 1 ;;
++    esac
++  done < "$stamp"
++  [[ $fmt == 1 && $phase == declined && $stamp_root == "$AURORA_ROOT_UUID" && $stamp_boot == "$BOOT_UUID" ]] || return 1
++  [[ $stamp_partuuid =~ ^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$ ]] || return 1
++
++  local -a words=()
++  local word root_matched=0
++  read -r -a words < "$cmdline_file" || return 1
++  for word in "${words[@]}"; do
++    case $word in
++      rd.luks=0|rd.luks=no|rd.luks=false|rd.luks=off) ;;
++      rd.luks|rd.luks=*|rd.luks.*|cryptdevice=*|aurora.firstboot=*) return 1 ;;
++      root="UUID=$AURORA_ROOT_UUID") root_matched=1 ;;
++      root=*) return 1 ;;
++    esac
++  done
++  (( root_matched )) || return 1
++
++  local root_dev=$dev_root/disk/by-uuid/$AURORA_ROOT_UUID
++  if [[ -n ${AURORA_DEV_ROOT:-} ]]; then
++    [[ -e $root_dev ]] || return 1
++  else
++    [[ -b $root_dev ]] || udevadm wait --timeout=2 "$root_dev" 2>/dev/null || true
++    [[ -b $root_dev ]] || return 1
++  fi
++
++  local real_dev
++  real_dev=$(readlink -f "$root_dev" 2>/dev/null) || return 1
++  case $real_dev in
++    /dev/mapper/*|/dev/dm-*) return 1 ;;
++  esac
++  [[ $(omarchy_mac_encrypt_fstype "$root_dev") == btrfs ]] || return 1
++  [[ $(blkid -c /dev/null -s UUID -o value "$root_dev" 2>/dev/null || true) == "$AURORA_ROOT_UUID" ]] || return 1
++
++  local live_partuuid
++  live_partuuid=$(omarchy_mac_encrypt_partuuid "$real_dev")
++  [[ ${live_partuuid,,} == "$stamp_partuuid" ]] || return 1
++
++  local root_disk esp_prop esp_partuuid='' esp_dev='' esp_disk='' esp_uuid=''
++  root_disk=$(lsblk -ndo PKNAME "$real_dev" 2>/dev/null || true)
++  [[ -n $root_disk ]] || return 1
++
++  esp_prop=${AURORA_ESP_PROPERTY:-/sys/firmware/devicetree/base/chosen/aurora,efi-system-partition}
++  if [[ -z ${AURORA_ESP_PROPERTY:-} && ! -r $esp_prop ]]; then
++    esp_prop=/sys/firmware/devicetree/base/chosen/asahi,efi-system-partition
++  fi
++  if [[ -r $esp_prop ]]; then
++    esp_partuuid=$(tr -d '\000\n\r ' < "$esp_prop" 2>/dev/null || true)
++    esp_partuuid=${esp_partuuid,,}
++    [[ $esp_partuuid =~ ^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$ ]] || return 1
++    esp_dev=$dev_root/disk/by-partuuid/$esp_partuuid
++    if [[ -n ${AURORA_DEV_ROOT:-} ]]; then
++      [[ -e $esp_dev ]] || return 1
++    else
++      [[ -b $esp_dev ]] || udevadm wait --timeout=2 "$esp_dev" 2>/dev/null || true
++      [[ -b $esp_dev ]] || return 1
++    fi
++    esp_disk=$(lsblk -ndo PKNAME "$esp_dev" 2>/dev/null || true)
++    [[ -n $esp_disk && $esp_disk == "$root_disk" ]] || return 1
++    esp_uuid=$(blkid -c /dev/null -s UUID -o value "$esp_dev" 2>/dev/null || true)
++    [[ $esp_uuid =~ ^[A-Fa-f0-9]{4}-[A-Fa-f0-9]{4}$ ]] || return 1
++  fi
++
++  aurora_refuse_shared_ids "$root_disk" "$esp_uuid"
++
++  omarchy_mac_encrypt_say "finalized plaintext root $AURORA_ROOT_UUID ($stamp_partuuid); skipping ESP and Boot inspection"
++  return 0
++}
++# END Aurora plaintext root fast path
++
+ aurora_root_main() {
++  if aurora_plaintext_fast_path; then
++    return 0
++  fi
+   if aurora_esp_handoff; then
+     aurora_install_ids
+     aurora_refuse_shared_ids "$(lsblk -ndo PKNAME "$ESP_DEVICE")" "$ESP_UUID"
+diff -ruN a/mkinitcpio/aurora-root b/mkinitcpio/aurora-root
+--- a/mkinitcpio/aurora-root	2026-12-24 06:41:56.000000000 -0500
++++ b/mkinitcpio/aurora-root	2026-12-25 00:13:56.505210700 -0500
+@@ -29,6 +29,58 @@
+   add_module vfat
+   add_module ext4
+   add_file "$layout" /etc/aurora/image-layout
++  # When rebuilding the initramfs on an installed system whose firstboot and
++  # per-install IDs are done and whose encryption was declined, record a
++  # build-time stamp inside the initramfs so aurora-initrd-root can verify the
++  # live plaintext root without mounting the ESP or ext4 /boot on every boot.
++  if [[ -n ${BUILDROOT:-} ]]; then
++    local fb_state=${AURORA_FIRSTBOOT_STATE:-/var/lib/aurora/firstboot}
++    local enc_state=${AURORA_ENCRYPT_STATE:-/boot/omarchy/encrypt.state}
++    local crypttab_initramfs=${AURORA_CRYPTTAB_INITRAMFS:-/etc/crypttab.initramfs}
++    local dev_root=${AURORA_DEV_ROOT:-/dev}
++    local blkid_cmd=${AURORA_BLKID:-blkid}
++    local lsblk_cmd=${AURORA_LSBLK:-lsblk}
++    local key value r_uuid='' b_uuid='' r_partuuid='' st_fmt='' st_phase='' has_crypt=0 line=''
++    while IFS='=' read -r key value || [[ -n $key ]]; do
++      case $key in
++        root_uuid) r_uuid=$value ;;
++        boot_uuid) b_uuid=$value ;;
++      esac
++    done < "$layout"
++    if [[ -r $crypttab_initramfs ]]; then
++      while IFS= read -r line || [[ -n $line ]]; do
++        line=${line#"${line%%[![:space:]]*}"}
++        [[ -n $line && $line != \#* ]] && { has_crypt=1; break; }
++      done < "$crypttab_initramfs"
++    fi
++    if (( ! has_crypt )) && [[ ! -e $fb_state/pending && ! -e $fb_state/ids-changed ]] &&
++       [[ -f $enc_state && ! -L $enc_state && -r $enc_state ]]; then
++      while IFS='=' read -r key value || [[ -n $key ]]; do
++        case $key in
++          format) st_fmt=$value ;;
++          phase) st_phase=$value ;;
++        esac
++      done < "$enc_state"
++      local root_dev=$dev_root/disk/by-uuid/$r_uuid real_dev=''
++      if [[ $st_fmt == 1 && $st_phase == declined && -n $r_uuid && -n $b_uuid ]] &&
++         { [[ -n ${AURORA_DEV_ROOT:-} && -e $root_dev ]] || [[ -b $root_dev ]]; }; then
++        real_dev=$(readlink -f "$root_dev" 2>/dev/null || true)
++        r_partuuid=$("$blkid_cmd" -c /dev/null -s PARTUUID -o value "$root_dev" 2>/dev/null || true)
++        if [[ -z $r_partuuid ]]; then
++          r_partuuid=$("$lsblk_cmd" -nrdo PARTUUID "$root_dev" 2>/dev/null || true)
++        fi
++        r_partuuid=${r_partuuid,,}
++        if [[ $real_dev != /dev/mapper/* && $real_dev != /dev/dm-* ]] &&
++           [[ $r_partuuid =~ ^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$ ]] &&
++           [[ $("$blkid_cmd" -c /dev/null -s TYPE -o value "$root_dev" 2>/dev/null || true) == btrfs ]]; then
++          mkdir -p "$BUILDROOT/etc/aurora"
++          printf 'format=1\nphase=declined\nroot_uuid=%s\nboot_uuid=%s\nroot_partuuid=%s\n' \
++            "$r_uuid" "$b_uuid" "$r_partuuid" \
++            > "$BUILDROOT/etc/aurora/initrd-root-declined"
++        fi
++      fi
++    fi
++  fi
+   add_file /usr/lib/aurora/vendor/omarchy-mac-encrypt
+   add_file /usr/lib/aurora/aurora-initrd-root
+   add_file /usr/lib/aurora/initrd/aurora-initrd-root.service /usr/lib/systemd/system/aurora-initrd-root.service

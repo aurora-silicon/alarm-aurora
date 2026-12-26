@@ -1,0 +1,11 @@
+[Unit]
+Description=Extract this Mac's vendor firmware and admit early input before coldplug
+DefaultDependencies=no
+ConditionPathExists=/sys/firmware/devicetree/base/compatible
+ConditionPathExists=!/run/aurora-firmware/vendorfw/.vendorfw.manifest
+Wants=local-fs-pre.target cryptsetup-pre.target
+Before=systemd-udev-trigger.service local-fs-pre.target cryptsetup-pre.target sysinit.target
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/libexec/aurora/load-vendor-firmware extract

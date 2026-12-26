@@ -8,8 +8,7 @@ Target = usr/lib/modprobe.d/aurora-firmware-order.conf
 Target = usr/libexec/aurora/peripheral-firmware
 Target = usr/libexec/aurora/load-vendor-firmware
 Target = usr/lib/aurora/initrd/aurora-vendor-firmware.service
-Target = usr/lib/firmware/regulatory.db
-Target = usr/lib/firmware/regulatory.db.p7s
+Target = usr/lib/systemd/system/aurora-emergency-input.service
 
 [Action]
 # Omarchy (limine-mkinitcpio) and other loaders that build their own

@@ -1,0 +1,8 @@
+[Unit]
+Description=Load keyboard and USB input drivers for the emergency shell
+DefaultDependencies=no
+ConditionPathExists=/sys/firmware/devicetree/base/compatible
+Before=emergency.service
+[Service]
+Type=oneshot
+ExecStart=/usr/libexec/aurora/load-vendor-firmware input

@@ -2,26 +2,29 @@
 build() {
   local binary
   add_module aop
-  # The Neo Wi-Fi and Bluetooth PCIe drivers are optional: kernels built without
-  # mt7932 (or for Macs without that radio) still build a complete initramfs.
-  add_module 'mt7932-fullmac?'
-  # mt7932-fullmac pulls in cfg80211 inside the initrd before / is mounted;
-  # without the regulatory database, cfg80211 caches -ENODATA for the whole boot.
-  add_file /usr/lib/firmware/regulatory.db
-  add_file /usr/lib/firmware/regulatory.db.p7s
-  add_module 'mt7932_bt_pcie?'
+  # Wi-Fi and Bluetooth drivers (mt7932-fullmac, mt7932_bt_pcie, cfg80211,
+  # bluetooth) are not needed to unlock the root disk and are admitted after
+  # switch-root by aurora-peripherals.service, where regulatory.db lives on /.
   add_module dockchannel-hid
   # Loaded after extraction (aurora-peripheral-firmware); optional for a kernel
   # that still builds it in.
   add_module 'xhci-pci?'
   add_module vfat
   add_file /usr/lib/modprobe.d/aurora-firmware-order.conf
-  for binary in bash mount umount mkdir tr cpio grep find modprobe udevadm cp rm sha256sum; do
+  for binary in bash mount umount mkdir tr cpio grep find modprobe udevadm blkid sleep cp mv rm sha256sum; do
     add_binary "$(command -v "$binary")"
   done
   add_file /usr/libexec/aurora/peripheral-firmware
   add_file /usr/libexec/aurora/load-vendor-firmware
   add_file /usr/lib/aurora/initrd/aurora-vendor-firmware.service /usr/lib/systemd/system/aurora-vendor-firmware.service
   add_symlink /usr/lib/systemd/system/initrd.target.wants/aurora-vendor-firmware.service ../aurora-vendor-firmware.service
+  add_file /usr/lib/systemd/system/aurora-emergency-input.service
+  add_symlink /usr/lib/systemd/system/emergency.target.wants/aurora-emergency-input.service ../aurora-emergency-input.service
+  # Mark fresh first-boot images so initrd vendor firmware and peripheral
+  # admission stay enabled on boot 1 before firstboot completes.
+  if [[ -n ${BUILDROOT:-} && -e ${AURORA_FIRSTBOOT_PENDING:-/var/lib/aurora/firstboot/pending} ]]; then
+    mkdir -p "$BUILDROOT/etc/aurora"
+    : > "$BUILDROOT/etc/aurora/initrd-firstboot"
+  fi
 }
 help() { echo 'Extract vendor firmware and admit Apple peripherals in the systemd initrd.'; }

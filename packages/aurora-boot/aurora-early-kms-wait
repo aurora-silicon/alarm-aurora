@@ -10,14 +10,62 @@
 # has no DRM master to defer to, light every output with its own empty
 # buffer: the panel flashes black before the splash comes back.
 #
-# Wait, briefly, for the device and for udev to initialize it, so Plymouth
-# opens it (and holds DRM master) while the initramfs udevd still runs. No
-# wait without the display subsystem or its driver, or once the device exists.
+# On an encrypted root (where passphrase entry or conversion keeps the boot in
+# the initramfs while DCPs come up), wait briefly for appledrm's card so
+# Plymouth opens it while the initramfs udevd still runs. On an unencrypted
+# plaintext root, switch-root completes before DCPs finish binding and the real
+# root's udevd is already running when appledrm registers, so do not stall
+# switch-root waiting for DCPs.
+
+aurora_is_plaintext_sysroot() {
+    local firstboot=${AURORA_INITRD_FIRSTBOOT:-/etc/aurora/initrd-firstboot}
+    local crypttab=${AURORA_CRYPTTAB_INITRAMFS:-/etc/crypttab.initramfs}
+    local mapper_root=${AURORA_MAPPER_ROOT:-/dev/mapper/root}
+    local cmdline_file=${AURORA_KERNEL_CMDLINE:-/proc/cmdline}
+    local sysroot=${AURORA_SYSROOT:-/sysroot}
+    local line word root_spec='' src=''
+    local -a words=()
+
+    [ ! -e "$firstboot" ] || return 1
+    [ ! -e "$mapper_root" ] || return 1
+    if [ -r "$crypttab" ]; then
+        while IFS= read -r line || [ -n "$line" ]; do
+            line=${line#"${line%%[![:space:]]*}"}
+            [ -n "$line" ] && [ "${line#\#}" = "$line" ] && return 1
+        done < "$crypttab"
+    fi
+    read -r -a words < "$cmdline_file" 2>/dev/null || return 1
+    for word in "${words[@]}"; do
+        case $word in
+            rd.luks=0|rd.luks=no|rd.luks=false|rd.luks=off) ;;
+            rd.luks|rd.luks=*|rd.luks.*|cryptdevice=*|aurora.firstboot=*) return 1 ;;
+            rd.shell|rd.shell=*|rd.break|rd.break=*|emergency|rescue|single|1|s|S) return 1 ;;
+            systemd.unit=emergency.target|systemd.unit=rescue.target) return 1 ;;
+            init=/bin/*sh|init=/usr/bin/*sh) return 1 ;;
+            root=*) root_spec=${word#root=} ;;
+        esac
+    done
+    case $root_spec in
+        ''|fstab|/dev/mapper/*|/dev/dm-*) return 1 ;;
+    esac
+
+    src=$(findmnt -no SOURCE "$sysroot" 2>/dev/null || true)
+    src=${src%%\[*}
+    case $src in
+        /dev/mapper/*|/dev/dm-*) return 1 ;;
+        /dev/*) return 0 ;;
+        *) return 1 ;;
+    esac
+}
 
 aurora_early_kms_wait() {
     local dev card tries=0
 
-    for dev in /sys/bus/platform/devices/*display-subsystem; do
+    if aurora_is_plaintext_sysroot; then
+        return 0
+    fi
+
+    for dev in "${AURORA_PLATFORM_DEVICES:-/sys/bus/platform/devices}"/*display-subsystem; do
         [ -e "$dev" ] && break
     done
     [ -e "$dev" ] || return 0

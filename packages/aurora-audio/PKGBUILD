@@ -1,7 +1,7 @@
 pkgbase=aurora-audio
 pkgname=('aurora-audio' 'aurora-audio-legacy-speakers')
 pkgver=4.1.aurora2
-pkgrel=38
+pkgrel=39
 pkgdesc='Aurora Apple Silicon PipeWire/WirePlumber microphone, jack and card profiles (speakers: speakerguardd v2)'
 arch=('any')
 url='https://github.com/aurora-silicon/asahi-audio'
@@ -13,12 +13,11 @@ makedepends=('make' 'patch' 'python')
 # lock. The opt-in aurora-audio-legacy-speakers carries them, cut from the
 # same tree, for a user who selects speakersafetyd.
 source=("aurora-audio-${_commit}.tar.gz::https://codeload.github.com/aurora-silicon/asahi-audio/tar.gz/$_commit"
-        90-aurora-audio.conf aurora-audio.hook 0001-install-no-speaker-graphs.patch
+        aurora-audio-modules.conf 0001-install-no-speaker-graphs.patch
         99-aurora-speaker-irq.conf 90-aurora-max-quantum.conf aurora-speaker-stack aurora-speaker-stack.8 README.md
         0002-legacy-speakers-restore-plan-a-boards.patch gen-legacy-speakers.py)
 sha256sums=('8ebfbb5949a8acc97d1e2aaebb8532aaf2d88efa24b96bacad99daf4bb8a9cee'
-            '51aa32a5520783b65c972e9721a571a7a47b802f0b278b5c9a3ff9fbc4885fa7'
-            'a39355d15c1cfd16372d0921313c80def045c6524b6938d3c041551a322e7953'
+            '1381324eaee5d56ad11f8df756b08fa8500b24194b582ef41bb39c58ca81e3c4'
             '8cf2aac16e328ddc65677806a356e6636ed03926cc3a38f8d5ffd1816667e869'
             '1c00450d077fca6f2e2f9d294b098727dd3c977e080a98c382a2aca0685974f9'
             'b8726ca960ab182da1c69578cd9fbf1a9fcab5653a132149a9e388a61d541733'
@@ -96,7 +95,6 @@ package_aurora-audio() {
   replaces=('asahi-audio-aurora' 'speakerguardd-v2<=1.0.0alpha.1-25'
             'speakersafetyd=2.0.1-1.2' 'speakersafetyd=2.0.1-1.1' 'speakersafetyd<2.0.1-1'
             'speakersafetyd-aurora-profiles<1-3' 'speakerguardd<0.2')
-  backup=('etc/mkinitcpio.conf.d/90-aurora-audio.conf')
   install=aurora-audio.install
   # The profile files can be packaged without installing the target audio stack.
   # speakerguardd v2 is the only speaker protection; aurora-speaker-upgrade
@@ -106,8 +104,7 @@ package_aurora-audio() {
            'speakerguardd-v2>=1.0.0alpha.2-13' 'aurora-speaker-upgrade>=0.1-0.29')
   make -C "asahi-audio-$_commit" install DESTDIR="$pkgdir" PREFIX=/usr
   install -Dm644 "asahi-audio-$_commit/LICENSE" "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
-  install -Dm644 90-aurora-audio.conf "$pkgdir/etc/mkinitcpio.conf.d/90-aurora-audio.conf"
-  install -Dm644 aurora-audio.hook "$pkgdir/usr/share/libalpm/hooks/95-aurora-audio.hook"
+  install -Dm644 aurora-audio-modules.conf "$pkgdir/usr/lib/modules-load.d/aurora-audio.conf"
   # MCA speaker PCMs wake on period interrupts: a chrony slew no longer re-prepares the sink.
   install -Dm644 99-aurora-speaker-irq.conf "$pkgdir/usr/share/wireplumber/wireplumber.conf.d/99-aurora-speaker-irq.conf"
   # Cap PipeWire graph quantum at 1024 frames so 2048-frame clients do not starve concurrent playback.
