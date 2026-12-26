@@ -35,8 +35,8 @@ sha256sums=('d89a5e45c7180170e19be828f9e944a768c593758094fc57a358d0e7c4cb1a49'
             '42dba8b8f2b0d39036df71f4b1887db5915e25ca3575e841d3f5352dfb0d514a'
             '0f9cbd3742ca95e5e6422ecf0efe4936e509ba185f5c9e1a64b800780342f1b1'
             'ae6c4e5f71fb228c42c4215bc81b121d646715dba3332859c7a576d0015526f2'
-            '926305537160dbee25a0b19728cff4ba8e82482f3132ce0faede617a2f59b24a'
-            'a290106cdb2463cbd1559d2c82e718288f32ac6f11b221db72043a819ab8c7b2')
+            '740afe110994a8d0c9eec6a0aac79a4e2ec5e2598921b90a6c93edd54f514d9d'
+            '3b382a10d00cdc4fb024ad0307637bce531356a7854a30dac40ad2d2b6c82d47')
 options=('!lto')
 
 prepare() {
@@ -76,8 +76,10 @@ check() {
   cd ${_pkgname}-${pkgver}
   make check
   # The real netdev.c with a roam event by hand: hwsim cannot send one.
+  # The pattern shows a variable that is read before it is set.
   objcopy --redefine-sym main=iwd_main src/main.o iwd-main.o
   cc -DHAVE_CONFIG_H -I. -std=gnu99 -Wall -Werror -fsigned-char -O2 \
+    -ftrivial-auto-var-init=pattern \
     -o test-fw-roam ../test-fw-roam.c iwd-main.o \
     $(ls src/*.o | grep -vE '/(main|netdev)\.o$') -lell -ldl
   ./test-fw-roam

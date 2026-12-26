@@ -27,11 +27,11 @@ already on its way, as after a failed 4-way handshake.
 
 Signed-off-by: kaczordodgers <336236323+kaczordodgers@users.noreply.github.com>
 ---
- src/netdev.c | 219 ++++++++++++++++++++++++++++++++++++++++++++++++---
- 1 file changed, 210 insertions(+), 9 deletions(-)
+ src/netdev.c | 220 ++++++++++++++++++++++++++++++++++++++++++++++++---
+ 1 file changed, 211 insertions(+), 9 deletions(-)
 
 diff --git a/src/netdev.c b/src/netdev.c
-index 978973c..c1744dc 100644
+index 978973c..458f214 100644
 --- a/src/netdev.c
 +++ b/src/netdev.c
 @@ -66,6 +66,7 @@
@@ -50,7 +50,7 @@ index 978973c..c1744dc 100644
  	struct netdev *netdev;
  	enum connection_type type;
  };
-@@ -5317,18 +5319,185 @@ static bool match_addr(const void *a, const void *b)
+@@ -5317,18 +5319,186 @@ static bool match_addr(const void *a, const void *b)
  	return memcmp(bss->addr, b, 6) == 0;
  }
  
@@ -102,8 +102,8 @@ index 978973c..c1744dc 100644
 +}
 +
 +/*
-+ * SAE and OWE always come with MFP. Otherwise it is required if we or the AP
-+ * say so.
++ * SAE and OWE need MFP, unless it is switched off in our own settings. With
++ * the others it is required if we or the AP say so.
 + */
 +static bool netdev_mfp_required(const struct handshake_state *hs)
 +{
@@ -137,7 +137,8 @@ index 978973c..c1744dc 100644
 +	int (*parse)(const uint8_t *data, size_t len,
 +			struct ie_rsn_info *info) = ie_parse_rsne_from_data;
 +	struct ie_rsn_info own = { .akm_suites = hs->akm_suite };
-+	struct ie_rsn_info new;
++	/* ie_parse_wpa() leaves it as it is if the element has extra bytes */
++	struct ie_rsn_info new = {};
 +
 +	if (!ie || !hs->supplicant_ie)
 +		return false;
@@ -237,7 +238,7 @@ index 978973c..c1744dc 100644
  		return false;
  
  	if (err < 0) {
-@@ -5348,11 +5517,21 @@ static bool netdev_get_fw_scan_cb(int err, struct l_queue *bss_list,
+@@ -5348,11 +5518,21 @@ static bool netdev_get_fw_scan_cb(int err, struct l_queue *bss_list,
  		return false;
  	}
  
@@ -262,7 +263,7 @@ index 978973c..c1744dc 100644
  		netdev_connect_ok(netdev);
  		return false;
  	}
-@@ -5377,19 +5556,28 @@ static bool netdev_get_fw_scan_cb(int err, struct l_queue *bss_list,
+@@ -5377,19 +5557,28 @@ static bool netdev_get_fw_scan_cb(int err, struct l_queue *bss_list,
   */
  static void netdev_roam_event(struct l_genl_msg *msg, struct netdev *netdev)
  {
@@ -295,7 +296,7 @@ index 978973c..c1744dc 100644
  	if (L_WARN_ON(!l_genl_attr_init(&attr, msg)))
  		return;
  
-@@ -5399,7 +5587,10 @@ static void netdev_roam_event(struct l_genl_msg *msg, struct netdev *netdev)
+@@ -5399,7 +5588,10 @@ static void netdev_roam_event(struct l_genl_msg *msg, struct netdev *netdev)
  			mac = data;
  			break;
  		case NL80211_ATTR_REQ_IE:
@@ -307,7 +308,7 @@ index 978973c..c1744dc 100644
  			break;
  		}
  	}
-@@ -5409,6 +5600,16 @@ static void netdev_roam_event(struct l_genl_msg *msg, struct netdev *netdev)
+@@ -5409,6 +5601,16 @@ static void netdev_roam_event(struct l_genl_msg *msg, struct netdev *netdev)
  		return;
  	}
  
