@@ -187,7 +187,7 @@ def main(argv=None):
 
     args = parser.parse_args(argv)
     if args.mode == 'nightly':
-        result = resolve_nightly(_gh_paginate(f'repos/{args.repository}/releases'))
+        result = resolve_nightly(_gh_paginate(f'repos/{args.repository}/releases?per_page=20'))
         _write_outputs(args.github_output, {
             'should-build': 'true' if result['should_build'] else 'false',
             'profiles': json.dumps(result['profiles']),
@@ -202,7 +202,7 @@ def main(argv=None):
 
     if args.mode == 'images':
         jobs = _gh_paginate(f'repos/{args.repository}/actions/runs/{args.run_id}/jobs', key='jobs')
-        releases = _gh_paginate(f'repos/{args.repository}/releases')
+        releases = _gh_paginate(f'repos/{args.repository}/releases?per_page=20')
         result = resolve_images(jobs, releases, args.head_sha)
         _write_outputs(args.github_output, {
             'should-build': 'true' if result['should_build'] else 'false',
