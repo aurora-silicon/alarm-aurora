@@ -4,6 +4,7 @@ import json
 import os
 from pathlib import Path
 import re
+import socket
 import subprocess
 import tempfile
 import time
@@ -162,6 +163,32 @@ class FexSteamTests(unittest.TestCase):
             'ln -s ../lib/aurora-steam-native/bin/aurora-core-pin "$pkgdir/usr/bin/aurora-core-pin"',
         ):
             self.assertIn(expected, package_fn)
+
+    def test_steam_brings_the_controller_rules(self):
+        # Arch Linux ARM has no steam-devices: Arch's is in multilib, for x86_64.
+        self.assertIn('steam-devices', field('aurora-steam-native', 'package_steam', 'depends'))
+        d = ROOT / 'packages/steam-devices'
+        self.assertEqual(field('steam-devices', None, 'arch'), ['any'])
+        package = (d / 'PKGBUILD').read_text().split('\npackage() {', 1)[1]
+        for rules in ('60-steam-input.rules', '60-steam-vr.rules'):
+            self.assertIn(rules, package)
+        # The rule for /dev/uinput takes effect at install, not at the next boot,
+        # and an image build never loads a module on the build host.
+        self.assertEqual(field('steam-devices', None, 'install'), ['steam-devices.install'])
+        with tempfile.TemporaryDirectory() as directory:
+            tools = Path(directory)
+            for name, status in (('modprobe', 1), ('systemd-detect-virt', '$CHROOT')):
+                (tools / name).write_text(f'#!/bin/sh\necho "{name} $*"\nexit {status}\n')
+                (tools / name).chmod(0o755)
+            script = (d / 'steam-devices.install').read_text().replace('/run/udev/control', str(tools / 'control'))
+            def install(chroot):
+                return subprocess.run(['sh', '-ec', script + '\npost_install'], check=True, text=True, stdout=subprocess.PIPE,
+                                      env={'PATH': f'{tools}:/usr/bin:/bin', 'CHROOT': str(chroot)}).stdout.splitlines()
+            self.assertEqual(install(chroot=1), [])
+            with socket.socket(socket.AF_UNIX) as control:
+                control.bind(str(tools / 'control'))
+                self.assertEqual(install(chroot=0), ['systemd-detect-virt -q --chroot'])
+                self.assertEqual(install(chroot=1), ['systemd-detect-virt -q --chroot', 'modprobe -q uinput'])
 
     def test_steam_registers_each_game_process_with_gamemode(self):
         # The watcher follows the client's logs/gameprocess_log.txt through
