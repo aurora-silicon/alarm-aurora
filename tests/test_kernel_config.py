@@ -51,6 +51,16 @@ class KernelConfigTests(unittest.TestCase):
         self.assertEqual(config.get('CONFIG_BPF_JIT'), 'y')
         self.assertIn("grep -qx 'CONFIG_SCHED_CLASS_EXT=y' build/base/.config", (KERNEL / 'PKGBUILD').read_text())
 
+    def test_rtc_systohc_is_enabled(self):
+        config = values(KERNEL / 'config')
+        self.assertEqual(config.get('CONFIG_RTC_HCTOSYS'), 'y')
+        self.assertEqual(config.get('CONFIG_RTC_HCTOSYS_DEVICE'), '"rtc0"')
+        self.assertEqual(config.get('CONFIG_RTC_SYSTOHC'), 'y')
+        self.assertEqual(config.get('CONFIG_RTC_SYSTOHC_DEVICE'), '"rtc0"')
+        recipe = (KERNEL / 'PKGBUILD').read_text()
+        self.assertIn("grep -qx 'CONFIG_RTC_SYSTOHC=y' build/base/.config", recipe)
+        self.assertIn('grep -qx \'CONFIG_RTC_SYSTOHC_DEVICE="rtc0"\' build/base/.config', recipe)
+
     def test_drm_aurora_coexists_with_drm_asahi(self):
         config = values(KERNEL / 'config')
         self.assertEqual(config.get('CONFIG_DRM_AURORA'), 'm')
