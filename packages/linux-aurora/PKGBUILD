@@ -69,15 +69,18 @@ options=('!strip')
 source=(validate-config.py "linux-${_commit}.tar.gz::https://codeload.github.com/aurora-silicon/linux/tar.gz/${_commit}"
         "apfs-${_apfs_commit}.tar.gz::https://codeload.github.com/aurora-silicon/apfs/tar.gz/${_apfs_commit}"
         rust-toolchain.toml bindgen-kernel.py config 50-aurora-user4k.cfg aurora-userpages.hook
+        hotplug.config check-hotplug-config.py
         dtb-abi)
 sha256sums=('534214d07ad388822b3d7ca2b63efce988c1424131329775479ebbd7552715b0'
             "$_sha256"
             "$_apfs_sha256"
             'a0a3b04e699d24a2852bd29aea876b51a92a1b4600c6ce05859979ffc66198ce'
             '84a03d5fea19cae243c89f50c1736c639622d25d4d1de8d7d53ebd8f603c0f62'
-            'b40ccc4d6c6a1b1f8e4a374cef5093e71aea11e2c1ef94d9ca816c1a563a1dbe'
+            '1c0e05d9d9303be27186518a1e6be9e07e5d9596d7d0a4e1946b7208386363b5'
             '26293576b6b9091cc8a725a85326b945f32fc87127878c8704d2f3927d58bd69'
             '85455ba75cdbb6ffbe90871154100f1d2bc271ec18071b5b98acf5bc7b1ec6b6'
+            'b161e736591438214809542f995174d38bd62f40b9ac35c5c0c0de548b9f73c7'
+            '76d5cbf76b5b56c6cf11d458ded66b28248b3ebc536c3c3739e925c4b7ac21d0'
             '4355a46b19d348dc2f57c046f8ef63d4538ebb936000f3c9ee954a27460dd865')
 
 
@@ -181,7 +184,7 @@ prepare() {
   # The full distribution configuration (resolved against this pin) is the
   # base; the source-pinned asahi.config owns shared Apple hardware settings.
   cp ../config build/base/.config
-  scripts/kconfig/merge_config.sh -m -O "$PWD/build/base" build/base/.config arch/arm64/configs/asahi.config
+  scripts/kconfig/merge_config.sh -m -O "$PWD/build/base" build/base/.config arch/arm64/configs/asahi.config ../hotplug.config
   # Keep shared kexec support: apple_piodma_lock_transition() in
   # pcie-apple-piodma-diag.c acquires the kernel kexec blocker before Neo radio
   # admission retains DMA/firmware ownership. Both kexec
@@ -191,6 +194,7 @@ prepare() {
   scripts/config --file build/base/.config --set-str LOCALVERSION '-ARCH' --disable LOCALVERSION_AUTO
   _make O="$PWD/build/base" olddefconfig
   python3 ../validate-config.py arch/arm64/configs/asahi.config build/base/.config
+  python3 ../check-hotplug-config.py ../hotplug.config build/base/.config
   local ctxr=0
   if grep -qx 'CONFIG_ARM64_CTXR_EXECMEM=y' build/base/.config; then ctxr=1; fi
   if (( ctxr != _ctxr_execmem )); then

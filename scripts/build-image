@@ -110,6 +110,8 @@ p=Path(sys.argv[2])
 p.write_text(edgelib.add_sections(p.read_text(), sys.argv[3], sys.argv[4] or None))
 PY
 packages=(base sudo bash python btrfs-progs dosfstools cryptsetup networkmanager-aurora bluez bluez-utils wireless-regdb linux-firmware
+  linux-firmware-marvell linux-firmware-qlogic
+  usb_modeswitch modemmanager exfatprogs ntfs-3g f2fs-tools xfsprogs udftools pcsclite ccid libwacom
   asahi-alarm-keyring aurora-keyring linux-aurora aurora-userpages aurora-boot aurora-firstboot aurora-sep libfprint-aurora aurora-firmware aura uboot-aurora
   avd-fw libva-v4l2-request-avd upower-aurora mesa-aurora vulkan-aurora mesa-aurora-fex-guest aurora-flatpak-gl aurora-system-fixes aurora-logos
   aurora-audio alsa-utils-aurora alsa-ucm-conf-aurora aurora-bless aurora-nvram aurora-btsync aurora-wifisync aurora-panel-nits aurora-camera-denoise aurora-kbd-light aurora-wifi-firmware lzfse aurora-fido aurora-sep-sk aurora-sep-luks tiny-dfr pipewire-pulse pipewire-alsa openssh bolt)
@@ -131,10 +133,10 @@ gnome_apps=(baobab decibels gdm gnome-backgrounds gnome-calculator gnome-calenda
   loupe malcontent nautilus orca papers rygel showtime simple-scan snapshot sushi tecla xdg-desktop-portal-gnome
   xdg-user-dirs-gtk yelp)
 case $profile in
-  arch-kde) packages+=(kwin-aurora iio-sensor-proxy-aurora plasma-meta plasma-workspace-wallpapers kinfocenter plasma-login-manager konsole dolphin plasma-nm firefox xdg-desktop-portal-kde plasma-setup kdialog plymouth plymouth-theme-aurora aurora-camera-denoise-framing);;
+  arch-kde) packages+=(kwin-aurora iio-sensor-proxy-aurora plasma-meta plasma-workspace-wallpapers kinfocenter plasma-login-manager konsole dolphin plasma-nm firefox xdg-desktop-portal-kde plasma-setup kdialog plymouth plymouth-theme-aurora aurora-camera-denoise-framing cups ipp-usb sane sane-airscan);;
   # Nautilus media properties use GStreamer. Firefox pulls in FFmpeg, but
   # pacman does not install the plugin that exposes its H.264 decoder.
-  arch-gnome) packages+=("${gnome_apps[@]}" mutter-aurora gnome-settings-daemon-aurora iio-sensor-proxy-aurora gnome-shell-aurora aurora-gnome-topbar gnome-extensions-app gnome-control-center-aurora fwupd firefox gst-libav gnome-initial-setup zenity plymouth plymouth-theme-aurora aurora-camera-denoise-framing);;
+  arch-gnome) packages+=("${gnome_apps[@]}" mutter-aurora gnome-settings-daemon-aurora iio-sensor-proxy-aurora gnome-shell-aurora aurora-gnome-topbar gnome-extensions-app gnome-control-center-aurora fwupd firefox gst-libav gnome-initial-setup zenity plymouth plymouth-theme-aurora aurora-camera-denoise-framing cups ipp-usb sane sane-airscan);;
 esac
 # GitHub release downloads sometimes stall, so only downloads are tried
 # again (finished packages stay cached). The package set is resolved once
