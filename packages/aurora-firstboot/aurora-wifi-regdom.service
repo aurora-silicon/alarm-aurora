@@ -1,0 +1,22 @@
+# Set the cfg80211 Wi-Fi regulatory country from /etc/localtime when no
+# country is configured yet (world 00), so Macs that stay on Ethernet still
+# discover 6 GHz VLP networks. Override or disable via /etc/aurora/wifi-regdom
+# (two-letter ISO country code, or "none"), or mask this unit.
+[Unit]
+Description=Set Wi-Fi regulatory domain from system timezone when unset
+ConditionFirmware=device-tree-compatible(apple,arm-platform)
+After=local-fs.target
+# A new country can end a Wi-Fi connection, so apply it before the first join.
+Before=NetworkManager.service iwd.service
+
+[Service]
+Type=oneshot
+# NetworkManager and the login screen wait for this at boot.
+TimeoutStartSec=15s
+ExecStart=/usr/lib/aurora/aurora-wifi-regdom
+# aurora-wifi-regdom.timer runs this every minute. Keep the manager's own
+# info lines about each run (Starting, Finished, Deactivated: about 4300 a
+# day) out of the journal. The helper writes only diagnostics, logged as
+# warnings so the limit keeps them.
+SyslogLevel=warning
+LogLevelMax=notice

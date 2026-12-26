@@ -1,17 +1,30 @@
 pkgbase=aurora-firstboot
 pkgname=(aurora-firstboot aurora-power-budget aurora-gamemode aurora-secboot aurora-attestation-client aurora-attestation-verifier)
 pkgver=0.1.13
-pkgrel=28
+pkgrel=29
 pkgdesc='Aurora per-install root encryption and Linux owner setup'
 arch=('any')
 license=('MIT')
 url='https://github.com/aurora-silicon/aurora-platform'
 _commit=94ff350e9f6370fc8ecc8263f1b17cd84c3f77af
-source=("$pkgbase-$_commit.tar.gz::https://codeload.github.com/aurora-silicon/aurora-platform/tar.gz/$_commit")
-sha256sums=('13a9bf807c215b35675a1444269b73904896a67f7dfde0a5daf87b2100badc53')
+source=("$pkgbase-$_commit.tar.gz::https://codeload.github.com/aurora-silicon/aurora-platform/tar.gz/$_commit"
+        aurora-wifi-regdom aurora-wifi-regdom.service aurora-wifi-regdom.timer 65-aurora-wifi-regdom.rules)
+sha256sums=('13a9bf807c215b35675a1444269b73904896a67f7dfde0a5daf87b2100badc53'
+            'a28574693bf59bbdbc68b6d7510c1951a0cebbfac47a662f82797d3000a1e80b'
+            'ce432e1d7c47b9fa592f9579930c2497e4e47ac5f7ef029853114ed0cb4ef838'
+            '70dcc3e8c7129db86132d925e5351fc254b069a31b2629d7c8fd45b6cd731ebc'
+            'd4a17a6edd6e83ae4d20849913d80109afe2213f47b1771495390335292ccc7b')
 package_aurora-firstboot() {
-  depends=('bash' 'cryptsetup>=2.8' 'btrfs-progs' 'util-linux' 'coreutils' 'systemd' 'python' 'shadow' 'sudo' 'kbd' 'procps-ng' 'mkinitcpio')
+  depends=('iw' 'wireless-regdb' 'tzdata' 'bash' 'cryptsetup>=2.8' 'btrfs-progs' 'util-linux' 'coreutils' 'systemd' 'python' 'shadow' 'sudo' 'kbd' 'procps-ng' 'mkinitcpio')
   install=aurora-firstboot.install
+  install -Dm755 aurora-wifi-regdom "$pkgdir/usr/lib/aurora/aurora-wifi-regdom"
+  install -Dm644 65-aurora-wifi-regdom.rules "$pkgdir/usr/lib/udev/rules.d/65-aurora-wifi-regdom.rules"
+  local unit
+  for unit in aurora-wifi-regdom.service aurora-wifi-regdom.timer; do
+    install -Dm644 "$unit" "$pkgdir/usr/lib/systemd/system/$unit"
+    install -d "$pkgdir/usr/lib/systemd/system/multi-user.target.wants"
+    ln -s "../$unit" "$pkgdir/usr/lib/systemd/system/multi-user.target.wants/$unit"
+  done
   make -C "aurora-platform-$_commit" install-common install-mkinitcpio DESTDIR="$pkgdir" PREFIX=/usr
   install -Dm644 "aurora-platform-$_commit/LICENSE" "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
   install -Dm644 /dev/stdin "$pkgdir/usr/lib/systemd/system-preset/90-aurora-firstboot.preset" <<'EOF'
