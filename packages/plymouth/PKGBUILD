@@ -6,7 +6,7 @@
 
 pkgname=plymouth
 pkgver=26.134.222
-pkgrel=9
+pkgrel=10
 pkgdesc='Graphical boot splash screen'
 arch=(aarch64)
 url='https://www.freedesktop.org/wiki/Software/Plymouth/'
@@ -63,6 +63,15 @@ source=(
   test-drm-sdr.c
   0003-drm-Flush-only-the-damaged-areas.patch
   test-drm-damage.c
+  0004-ply-terminal-emulator-fix-CUB-cursor-underflow.patch
+  0005-ply-image-fix-integer-overflow-in-BMP-loader-dimension-handling.patch
+  0006-ply-throbber-bound-scandir-cleanup-loop-by-entry-count.patch
+  0007-ply-rich-text-bound-remove-move-character-indices-to-array-length.patch
+  0008-ply-console-viewer-cancel-pending-timeouts-on-free.patch
+  0009-ply-utils-check-open-result-in-check_secure_boot_settings.patch
+  0010-ply-boot-client-validate-reply-sizes-for-both-answer-types.patch
+  0011-ply-boot-server-drop-connections-that-send-partial-requests.patch
+  0012-ply-boot-server-NUL-terminate-request-arguments-and-guard-NULL-derefs.patch
 )
 b2sums=(
   5130dbb16d4634915b7f68542b6c29d664bd8c26f4508adf536833e93f2c78aee287208e88dc3bcf8298979c6f9811657ab5a30c1563b1e5307b7e886b6bffa2
@@ -71,6 +80,15 @@ b2sums=(
   2e3734330e200fa45e87c37084572ed22ccf1d8fc1e921e1b5b336bbaa508a9b7fc1f4ee7daed01feeacbadf3778312fd9f636092e610c4ed84a337f29168be6
   15b3dd628ac05659f0ea7128b873a00263aa45ef8964a2bd985c3c9bcd8df86dfcd204fd572a68cfae0d2087b4ae46224a2799e23dee1cb25fc59dbebfae22ee
   5ab47942d222c311b495d056f24bdd9d08438162fef1ca6e51982fc00018acbf0c31e4c61164b40950fe2511e17ba2a4635894d145d83a9b349e5a8a83f8c026
+  SKIP
+  SKIP
+  SKIP
+  SKIP
+  SKIP
+  SKIP
+  SKIP
+  SKIP
+  SKIP
   SKIP
   SKIP
   SKIP
@@ -103,6 +121,15 @@ sha256sums=(
   393371db0fd4ccef2214185b4f31774a949b33e77f2791f13d3522d6922730cd
   ab606202f6ebf1a6da33f2aece7e30e0dd04781e8ef3ac8daf04cfa0472d0fb1
   268a87af306947911af639759624d25f492352fa787e9cb8d478716b7fd38d42
+  b1a8f0b6c64b2b4be40f017204bf4895ae5c4fd6a27fa391cca71b6b35ddb12b
+  6386556cba55f56e84c62afff6de7eac6e51b5370691302e988491ac114ef64f
+  cd1acb198a1548d600e2a30cd288c64044e509586ad15c9e56f607853e63047d
+  9388fd03ae38acd8dc5cc3c79c2d0bc49efbe4389c3b6a8c7a8c7e6b5b662044
+  95a5d0e221541951805f3b31a841700b37bd165d60cf67a3f7f2e1c781742e88
+  7c3a266d16f4b89f4a56da20af508d19c9e254d615d6533ccd787344f0c24f31
+  a219dbc96a01969ba3bf154d7bbf081348a5a2a2594c93c7f72c537a771714bc
+  acd94a7294d80c56a16c067bcb7a92b90ee503bef3adb7fb180b720cbc24638c
+  81d2ad22fb453b50ada2c1c1e2b42a7dfc5b1fe294ecbc5b472c73ab2f631d9b
 )
 
 prepare() {
@@ -133,6 +160,19 @@ prepare() {
   # Dirty only the copied areas: a full-buffer flush makes simpledrm copy the
   # whole boot framebuffer for every animation frame (Fedora carry).
   patch -Np1 -i "$srcdir/0003-drm-Flush-only-the-damaged-areas.patch"
+
+  # Nine upstream fixes for memory errors in the terminal emulator, image,
+  # throbber and client/server code, as in Debian 26.134.222-3 (Debian bug
+  # 1142108).
+  patch -Np1 -i "$srcdir/0004-ply-terminal-emulator-fix-CUB-cursor-underflow.patch"
+  patch -Np1 -i "$srcdir/0005-ply-image-fix-integer-overflow-in-BMP-loader-dimension-handling.patch"
+  patch -Np1 -i "$srcdir/0006-ply-throbber-bound-scandir-cleanup-loop-by-entry-count.patch"
+  patch -Np1 -i "$srcdir/0007-ply-rich-text-bound-remove-move-character-indices-to-array-length.patch"
+  patch -Np1 -i "$srcdir/0008-ply-console-viewer-cancel-pending-timeouts-on-free.patch"
+  patch -Np1 -i "$srcdir/0009-ply-utils-check-open-result-in-check_secure_boot_settings.patch"
+  patch -Np1 -i "$srcdir/0010-ply-boot-client-validate-reply-sizes-for-both-answer-types.patch"
+  patch -Np1 -i "$srcdir/0011-ply-boot-server-drop-connections-that-send-partial-requests.patch"
+  patch -Np1 -i "$srcdir/0012-ply-boot-server-NUL-terminate-request-arguments-and-guard-NULL-derefs.patch"
 
   # Use mkinitcpio to update initrd
   sed -i 's/^dracut -f$/mkinitcpio -P/' scripts/plymouth-update-initrd
