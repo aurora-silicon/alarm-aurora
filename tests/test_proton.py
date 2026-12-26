@@ -225,6 +225,12 @@ class ProtonPreparation(unittest.TestCase):
         self.assertNotIn('aurora-proton', depends)
         self.assertIn("'aurora-proton: ", rows[rows.index('optdepends=('):])
 
+    def test_the_steam_package_installs_aurora_proton(self):
+        depends = subprocess.check_output(
+            ['bash', '-c', 'source "$1"; install() { :; }; package_steam; printf "%s\\n" "${depends[@]}"', 'fixture',
+             str(ROOT / 'packages/aurora-steam-native/PKGBUILD')], text=True, env={**os.environ, 'srcdir': '', 'pkgdir': ''})
+        self.assertIn('aurora-proton', depends.splitlines())
+
     def test_empty_custom_paths_prepare_the_default(self):
         result = self.run_environment(STEAM_EXTRA_COMPAT_TOOLS_PATHS='')
         self.assertEqual(result.returncode, 0, result.stderr)
