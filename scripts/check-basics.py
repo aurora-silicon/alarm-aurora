@@ -207,6 +207,18 @@ def check_wallpaper(root, profile):
     return None
 
 
+def check_hostname(root, profile):
+    """GNOME's first setup doesn't ask for a name; the others need the file absent."""
+    path = root.path('/etc/hostname')
+    name = path.read_text(errors='replace').strip() if path.is_file() else ''
+    if profile == 'gnome':
+        if not re.fullmatch(r'[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?', name) or name in ('localhost', 'alarm'):
+            return f'the Mac would be called {name or "localhost"!r}: /etc/hostname names no computer'
+    elif name:
+        return f'/etc/hostname already says {name!r}; the first setup names the Mac'
+    return None
+
+
 def check_network(root, profile):
     unit = root.path(f'{root.etc}/systemd/system/multi-user.target.wants') / 'NetworkManager.service'
     if not (unit.is_symlink() or unit.exists()):
@@ -1416,6 +1428,8 @@ def main():
             checks.append(('terminal', check_terminal(root, args.profile)))
             checks.append(('wallpaper', check_wallpaper(root, args.profile)))
             checks.append(('logos', check_logos(root)))
+        if not args.system:
+            checks.append(('hostname', check_hostname(root, args.profile)))
         checks.append(('network', check_network(root, args.profile)))
         checks.append(('usb4', check_usb4(root, args.profile)))
         checks.append(('lid', check_lid(root)))

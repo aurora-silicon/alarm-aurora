@@ -225,8 +225,12 @@ grep -Fxq 'LIBGL_DRIVERS_PATH=/usr/lib/aarch64-linux-gnu/GL/aurora/lib/dri:/usr/
 refute installed "$mountroot" upower
 chroot "$mountroot" userdel -r alarm
 chroot "$mountroot" usermod -L root
-rm -f "$mountroot/etc/ssh/"ssh_host_* "$mountroot/var/lib/systemd/random-seed"
+rm -f "$mountroot/etc/ssh/"ssh_host_* "$mountroot/var/lib/systemd/random-seed" "$mountroot/etc/hostname"
 printf 'uninitialized\n' > "$mountroot/etc/machine-id"
+# GNOME's setup has no page for the computer's name; without one the Mac would
+# be "localhost". Start with the name the text wizard proposes. Plasma's setup
+# and the wizard ask.
+[[ $profile != arch-gnome ]] || printf 'aurora\n' > "$mountroot/etc/hostname"
 # The key that brltty makes when it is installed goes too:
 # aurora-install-keys makes it on each Mac at its first boot.
 rm -f "$mountroot/etc/brlapi.key"

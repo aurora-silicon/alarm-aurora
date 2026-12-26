@@ -73,6 +73,10 @@ class DesktopFirstBootTests(unittest.TestCase):
         base = re.search(r'(?ms)^packages=\((.*?)\)\n', BUILD_IMAGE).group(1).split()
         self.assertNotIn('gst-libav', base + profile_packages('arch-minimal'))
 
+    def test_alarm_hostname_is_removed_and_gnome_defaults_to_aurora(self):
+        self.assertIn('"$mountroot/etc/hostname"', BUILD_IMAGE)
+        self.assertIn("[[ $profile != arch-gnome ]] || printf 'aurora\\n' > \"$mountroot/etc/hostname\"", BUILD_IMAGE)
+
     def test_desktop_selects_aurora_xwayland_when_in_the_snapshot(self):
         # Exercise the selection between repository sync and the first transaction.
         start = BUILD_IMAGE.index('\nPY\nfi\n', BUILD_IMAGE.index('pacman -Sy;')) + len('\nPY\nfi\n')
