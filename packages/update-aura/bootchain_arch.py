@@ -93,9 +93,15 @@ class ArchUpdate(bootchain.Update):
         raise Refused(f'kernel {version} has no DTB directory')
 
     def kernels_without_dtbs(self, images):
-        """Bootable kernels with no device trees to check Stage 2 against."""
+        """Bootable kernels with no device trees to check Stage 2 against.
+
+        dracut's rescue copy never has a package or device trees of its own.
+        plan() matches it to the kernel it copies, or checks it by DT ABI
+        generation once that kernel is gone.
+        """
         return sorted(version for version, image in images.items()
-                      if image.is_file() and not self.path(f'/usr/lib/modules/{version}/dtbs').is_dir())
+                      if image.is_file() and not version.startswith('0-rescue-')
+                      and not self.path(f'/usr/lib/modules/{version}/dtbs').is_dir())
 
     def without_dtbs_message(self, missing, images):
         """Name every kernel without device trees and how to clear it.
@@ -155,8 +161,16 @@ class ArchUpdate(bootchain.Update):
             match = _DNF.search(message)
             if not match:
                 raise
-            paths = match[1].strip()
-            message = (message[:match.start()] + f'`sudo pacman -R $(pacman -Qqo {paths})`' +
+            # No package owns a rescue copy, so pacman cannot name or remove it.
+            paths = re.findall(r"'[^']*'", match[1])
+            rescue = [p for p in paths if p.startswith("'/boot/vmlinuz-0-rescue-")]
+            owned = [p for p in paths if p not in rescue]
+            commands = []
+            if owned:
+                commands.append(f'`sudo pacman -R $(pacman -Qqo {" ".join(owned)})`')
+            if rescue:
+                commands.append(f'`sudo rm {" ".join(rescue)}`, `sudo grub-mkconfig -o /boot/grub/grub.cfg`')
+            message = (message[:match.start()] + ' and '.join(commands) +
                        message[match.end():]).replace('Stage 2 and /boot/dtb are kept', 'Stage 2 is kept')
             raise Refused(message) from None
 
