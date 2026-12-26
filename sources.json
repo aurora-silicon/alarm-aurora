@@ -167,11 +167,11 @@
   },
   "aurora-qos": {
     "repository": "https://github.com/aurora-silicon/aurora-platform",
-    "commit": "75509677609ba2a77591c5e99ce9b44aef7af3d7",
+    "commit": "6c2591933ed89c7a1a73ae21f00b234e4789f5df",
     "version": "0.1.13",
-    "source_url": "https://codeload.github.com/aurora-silicon/aurora-platform/tar.gz/75509677609ba2a77591c5e99ce9b44aef7af3d7",
-    "archive_root": "aurora-platform-75509677609ba2a77591c5e99ce9b44aef7af3d7",
-    "sha256": "11a48afd04b815a9730c835ef7db0b79e3cb7a189448bbf607c91f857ed83436"
+    "source_url": "https://codeload.github.com/aurora-silicon/aurora-platform/tar.gz/6c2591933ed89c7a1a73ae21f00b234e4789f5df",
+    "archive_root": "aurora-platform-6c2591933ed89c7a1a73ae21f00b234e4789f5df",
+    "sha256": "3ab3dd51a746547d7d6a622f95cafdbf12e7265b200e1af11d884fa93d7bee62"
   },
   "libva-v4l2-request-avd": {
     "repository": "https://github.com/aurora-silicon/libva-v4l2_request",
