@@ -1,6 +1,6 @@
 pkgname=aurora-gnome-topbar
-pkgver=44.92
-pkgrel=2
+pkgver=44.93
+pkgrel=1
 pkgdesc='Split GNOME top bar around Apple silicon display cutouts'
 arch=('any')
 url='https://github.com/aurora-silicon/alarm-aurora'
@@ -19,7 +19,8 @@ source=(aurora-topbar-extension.js
         60-aurora-topbar-gdm.locks
         aurora-gdm-monitors-sync
         60-aurora-gdm-monitors-sync-gdm.conf
-        60-aurora-gdm-monitors-sync-user.conf)
+        60-aurora-gdm-monitors-sync-user.conf
+        60_aurora-favorites.gschema.override)
 sha256sums=(
   '07f7485223cd7829b562170417dbe2521c9fe5fd10f3f3a36cde230db1fb9886'
   '4ce280c8ef004b50ae6c8cda20b5e0940cb7362f09b0de5512041c6b9f34dca9'
@@ -35,6 +36,7 @@ sha256sums=(
   'ba6b80d63e279a88a2351cbaeb7897bb510e0afc5750f99c91e09086c03cab1d'
   'e309a5dc389c2b899b7ae7b36870fc1d804a0295f6b14e5fdc2debcfa9d236ca'
   'f2ccce935ae3716c6c1724c24a320c67143720e235e3aaad1bb03b9031002e69'
+  '7a568709ba64f2d1dd5e5477fffbd5aa28c7883fd4f04b0c590001e1dde99834'
 )
 
 package() {
@@ -46,6 +48,8 @@ package() {
   install -Dm644 "$srcdir/aurora-topbar-prefs.js" "$extdir/prefs.js"
   install -Dm644 "$srcdir/60_aurora-topbar.gschema.override" \
     "$pkgdir/usr/share/glib-2.0/schemas/60_aurora-topbar.gschema.override"
+  install -Dm644 "$srcdir/60_aurora-favorites.gschema.override" \
+    "$pkgdir/usr/share/glib-2.0/schemas/60_aurora-favorites.gschema.override"
   install -Dm644 "$srcdir/org.gnome.shell.extensions.aurora-topbar.gschema.xml" \
     "$pkgdir/usr/share/glib-2.0/schemas/org.gnome.shell.extensions.aurora-topbar.gschema.xml"
   install -Dm755 "$srcdir/aurora-gnome-topbar-enable" \

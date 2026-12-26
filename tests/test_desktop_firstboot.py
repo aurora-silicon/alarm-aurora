@@ -56,6 +56,8 @@ class DesktopFirstBootTests(unittest.TestCase):
         self.assertEqual(len(apps), len(set(apps)))
         self.assertLessEqual({'gnome-console', 'gnome-text-editor', 'gnome-calculator', 'gnome-software', 'showtime',
                               'loupe', 'papers', 'decibels', 'snapshot', 'nautilus', 'gdm', 'yelp'}, set(apps))
+        # archinstall's GNOME profile is the group and this.
+        self.assertIn('gnome-tweaks', apps)
         # Aurora's builds replace these; the stock names would conflict with them.
         self.assertFalse({'gnome-shell', 'gnome-control-center', 'gnome-settings-daemon'} & set(apps))
         for name in ('gnome-shell-aurora', 'gnome-control-center-aurora', 'gnome-settings-daemon-aurora'):
@@ -66,6 +68,19 @@ class DesktopFirstBootTests(unittest.TestCase):
         # Left over in Arch Linux ARM's group, and a second terminal.
         self.assertFalse({'gnome-books', 'gnome-boxes', 'gnome-getting-started-docs', 'gnome-themes-standard',
                           'vino', 'gnome-terminal'} & set(apps + profile_packages('arch-gnome')))
+
+    def test_gnome_dash_has_firefox_and_only_installed_apps(self):
+        # GNOME's own favourites start with Web, which the image leaves out.
+        override = (ROOT/'packages/aurora-gnome-topbar/60_aurora-favorites.gschema.override').read_text()
+        favorites = re.findall(r"'([^']+)'", re.search(r'(?m)^favorite-apps=\[(.*)\]$', override).group(1))
+        self.assertEqual(favorites[0], 'firefox.desktop')
+        packages = {'firefox.desktop': 'firefox', 'org.gnome.Calendar.desktop': 'gnome-calendar',
+                    'org.gnome.Nautilus.desktop': 'nautilus', 'org.gnome.Software.desktop': 'gnome-software',
+                    'org.gnome.TextEditor.desktop': 'gnome-text-editor',
+                    'org.gnome.Calculator.desktop': 'gnome-calculator'}
+        apps = re.search(r'(?ms)^gnome_apps=\((.*?)\)\n', BUILD_IMAGE).group(1).split()
+        for favorite in favorites:
+            self.assertIn(packages[favorite], apps + profile_packages('arch-gnome'))
 
     def test_gnome_installs_the_gstreamer_ffmpeg_decoder(self):
         self.assertIn('gst-libav', profile_packages('arch-gnome'))

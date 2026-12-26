@@ -28,6 +28,7 @@ FILES = (
     'aurora-gdm-monitors-sync',
     '60-aurora-gdm-monitors-sync-gdm.conf',
     '60-aurora-gdm-monitors-sync-user.conf',
+    '60_aurora-favorites.gschema.override',
 )
 
 
