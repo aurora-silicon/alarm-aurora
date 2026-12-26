@@ -11,9 +11,9 @@ optdepends=('power-profiles-daemon: no boost for the focused app in Power Saver'
             'pipewire: leave apps that play sound alone')
 backup=('etc/aurora/qos.conf')
 install=aurora-qos.install
-_commit=62869432ce7f722823cbc60507869020da067a12
+_commit=75509677609ba2a77591c5e99ce9b44aef7af3d7
 source=("$pkgname-$_commit.tar.gz::https://codeload.github.com/aurora-silicon/aurora-platform/tar.gz/$_commit")
-sha256sums=('60bf9fdeddd250e27292280c7a867b13332b3d9da5cff49d988b980ab892a0e8')
+sha256sums=('11a48afd04b815a9730c835ef7db0b79e3cb7a189448bbf607c91f857ed83436')
 
 check() {
   cd "aurora-platform-$_commit"
