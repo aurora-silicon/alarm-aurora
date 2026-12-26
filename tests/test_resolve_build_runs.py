@@ -133,5 +133,33 @@ class NewestArtifactTests(unittest.TestCase):
         self.assertNotIn('alarm-mesa', newest)
 
 
+class LatestSnapshotTests(unittest.TestCase):
+    def test_uses_small_pages_skips_drafts_and_stops_early(self):
+        pages = {
+            1: ([{'tag_name': f'edge-{i}', 'draft': False, 'created_at': f'2026-12-26T10:{i:02d}:00Z'}
+                 for i in range(19)]
+                + [{'tag_name': 'testing-20261226.9', 'draft': True, 'created_at': '2026-12-26T12:00:00Z'}]),
+            2: ([{'tag_name': f'testing-20261226.{i}', 'draft': False, 'created_at': f'2026-12-26T0{i}:00:00Z'}
+                 for i in range(6, 0, -1)]
+                + [{'tag_name': f'old-{i}', 'draft': False, 'created_at': '2026-12-25T00:00:00Z'}
+                   for i in range(14)]),
+            3: [{'tag_name': 'testing-20261224.1', 'draft': False, 'created_at': '2026-12-24T00:00:00Z'}],
+        }
+        seen = []
+
+        def fake_api(route, *fields, method=None, paginate=False):
+            seen.append(route)
+            page = int(route.rsplit('page=', 1)[1])
+            return pages[page]
+
+        with patch.object(module.lib, 'gh_api', side_effect=fake_api):
+            latest = module.latest_snapshot(REPOSITORY)
+        self.assertEqual(latest['tag_name'], 'testing-20261226.6')
+        self.assertEqual(seen, [
+            f'repos/{REPOSITORY}/releases?per_page=20&page=1',
+            f'repos/{REPOSITORY}/releases?per_page=20&page=2',
+        ])
+
+
 if __name__ == '__main__':
     unittest.main()

@@ -79,8 +79,13 @@ def newest_artifacts(repository, run_id, api=lib.gh_api):
 
 
 def latest_snapshot(repository, prefix='testing-'):
-    releases = lib.gh_api(f'repos/{repository}/releases?per_page=100')
-    tags = [release for release in releases if release['tag_name'].startswith(prefix) and not release['draft']]
+    # Small pages, newest first (lib.releases): a page of 100 releases times out.
+    tags = []
+    for release in lib.releases(repository):
+        if release['tag_name'].startswith(prefix) and not release['draft']:
+            tags.append(release)
+            if len(tags) >= 5:
+                break
     return max(tags, key=lambda release: release['created_at'], default=None)
 
 

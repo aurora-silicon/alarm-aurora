@@ -22,7 +22,7 @@ class PublishBaseTests(unittest.TestCase):
             (root / 'scripts').mkdir()
             (root / 'bin').mkdir()
             retry = root / 'scripts/gh-retry'
-            retry.write_text('#!/bin/bash\nif [[ $1 == api ]]; then echo testing-20261225.3; '
+            retry.write_text('#!/bin/bash\nif [[ $1 == release && $2 == list ]]; then echo testing-20261225.3; '
                              'else echo "$3" > "$GITHUB_WORKSPACE/asked"; fi\n')
             python = root / 'bin/python3'
             python.write_text('#!/bin/bash\necho 1 > changes.txt\n')
@@ -42,6 +42,9 @@ class PublishBaseTests(unittest.TestCase):
 
     def test_named_base(self):
         self.assertEqual(self.compared_with(BASE_RELEASE='testing-20261224.11'), 'testing-20261224.11')
+
+    def test_no_large_releases_rest_page(self):
+        self.assertNotIn('releases?per_page=100', WORKFLOW.read_text())
 
 
 if __name__ == '__main__':
