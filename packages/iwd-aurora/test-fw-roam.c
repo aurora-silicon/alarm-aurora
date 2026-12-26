@@ -16,7 +16,12 @@
 #define eapol_start test_eapol_start
 #define wiphy_has_ext_feature test_has_ext_feature
 #define l_genl_family_send test_family_send
+#define handshake_state_set_authenticator_ie test_set_authenticator_ie
 #include "src/netdev.c"
+#undef handshake_state_set_authenticator_ie
+
+bool handshake_state_set_authenticator_ie(struct handshake_state *s,
+						const uint8_t *ie);
 
 static const uint8_t old_ap[6] = { 2, 0, 0, 0, 0, 1 };
 static const uint8_t new_ap[6] = { 2, 0, 0, 0, 0, 2 };
@@ -53,6 +58,7 @@ static const uint8_t osen[] = {
 #define AKM(akm) 0x00, 0x0f, 0xac, akm
 #define TKIP 2
 #define CCMP 4
+#define WEP104 5
 #define MFPC 0x80
 #define MFPR 0xc0
 
@@ -67,6 +73,28 @@ static const uint8_t osen[] = {
 #define wpa2_eap RSN(CCMP, CCMP, 0, 1, AKM(1))
 #define unknown_akm RSN(CCMP, CCMP, MFPR, 1, AKM(24))
 #define two_akms RSN(CCMP, CCMP, 0, 2, AKM(2), AKM(6))
+#define wpa2_wep RSN(CCMP, WEP104, 0, 1, AKM(2))
+#define wpa2_group_wep RSN(WEP104, CCMP, 0, 1, AKM(2))
+#define wpa2_group_tkip_wep RSN(TKIP, WEP104, 0, 1, AKM(2))
+#define sae_no_mfp RSN(CCMP, CCMP, 0, 1, AKM(8))
+
+/* WPA2 with TKIP and CCMP, and WPA2 with BIP-GMAC-256 for management frames */
+static const uint8_t tkip_ccmp[] = {
+	0x30, 0x18, 0x01, 0x00, 0x00, 0x0f, 0xac, TKIP, 0x02, 0x00, 0x00,
+	0x0f, 0xac, TKIP, 0x00, 0x0f, 0xac, CCMP, 0x01, 0x00, 0x00, 0x0f,
+	0xac, 0x02, 0x00, 0x00,
+};
+static const uint8_t gmac_256[] = {
+	0x30, 0x1a, 0x01, 0x00, 0x00, 0x0f, 0xac, CCMP, 0x01, 0x00, 0x00,
+	0x0f, 0xac, CCMP, 0x01, 0x00, 0x00, 0x0f, 0xac, 0x02, MFPR, 0x00,
+	0x00, 0x00, 0x00, 0x0f, 0xac, 0x0c,
+};
+/* No MFP, although it names BIP-CMAC */
+static const uint8_t cmac_no_mfp[] = {
+	0x30, 0x1a, 0x01, 0x00, 0x00, 0x0f, 0xac, CCMP, 0x01, 0x00, 0x00,
+	0x0f, 0xac, CCMP, 0x01, 0x00, 0x00, 0x0f, 0xac, 0x02, 0x00, 0x00,
+	0x00, 0x00, 0x00, 0x0f, 0xac, 0x06,
+};
 
 /* ATTR_REQ_IE with the supported rates only, and with a cut off RSNE */
 static const uint8_t no_rsne[] = { 0x01, 0x01, 0x82 };
@@ -78,6 +106,12 @@ static l_genl_msg_func_t disconnect_cb;
 static void *disconnect_data;
 static int eapol_started, roaming, roamed, disconnects, disconnected;
 static struct scan_bss *roamed_bss;
+static bool ap_ie_fails;
+
+bool test_set_authenticator_ie(struct handshake_state *s, const uint8_t *ie)
+{
+	return !ap_ie_fails && handshake_state_set_authenticator_ie(s, ie);
+}
 
 bool test_get_firmware_scan(uint64_t wdev_id, scan_notify_func_t notify,
 				void *userdata, scan_destroy_func_t destroy)
@@ -140,6 +174,7 @@ enum result {
 	NOTHING,	/* a disconnect is already on its way */
 	UNCONNECTED,	/* CMD_ROAM without a connection */
 	NO_HANDSHAKE,	/* CMD_ROAM without a handshake */
+	NO_MAC,		/* CMD_ROAM that does not name the new AP */
 	LOST,		/* the handshake goes before the scan result */
 };
 
@@ -154,6 +189,10 @@ struct roam {
 	const uint8_t *req;		/* what the firmware says it sent */
 	bool wps;
 	const uint8_t *old;		/* the old AP, if not as our element */
+	const uint8_t *req2;		/* a second element in the request */
+	const uint8_t *attr2;		/* a second ATTR_REQ_IE */
+	const uint8_t *next;		/* one more roam, which is refused */
+	bool ap_ie_fails;		/* the new AP's element is not taken */
 };
 
 static const struct roam roams[] = {
@@ -233,14 +272,12 @@ static const struct roam roams[] = {
 
 	{ "mixed, WPA3 to WPA3", FW_SAE, DONE, wpa3_mfpc, mixed,
 					.req = wpa3_mfpc, .old = mixed },
-	{ "mixed, WPA3 to WPA2", FW_SAE, DONE, wpa3_mfpc, mixed,
+	{ "mixed, WPA3 to WPA2", FW_SAE, REFUSED, wpa3_mfpc, mixed,
 					.req = wpa2_mfpc, .old = mixed },
-	{ "mixed, WPA3 to an AP with WPA2 only", FW_SAE, DONE, wpa3_mfpc, rsne,
-						.req = rsne, .old = mixed },
-	{ "mixed, the same without a request", FW_SAE, DONE, wpa3_mfpc, rsne,
-						.old = mixed },
-	{ "mixed, the same with MFP required by us", FW_SAE, REFUSED, sae,
-						rsne, .old = mixed },
+	{ "mixed, WPA3 to an AP with WPA2 only", FW_SAE, REFUSED, wpa3_mfpc,
+				wpa2_mfpc, .req = wpa2_mfpc, .old = mixed },
+	{ "mixed, the same without a request", FW_SAE, REFUSED, wpa3_mfpc,
+						wpa2_mfpc, .old = mixed },
 	{ "mixed, WPA2 to WPA3", FW_PSK, DONE, wpa2_mfpc, mixed, .req = sae,
 						.old = mixed },
 	{ "mixed, WPA2 in iwd", IN_IWD, HANDSHAKE, wpa2_mfpc, mixed,
@@ -252,6 +289,50 @@ static const struct roam roams[] = {
 	{ "MFP optional, new AP without", FW_PSK, DONE, wpa2_mfpc, rsne,
 						.req = rsne },
 	{ "TKIP to CCMP", FW_PSK, DONE, wpa2_tkip, rsne, .req = rsne },
+
+	{ "CCMP to group WEP-104", FW_PSK, REFUSED, rsne, wpa2_group_wep },
+	{ "CCMP to pairwise WEP-104", FW_PSK, REFUSED, rsne, wpa2_wep },
+	{ "CCMP to WEP-104, new request", FW_PSK, REFUSED, rsne, rsne,
+						.req = wpa2_wep },
+	{ "TKIP to pairwise WEP-104", FW_PSK, REFUSED, wpa2_tkip,
+						wpa2_group_tkip_wep },
+	{ "CCMP on an AP with TKIP too, to TKIP", FW_PSK, REFUSED,
+				wpa2_group_tkip, wpa2_tkip, .old = tkip_ccmp },
+	{ "CCMP on an AP with TKIP too, new request", FW_PSK, REFUSED,
+				wpa2_group_tkip, tkip_ccmp, .req = wpa2_tkip,
+				.old = tkip_ccmp },
+	{ "CCMP, to an AP with TKIP too", FW_PSK, DONE, wpa2_group_tkip,
+				tkip_ccmp, .req = wpa2_group_tkip },
+	{ "BIP-GMAC-256 to BIP-CMAC", FW_PSK, REFUSED, gmac_256, wpa2_mfpr },
+	{ "BIP-GMAC-256, new request", FW_PSK, REFUSED, gmac_256, gmac_256,
+						.req = wpa2_mfpr },
+	{ "BIP-GMAC-256 to the same", FW_PSK, DONE, gmac_256, gmac_256,
+						.req = gmac_256 },
+	{ "BIP-CMAC to BIP-GMAC-256", FW_PSK, DONE, wpa2_mfpr, gmac_256,
+						.req = gmac_256 },
+	{ "MFP required, new AP only names BIP", FW_PSK, REFUSED, wpa2_mfpr,
+						cmac_no_mfp },
+	{ "WPA3 to WPA3 without MFP", FW_SAE, REFUSED, sae, sae_no_mfp },
+	{ "mixed, WPA3 to WPA3 without MFP", FW_SAE, REFUSED, wpa3_mfpc,
+						sae_no_mfp, .old = mixed },
+	{ "MFP required, new AP only allows it", FW_PSK, DONE, wpa2_mfpc,
+				wpa2_mfpc, .req = wpa2_mfpc, .old = wpa2_mfpr },
+
+	{ "request with a good and a weak RSNE", FW_PSK, REFUSED, rsne, rsne,
+				.req = wpa2_ft, .req2 = wpa2_tkip },
+	{ "a weak request, then a good one", FW_PSK, REFUSED, rsne, rsne,
+				.req = wpa2_tkip, .attr2 = wpa2_ft },
+	{ "request without the new AP", FW_PSK, NO_MAC, rsne, rsne,
+				.req = wpa2_ft },
+
+	{ "element of the new AP not taken", FW_PSK, REFUSED, rsne, rsne,
+				.ap_ie_fails = true },
+
+	{ "WPA3 to mixed, then WPA2", FW_SAE, DONE, sae, mixed, .req = sae,
+				.next = wpa2_mfpc },
+	{ "MFP required, then allowed, then none", FW_PSK, DONE, wpa2_mfpc,
+				wpa2_mfpc, .req = wpa2_mfpc, .old = wpa2_mfpr,
+				.next = rsne },
 };
 
 static uint8_t *copy(const uint8_t *ie)
@@ -271,6 +352,7 @@ static void run(const struct roam *r)
 	const uint8_t *ap_ie = r->own == wpa ? r->wpa :
 				r->own == osen ? r->osen : r->rsne;
 
+	ap_ie_fails = r->ap_ie_fails;
 	netdev->type = NL80211_IFTYPE_STATION;
 	netdev->connected = true;
 	netdev->operational = true;
@@ -300,10 +382,25 @@ static void run(const struct roam *r)
 	l_queue_push_tail(list, other);
 	l_queue_push_tail(list, bss);
 
-	l_genl_msg_append_attr(msg, NL80211_ATTR_MAC, 6, new_ap);
-	if (r->req)
+	if (r->result != NO_MAC)
+		l_genl_msg_append_attr(msg, NL80211_ATTR_MAC, 6, new_ap);
+
+	if (r->req) {
+		uint8_t ies[128];
+		size_t len = r->req[1] + 2;
+
+		memcpy(ies, r->req, len);
+		if (r->req2) {
+			memcpy(ies + len, r->req2, r->req2[1] + 2);
+			len += r->req2[1] + 2;
+		}
+
+		l_genl_msg_append_attr(msg, NL80211_ATTR_REQ_IE, len, ies);
+	}
+
+	if (r->attr2)
 		l_genl_msg_append_attr(msg, NL80211_ATTR_REQ_IE,
-						r->req[1] + 2, r->req);
+						r->attr2[1] + 2, r->attr2);
 
 	if (r->result == UNCONNECTED || r->result == NO_HANDSHAKE) {
 		netdev->connected = r->result == NO_HANDSHAKE;
@@ -318,6 +415,15 @@ static void run(const struct roam *r)
 
 	netdev_roam_event(msg, netdev);
 	assert(!roamed && !netdev->operational);
+
+	/* A request that is not taken leaves our element alone */
+	if (r->own && !scan_notify)
+		assert(!memcmp(hs->supplicant_ie, r->own, r->own[1] + 2));
+
+	if (r->result == NO_MAC) {
+		assert(!scan_notify && !disconnects);
+		return;
+	}
 
 	if (r->result == LOST) {
 		netdev->handshake = NULL;
@@ -360,6 +466,21 @@ static void run(const struct roam *r)
 
 	assert(roamed == 1 && roamed_bss == bss);
 	assert(netdev->operational && !netdev->fw_roam_bss);
+
+	if (!r->next)
+		return;
+
+	bss = l_new(struct scan_bss, 1);
+	memcpy(bss->addr, old_ap, 6);
+	bss->rsne = copy(r->next);
+	list = l_queue_new();
+	l_queue_push_tail(list, bss);
+
+	msg = l_genl_msg_new(NL80211_CMD_ROAM);
+	l_genl_msg_append_attr(msg, NL80211_ATTR_MAC, 6, old_ap);
+	netdev_roam_event(msg, netdev);
+	scan_notify(0, list, NULL, scan_data);
+	assert(disconnects == 1 && roamed == 1 && !netdev->operational);
 }
 
 int main(void)
