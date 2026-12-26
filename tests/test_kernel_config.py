@@ -111,6 +111,15 @@ class KernelConfigTests(unittest.TestCase):
         self.assertIsNotNone(found)
         self.assertEqual(set(found[1].split()), set(RADIOS))
 
+    def test_hotplug_peripheral_gate_is_wired_and_passes(self):
+        recipe = (KERNEL / 'PKGBUILD').read_text()
+        self.assertIn('hotplug.config', recipe)
+        self.assertIn('python3 ../check-hotplug-config.py ../hotplug.config build/base/.config', recipe)
+        result = subprocess.run(['python3', str(KERNEL / 'check-hotplug-config.py'),
+                                 str(KERNEL / 'hotplug.config'), str(KERNEL / 'config')],
+                                capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+
 
 if __name__ == '__main__':
     unittest.main()
