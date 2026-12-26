@@ -10,7 +10,7 @@ _commit=94ff350e9f6370fc8ecc8263f1b17cd84c3f77af
 source=("$pkgbase-$_commit.tar.gz::https://codeload.github.com/aurora-silicon/aurora-platform/tar.gz/$_commit"
         aurora-wifi-regdom aurora-wifi-regdom.service aurora-wifi-regdom.timer 65-aurora-wifi-regdom.rules)
 sha256sums=('13a9bf807c215b35675a1444269b73904896a67f7dfde0a5daf87b2100badc53'
-            'a28574693bf59bbdbc68b6d7510c1951a0cebbfac47a662f82797d3000a1e80b'
+            '720d1bbf758d494d90b8bb3112da2ea0fdfd1a9c5a0e7a48f036cc3609434412'
             'ce432e1d7c47b9fa592f9579930c2497e4e47ac5f7ef029853114ed0cb4ef838'
             '70dcc3e8c7129db86132d925e5351fc254b069a31b2629d7c8fd45b6cd731ebc'
             'd4a17a6edd6e83ae4d20849913d80109afe2213f47b1771495390335292ccc7b')

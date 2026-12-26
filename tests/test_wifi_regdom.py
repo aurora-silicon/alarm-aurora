@@ -140,7 +140,7 @@ class WifiRegdomTests(unittest.TestCase):
             override=self.override,
             iw_bin=iw,
         ), 0)
-        return self.log.read_text().splitlines()
+        return self.log.read_text().splitlines() if self.log.exists() else []
 
     def set_localtime(self, rel_target: str):
         lt = self.etc / 'localtime'
@@ -280,6 +280,26 @@ class WifiRegdomTests(unittest.TestCase):
         self.assertEqual(self.iw_calls('AU'), ['reg get'])
         self.set_wifi('down', '30 (disconnected)')
         self.assertEqual(self.iw_calls('AU'), ['reg get', 'reg set GB'])
+
+    def test_late_phy_before_iwd_start(self):
+        (self.sys_wifi / 'phy0').rmdir()
+        for manager, iwd, expected in [
+            ('starting', 'inactive', ['reg get', 'reg set AU']),
+            ('starting', 'activating', ['reg get']),
+            ('starting', 'active', ['reg get']),
+            ('running', 'inactive', []),
+            ('degraded', 'inactive', []),
+        ]:
+            with self.subTest(manager=manager, iwd=iwd):
+                self.ctl.write_text(
+                    '#!/bin/sh\ncase "$*" in\n'
+                    f'  *SystemState*) echo {manager} ;;\n'
+                    f'  *iwd.service*) echo {iwd} ;;\n'
+                    '  *) exit 1 ;;\nesac\n'
+                )
+                self.assertEqual(self.iw_calls(), expected)
+        self.ctl.unlink()
+        self.assertEqual(self.iw_calls(), [])
 
     def test_no_wifi_phy_is_noop(self):
         empty_sys = self.root / 'no_wifi'
