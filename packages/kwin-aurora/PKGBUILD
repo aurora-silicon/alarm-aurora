@@ -25,7 +25,7 @@ _pkgname=kwin
 _tag=6.8.4
 pkgver=6.8.4.aurora1
 _dirver=$(echo $_tag | cut -d. -f1-3)
-pkgrel=12
+pkgrel=13
 pkgdesc='An easy to use, but flexible, Wayland compositor, with an ambient white point'
 arch=(aarch64)
 url='https://kde.org/plasma-desktop/'
@@ -133,6 +133,8 @@ source=(
   0013-tabbox-keep-switcher.patch
   0014-libinput-custom-acceleration-profiles.patch
   0015-libinput-multi-finger-drag.patch
+  0016-drm-legacy-yuv-color-properties-direct-scanout.patch
+  0017-drm-enable-apple-dcp-yuv-underlay-planes.patch
 )
 sha256sums=('f5aab060c861f0961b747585da631d7bd781052d5096335af2afbec535daad2b'
             '82e522e47e8eb316a6a4c75c602c32226687678d21267889bf6066900022c8f2'
@@ -151,7 +153,9 @@ sha256sums=('f5aab060c861f0961b747585da631d7bd781052d5096335af2afbec535daad2b'
             '312c6c56e0a6725c400c1be415001b68d049a4009f83950f24c94347d5897aa3'
             '13a7e6fc0257130212a6f02b204aaa519b0aaa8e7b37eea138c20b2dfa5b78ea'
             '781f859f34c34cdfa544b8855db6e124b5ea00c326b985b30a038df5a53febeb'
-            '126cfa2249007a1a6c8347b0f885d80706518af15fdb260898773f1dc3e830bb')
+            '126cfa2249007a1a6c8347b0f885d80706518af15fdb260898773f1dc3e830bb'
+            'b064b680396e81493fe40eebcc4e3e86cc069a4151b657c96b59181e5b350c25'
+            '63f2c476656f9446e0240a8c05efad48e486996a6070b8f99972b6a69546ba92')
 prepare() {
   cd $_pkgname-$_tag
   patch -Np1 -i ../610e4f3b0fa4c97838f28c981321e8ec2068aef2.patch
@@ -171,6 +175,8 @@ prepare() {
   patch -Np1 -F0 -i ../0013-tabbox-keep-switcher.patch
   patch -Np1 -F0 -i ../0014-libinput-custom-acceleration-profiles.patch
   patch -Np1 -F0 -i ../0015-libinput-multi-finger-drag.patch
+  patch -Np1 -F0 -i ../0016-drm-legacy-yuv-color-properties-direct-scanout.patch
+  patch -Np1 -F0 -i ../0017-drm-enable-apple-dcp-yuv-underlay-planes.patch
 }
 
 build() {
