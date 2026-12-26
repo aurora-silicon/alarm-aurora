@@ -130,6 +130,8 @@ gnome_apps=(baobab decibels gdm gnome-backgrounds gnome-calculator gnome-calenda
   gst-thumbnailers gvfs gvfs-afc gvfs-dnssd gvfs-goa gvfs-gphoto2 gvfs-mtp gvfs-nfs gvfs-onedrive gvfs-smb gvfs-wsdd
   loupe malcontent nautilus orca papers rygel showtime simple-scan snapshot sushi tecla xdg-desktop-portal-gnome
   xdg-user-dirs-gtk yelp)
+# The command-line tools archinstall adds to every desktop it installs.
+[[ $profile == arch-minimal ]] || packages+=(nano vim openssh htop wget smartmontools xdg-utils)
 case $profile in
   arch-kde) packages+=(kwin-aurora iio-sensor-proxy-aurora plasma-meta plasma-workspace-wallpapers kinfocenter plasma-login-manager konsole dolphin plasma-nm firefox xdg-desktop-portal-kde plasma-setup kdialog plymouth plymouth-theme-aurora aurora-camera-denoise-framing);;
   # Nautilus media properties use GStreamer. Firefox pulls in FFmpeg, but
@@ -234,6 +236,8 @@ rm -f "$mountroot/etc/brlapi.key"
 # systemd). Apply them here, so the image already has what they enable.
 chroot "$mountroot" systemctl preset-all --preset-mode=enable-only
 chroot "$mountroot" systemctl enable NetworkManager.service bluetooth.service aurora-peripherals.service aurora-alarm-keyring.service aurora-fex-mesa.service
+# Weekly TRIM, as archinstall sets up. No preset enables it on Arch.
+chroot "$mountroot" systemctl enable fstrim.timer
 # asahi-scripts' generic first-boot rewrites fstab to its @/@home layout and
 # randomizes the ESP ID. Aurora seals both filesystem layout and EFI identity.
 chroot "$mountroot" systemctl mask first-boot.service
