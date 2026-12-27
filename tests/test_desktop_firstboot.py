@@ -33,6 +33,8 @@ class DesktopFirstBootTests(unittest.TestCase):
         self.assertIn('gnome-initial-setup', profile_packages('arch-gnome'))
         # Aurora's recovery key and first-boot questions open in these.
         self.assertIn('kdialog', profile_packages('arch-kde'))
+        # Without it, Discover has no package backend and announces no updates.
+        self.assertIn('packagekit-qt6', profile_packages('arch-kde'))
         self.assertIn('zenity', profile_packages('arch-gnome'))
         self.assertIn('gnome-extensions-app', profile_packages('arch-gnome'))
         self.assertNotIn('gnome-extensions-app', profile_packages('arch-kde'))
