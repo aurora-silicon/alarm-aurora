@@ -83,7 +83,10 @@ exec 8>/run/lock/update-m1n1.lock
 flock -x 8
 mounted=false
 cleanup() {
-    if $mounted; then umount /run/.system-efi; fi
+    # A failed unmount must not hide an interrupted apply from the hook.
+    local status=$? unmount_status=0
+    if $mounted; then umount /run/.system-efi || unmount_status=$?; fi
+    exit "$((status ? status : unmount_status))"
 }
 trap cleanup EXIT
 
