@@ -1398,7 +1398,8 @@ class TrialTests(unittest.TestCase):
                 self.apply()
             self.assertIn('Stage 2 left unchanged', out.getvalue())
             self.assertNotIn('Stage 2 verified', out.getvalue())
-            self.assertNotIn('--retry', out.getvalue())
+            self.assertIn('not rearming', out.getvalue())
+            self.assertIn("run 'sudo update-aura --retry'", out.getvalue())
             self.assertFalse(self.marker.exists())
             self.assertFalse(self.candidate.exists())
             self.assertEqual(self.ctxr.read_bytes(), b'GOOD-CTXR')
@@ -1503,7 +1504,7 @@ class TrialTests(unittest.TestCase):
 
     def assert_ctxr_unchanged(self, operation):
         def snapshot():
-            return {p: p.read_bytes() for directory in ('esp', 'var/lib/aurora-stage2')
+            return {p: p.read_bytes() for directory in ('esp', 'var/lib/aurora-stage2/attempts')
                     for p in (self.root / directory).rglob('*') if p.is_file()}
 
         before = snapshot()
@@ -1544,6 +1545,594 @@ class TrialTests(unittest.TestCase):
         self.assert_ctxr_unchanged(bootchain.Update(self.root, self.env).retry_trial)
         self.ctxr_trial_boot()
         self.assert_ctxr_unchanged(self.commit)
+
+    def test_spent_trial_refusal_reports_wrong_kernel_once_and_clears_on_retry(self):
+        self.ctxr_setup()
+        self.apply()
+        self.ctxr_trial_boot()
+        self.put('/proc/sys/kernel/osrelease', b'7.2\n')
+        with self.assertRaisesRegex(bootchain.Refused, 'did not boot the selected kernel'):
+            self.commit()
+
+        # First ordinary boot back on previous Stage 2 reports the actual kernel mismatch once.
+        self.ordinary_boot()
+        self.measure_ctxr(self.ctxr)
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            self.commit()
+        text = out.getvalue()
+        self.assertIn('trial booted kernel 7.2, not selected kernel 7.3', text)
+        self.assertIn('once kernel 7.3 is the one booting', text)
+        self.assertNotIn('stopped before unlocking the disk', text)
+
+        # Subsequent ordinary boots still verify fallback integrity without repeating the hint.
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            self.commit()
+        self.assertEqual(out.getvalue(), '')
+
+        # Re-running apply() with the same candidate also avoids the LUKS hint.
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            self.apply()
+        self.assertIn('trial booted kernel 7.2, not selected kernel 7.3', out.getvalue())
+        self.assertNotIn('stopped before unlocking the disk', out.getvalue())
+
+        # Integrity checks still fire on subsequent silent boots if fallback is tampered.
+        saved = self.ctxr.read_bytes()
+        self.ctxr.write_bytes(b'TAMPERED')
+        with self.assertRaises(bootchain.Refused):
+            self.commit()
+        self.ctxr.write_bytes(saved)
+
+        # Explicit --retry clears the refusal note; if the retried trial falls back before
+        # reaching aurora-stage2-commit, the ordinary early-stop hint returns.
+        bootchain.Update(self.root, self.env).retry_trial()
+        self.marker.write_bytes(b'spent\nm1n1/boot-ctxr.bin.next\n')
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            self.commit()
+        self.assertIn('stopped before unlocking the disk', out.getvalue())
+
+    def test_spent_trial_refusal_reports_selection_changed_without_retry_hint(self):
+        self.ctxr_setup()
+        self.apply()
+        self.ctxr_trial_boot()
+        self.kernel('7.4', board='j700')
+        self.put('/boot/grub2/grubenv', b'saved_entry=abc-7.4\n')
+        with self.assertRaisesRegex(bootchain.Refused, 'no longer matches the selected kernel'):
+            self.commit()
+
+        self.ordinary_boot()
+        self.measure_ctxr(self.ctxr)
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            self.commit()
+        text = out.getvalue()
+        self.assertIn('trial was armed for kernel 7.3, but selected kernel is now 7.4', text)
+        self.assertNotIn('--retry', text)
+        self.assertNotIn('stopped before unlocking the disk', text)
+
+        # Second ordinary boot stays silent.
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            self.commit()
+        self.assertEqual(out.getvalue(), '')
+
+    def test_apply_retires_spent_trial_when_live_stage2_matches_but_keeps_attempt(self):
+        self.ctxr_setup()
+        # First make the live CTXR image match the baseline 7.3 tree.
+        baseline_plan = bootchain.Update(self.root, self.env).plan()[3]
+        self.ctxr.write_bytes(baseline_plan)
+        self.measure_ctxr(self.ctxr)
+        self.apply()
+        self.assertFalse(self.marker.exists())
+
+        # Modify DTB in both modules and /boot/dtb-7.3 so update-aura arms a new trial candidate.
+        self.kernel('7.3', 2, board='j700')
+        shutil.rmtree(self.root / 'boot/dtb-7.3')
+        self.apply()
+        self.assertTrue(self.marker.exists())
+        candidate_bytes = self.candidate.read_bytes()
+        attempt_path = self.attempt(candidate_bytes)
+        self.assertTrue(attempt_path.is_file())
+        self.ctxr_trial_boot()
+        self.put('/proc/sys/kernel/osrelease', b'7.2\n')
+        with self.assertRaises(bootchain.Refused):
+            self.commit()
+
+        # Restore original DTB so live CTXR matches the selected kernel again.
+        self.kernel('7.3', 1, board='j700')
+        shutil.rmtree(self.root / 'boot/dtb-7.3')
+        # While still inside the trial boot, apply() must NOT retire the spent marker.
+        self.apply()
+        self.assertTrue(self.marker.exists())
+
+        # Back on an ordinary boot, apply() verifies live Stage 2 and retires the spent candidate.
+        self.ordinary_boot()
+        self.measure_ctxr(self.ctxr)
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            self.apply()
+        self.assertIn('spent trial for kernel 7.3 retired', out.getvalue())
+        self.assertFalse(self.marker.exists())
+        self.assertFalse(self.candidate.exists())
+        self.assertFalse(self.candidate.with_name(self.candidate.name + '.json').exists())
+        # Attempt record stays so the spent candidate is never automatically rearmed.
+        self.assertTrue(attempt_path.is_file())
+
+        # Subsequent boot commit() sees no marker and produces no output.
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            self.commit()
+        self.assertEqual(out.getvalue(), '')
+
+        # Re-introducing the same modified DTB still refuses to rearm automatically.
+        self.kernel('7.3', 2, board='j700')
+        shutil.rmtree(self.root / 'boot/dtb-7.3')
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            self.apply()
+        self.assertIn('already attempted', out.getvalue())
+        self.assertFalse(self.marker.exists())
+
+    def test_apply_leaves_foreign_and_unowned_spent_trials_alone(self):
+        self.ctxr_setup()
+        baseline_plan = bootchain.Update(self.root, self.env).plan()[3]
+        self.ctxr.write_bytes(baseline_plan)
+        self.measure_ctxr(self.ctxr)
+
+        # Foreign spent marker is never touched.
+        self.marker.write_bytes(b'spent\nm1n1/other.bin\n')
+        self.apply()
+        self.assertEqual(self.marker.read_bytes(), b'spent\nm1n1/other.bin\n')
+
+        # Spent marker naming our .next without a matching updater receipt/attempt is left alone.
+        self.marker.write_bytes(b'spent\nm1n1/boot-ctxr.bin.next\n')
+        self.candidate.write_bytes(b'HAND-MADE')
+        self.apply()
+        self.assertEqual(self.marker.read_bytes(), b'spent\nm1n1/boot-ctxr.bin.next\n')
+        self.assertEqual(self.candidate.read_bytes(), b'HAND-MADE')
+
+    def update_aura(self, *args):
+        """Run update-aura as an administrator does. Returns its exit status and output."""
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
+            status = bootchain.main(list(args), self.root, self.env)
+        return status, out.getvalue()
+
+    def select(self, version):
+        self.put('/boot/grub2/grubenv', f'saved_entry=abc-{version}\n'.encode())
+
+    def fall_back(self, *, booted='7.4', cells=2):
+        """Boot the armed trial, let its commit refuse, and return to the previous Stage 2."""
+        self.assertEqual(self.marker.read_bytes(), b'armed\nm1n1/boot-ctxr.bin.next\n')
+        self.marker.write_bytes(b'spent\nm1n1/boot-ctxr.bin.next\n')
+        self.put('/proc/device-tree/chosen/aurora,trial', b'm1n1/boot-ctxr.bin.next\0')
+        self.measure_ctxr(self.candidate)
+        self.put('/proc/sys/kernel/osrelease', booted.encode() + b'\n')
+        self.measure_dtb(self.dtb('j700', cells))
+        status, _ = self.update_aura('--commit')
+        self.assertEqual(status, 1)
+        self.ordinary_boot()
+        self.measure_ctxr(self.ctxr)
+
+    def spent_non_default_trial(self):
+        """7.3 is live and the default; the trial of an added 7.4 was refused for that. Returns its bytes."""
+        self.ctxr_setup()
+        self.sane()
+        self.select('7.3')
+        self.ctxr.write_bytes(bootchain.Update(self.root, self.env).plan()[3])
+        self.measure_ctxr(self.ctxr)
+        self.kernel('7.4', 2, board='j700')
+        self.env.update(AURORA_KERNEL_ACTION='add', AURORA_KERNEL_VERSION='7.4')
+        self.assertEqual(self.update_aura()[0], 0)
+        self.env.update(AURORA_KERNEL_ACTION='refresh', AURORA_KERNEL_VERSION='')
+        payload = self.candidate.read_bytes()
+        self.fall_back()
+        return payload
+
+    def retired_trial(self):
+        payload = self.spent_non_default_trial()
+        status, out = self.update_aura()
+        self.assertEqual(status, 0)
+        self.assertIn('spent trial for kernel 7.4 retired', out)
+        self.assert_no_trial_files()
+        return payload
+
+    def assert_no_trial_files(self):
+        for path in (self.marker, self.candidate, self.candidate.with_name('boot-ctxr.bin.next.json')):
+            self.assertFalse(path.exists(), path)
+
+    def test_retry_rearms_a_retired_trial_once_its_kernel_is_the_default(self):
+        payload = self.retired_trial()
+        live = self.ctxr.read_bytes()
+        attempt = self.attempt(payload)
+        record = attempt.read_bytes()
+
+        # 7.4 becomes the default: update-aura still never rearms it, but names --retry.
+        self.select('7.4')
+        status, out = self.update_aura()
+        self.assertEqual(status, 0)
+        self.assertIn('(kernel 7.4); not rearming', out)
+        self.assertIn('kernel 7.4 was not the one selected and booted', out)
+        self.assertIn("run 'sudo update-aura --retry'", out)
+        self.assert_no_trial_files()
+        self.assertEqual(attempt.read_bytes(), record)
+
+        status, out = self.update_aura('--retry')
+        self.assertEqual(status, 0)
+        self.assertIn('Stage 2 trial rearmed for kernel 7.4 at m1n1/boot-ctxr.bin.next', out)
+        self.assertEqual(self.marker.read_bytes(), b'armed\nm1n1/boot-ctxr.bin.next\n')
+        self.assertEqual(self.candidate.read_bytes(), payload)
+        self.assertEqual(self.candidate.with_name('boot-ctxr.bin.next.json').read_bytes(), attempt.read_bytes())
+        self.assertNotIn('result', json.loads(attempt.read_text()))
+        self.assertEqual(self.ctxr.read_bytes(), live)
+
+        # The next boot runs 7.4 as the selected kernel and commits.
+        self.marker.write_bytes(b'spent\nm1n1/boot-ctxr.bin.next\n')
+        self.put('/proc/device-tree/chosen/aurora,trial', b'm1n1/boot-ctxr.bin.next\0')
+        self.measure_ctxr(self.candidate)
+        self.assertEqual(self.update_aura('--commit')[0], 0)
+        self.assertEqual(self.ctxr.read_bytes(), payload)
+        self.assertEqual(json.loads(attempt.read_text())['result'], 'committed')
+        self.assertFalse(self.marker.exists())
+        self.assertFalse(self.candidate.exists())
+
+    def test_only_an_explicit_retry_rearms_a_retired_trial(self):
+        payload = self.retired_trial()
+        attempt = self.attempt(payload)
+
+        def automatic_runs():
+            record = attempt.read_bytes()
+            for version in ('7.4', '7.4', '7.3', '7.4', '7.3', '7.3'):
+                self.select(version)
+                for args in ([], ['--commit'], ['--guard']):
+                    self.assertEqual(self.update_aura(*args)[0], 0)
+                    self.assertFalse(self.marker.exists())
+                    self.assertFalse(self.candidate.exists())
+            self.select('7.4')
+            self.env.update(AURORA_KERNEL_ACTION='add', AURORA_KERNEL_VERSION='7.4')
+            self.assertEqual(self.update_aura()[0], 0)
+            self.env.update(AURORA_KERNEL_ACTION='refresh', AURORA_KERNEL_VERSION='')
+            self.assertFalse(self.marker.exists())
+            self.assertEqual(attempt.read_bytes(), record)
+
+        automatic_runs()
+        # Each --retry grants one boot. A trial that falls back again stays spent,
+        # is retired again, and is still never rearmed automatically.
+        for _ in range(2):
+            self.assertEqual(self.update_aura('--retry')[0], 0)
+            self.assertEqual(self.update_aura('--retry')[0], 1)
+            self.fall_back(booted='7.3')
+            for _ in range(2):
+                self.assertIn('not rearming', self.update_aura()[1])
+                self.assertEqual(self.marker.read_bytes(), b'spent\nm1n1/boot-ctxr.bin.next\n')
+            self.select('7.3')
+            self.assertIn('spent trial for kernel 7.4 retired', self.update_aura()[1])
+            self.assert_no_trial_files()
+            automatic_runs()
+
+    def test_retry_of_a_retired_trial_keeps_the_checks_of_a_first_trial(self):
+        payload = self.retired_trial()
+        attempt = self.attempt(payload)
+        record = attempt.read_bytes()
+        live = self.ctxr.read_bytes()
+
+        def refused(message):
+            before = {p: p.read_bytes() for directory in ('esp', 'var/lib/aurora-stage2')
+                      for p in (self.root / directory).rglob('*') if p.is_file()}
+            status, out = self.update_aura('--retry')
+            self.assertEqual(status, 1)
+            self.assertIn(message, out)
+            self.assertEqual({p: p.read_bytes() for directory in ('esp', 'var/lib/aurora-stage2')
+                              for p in (self.root / directory).rglob('*') if p.is_file()}, before)
+
+        # The kernel of the retired trial is not selected.
+        refused('no spent Stage 2 trial to retry for kernel 7.3')
+        self.select('7.4')
+        # A candidate that never had its automatic trial is not --retry's to arm.
+        self.put('/usr/lib64/m1n1/m1n1.bin', b'AURA-2')
+        refused('no spent Stage 2 trial to retry for kernel 7.4')
+        self.put('/usr/lib64/m1n1/m1n1.bin', b'AURA')
+        for invalid in (dict(json.loads(record), result='committed'), dict(json.loads(record), sha256='0' * 64), []):
+            attempt.write_text(json.dumps(invalid))
+            refused('no spent Stage 2 trial to retry for kernel 7.4')
+        attempt.write_bytes(record)
+        # A trial boot, another tool's marker, and interrupted backup or pin states.
+        self.put('/proc/device-tree/chosen/aurora,trial', b'm1n1/boot-ctxr.bin.next\0')
+        refused('a trial is running')
+        self.ordinary_boot()
+        for state in ('armed', 'spent'):
+            self.marker.write_bytes(f'{state}\nm1n1/lab.bin\n'.encode())
+            refused('another aura-try owns the ESP marker')
+        self.marker.unlink()
+        for name, message in (('boot-ctxr.bin.prev.saved', 'interrupted backup rotation'),
+                              ('ctxr.pin', 'interrupted CTXR publication')):
+            extra = self.put(f'/esp/m1n1/{name}', b'OLD')
+            refused(message)
+            extra.unlink()
+        # This boot does not show that Stage 1 loads the configured Stage 2.
+        other = self.put('/esp/m1n1/other.bin', b'OTHER')
+        self.measure_ctxr(other)
+        refused('wrong Stage 1 measurement')
+        self.measure_ctxr(self.ctxr)
+        # The selected Stage 2 is live, although its commit could not be recorded.
+        self.ctxr.write_bytes(payload)
+        self.measure_ctxr(self.ctxr)
+        refused('already live')
+        self.ctxr.write_bytes(live)
+        self.measure_ctxr(self.ctxr)
+        # An older aura or U-Boot is held like in a first trial.
+        with patch.object(bootchain.Update, 'downgrade_hold', return_value='older than the running Stage 2'):
+            refused('older than the running Stage 2')
+        self.assertEqual(self.update_aura('--retry')[0], 0)
+
+    def test_interrupted_retry_of_a_retired_trial_is_never_armed(self):
+        payload = self.retired_trial()
+        self.select('7.4')
+        # GRUB's default changes while the candidate is flushed.
+        self.flush.side_effect = lambda: self.select('7.3')
+        status, out = self.update_aura('--retry')
+        self.assertEqual(status, 1)
+        self.assertIn('no longer matches the selected kernel', out)
+        self.flush.side_effect = None
+        self.assertFalse(self.marker.exists())
+        self.select('7.4')
+        self.assertIn('not rearming', self.update_aura()[1])
+        self.assertFalse(self.marker.exists())
+        # An explicit retry still works, and the same candidate is not saved as a failed one.
+        self.assertEqual(self.candidate.read_bytes(), payload)
+        self.assertEqual(self.update_aura('--retry')[0], 0)
+        self.assertEqual(self.marker.read_bytes(), b'armed\nm1n1/boot-ctxr.bin.next\n')
+        self.assertEqual(self.candidate.read_bytes(), payload)
+        self.assertEqual(list(self.ctxr.parent.glob('*.failed-*')), [])
+
+    def test_a_spent_trial_names_retry_once_its_kernel_is_selected_again(self):
+        # As above, but the default changes before any update-aura run retires the trial.
+        payload = self.spent_non_default_trial()
+        self.select('7.4')
+        status, out = self.update_aura()
+        self.assertEqual(status, 0)
+        self.assertIn('not rearming', out)
+        self.assertIn("run 'sudo update-aura --retry'", out)
+        self.assertEqual(self.marker.read_bytes(), b'spent\nm1n1/boot-ctxr.bin.next\n')
+        self.assertEqual(self.update_aura('--retry')[0], 0)
+        self.assertEqual(self.marker.read_bytes(), b'armed\nm1n1/boot-ctxr.bin.next\n')
+        self.assertEqual(self.candidate.read_bytes(), payload)
+
+    def report_stage1(self, version=None):
+        """Report this Stage 1 version, or none as on a proxy boot."""
+        for name in ('aura,stage1-version', 'aurora,aura-stage1-version', 'asahi,m1n1-stage1-version'):
+            (self.root / 'proc/device-tree/chosen' / name).unlink(missing_ok=True)
+        if version:
+            self.put('/proc/device-tree/chosen/asahi,m1n1-stage1-version', version.encode() + b'\0')
+
+    def failed_trial(self):
+        """7.3 is live on boot.bin; the trial of 7.4 was spent and fell back. Returns both images."""
+        self.trial_setup()
+        self.sane()
+        self.select('7.3')
+        self.target.write_bytes(bootchain.Update(self.root, self.env).plan()[3])
+        self.kernel('7.4', 3)
+        self.select('7.4')
+        self.assertEqual(self.update_aura()[0], 0)
+        self.marker.write_bytes(b'spent\nm1n1/boot.bin.next\n')
+        return self.target.read_bytes(), self.candidate.read_bytes()
+
+    def retire_failed_trial(self):
+        self.select('7.3')
+        self.assertIn('spent trial for kernel 7.4 retired', self.update_aura()[1])
+
+    def withdraw_retry(self):
+        self.select('7.4')
+        self.assertEqual(self.update_aura('--retry')[0], 0)
+        self.select('7.3')
+        self.assertIn('withdrawn before it was booted', self.update_aura()[1])
+
+    def retire_then_withdraw_retry(self):
+        self.retire_failed_trial()
+        self.withdraw_retry()
+
+    def supersede_failed_trial(self):
+        self.kernel('7.5', 5)
+        self.select('7.5')
+        self.assertEqual(self.update_aura()[0], 0)
+        self.trial_boot()
+        self.assertEqual(self.update_aura('--commit')[0], 0)
+        self.ordinary_boot()
+
+    def test_direct_update_never_writes_a_candidate_whose_trial_did_not_commit(self):
+        # Every way to lose the marker of a failed trial, then a boot that writes Stage 2 directly.
+        for lose_marker in (self.retire_failed_trial, self.withdraw_retry, self.retire_then_withdraw_retry,
+                            self.supersede_failed_trial, lambda: self.marker.unlink()):
+            for stage1 in (None, '1.0.0b3'):
+                with self.subTest(route=getattr(lose_marker, '__name__', ''), stage1=stage1):
+                    patch.stopall()
+                    self.setUp()
+                    _, failed = self.failed_trial()
+                    lose_marker()
+                    self.assertFalse(self.marker.exists())
+                    live = self.target.read_bytes()
+                    self.assertNotEqual(live, failed)
+                    record = self.attempt(failed).read_bytes()
+
+                    self.select('7.4')
+                    self.report_stage1(stage1)
+                    before = {p: p.read_bytes() for p in (self.root / 'esp').rglob('*') if p.is_file()}
+                    for args in ([], [], ['--allow-downgrade']):
+                        status, out = self.update_aura(*args)
+                        self.assertEqual(status, 0)
+                        self.assertIn('already attempted without committing', out)
+                        self.assertIn('Stage 2 left unchanged', out)
+                    self.assertEqual(self.update_aura('--retry')[0], 1)
+                    self.assertEqual({p: p.read_bytes() for p in (self.root / 'esp').rglob('*') if p.is_file()},
+                                     before)
+                    self.assertEqual(self.attempt(failed).read_bytes(), record)
+
+                    # On a normal boot nothing arms it either, and --retry still does.
+                    self.report_stage1('1.0.0b4')
+                    self.assertIn('not rearming', self.update_aura()[1])
+                    self.assertFalse(self.marker.exists())
+                    self.assertEqual(self.update_aura('--retry')[0], 0)
+                    self.assertEqual(self.marker.read_bytes(), b'armed\nm1n1/boot.bin.next\n')
+                    self.assertEqual(self.candidate.read_bytes(), failed)
+                    self.assertEqual(self.target.read_bytes(), live)
+
+    def test_direct_update_still_writes_new_and_committed_candidates(self):
+        good, failed = self.failed_trial()
+        self.retire_failed_trial()
+        self.report_stage1()
+        # New inputs are a new candidate, also for the kernel of the failed trial.
+        self.select('7.4')
+        self.put('/usr/lib64/m1n1/m1n1.bin', b'AURA-2')
+        self.assertIn('Stage 2 verified', self.update_aura()[1])
+        new = self.target.read_bytes()
+        self.assertTrue(new.startswith(b'AURA-2'))
+        self.assertNotEqual(new, failed)
+        self.assertEqual(self.target.with_name('boot.bin.old').read_bytes(), good)
+        # The failed one stays out, and commits only through a trial.
+        self.put('/usr/lib64/m1n1/m1n1.bin', b'AURA')
+        self.assertIn('Stage 2 left unchanged', self.update_aura()[1])
+        self.assertEqual(self.target.read_bytes(), new)
+        self.report_stage1('1.0.0b4')
+        self.assertEqual(self.update_aura('--retry')[0], 0)
+        self.trial_boot()
+        self.assertEqual(self.update_aura('--commit')[0], 0)
+        self.assertEqual(self.target.read_bytes(), failed)
+        self.ordinary_boot()
+        # Once committed it may be written directly like any other image.
+        self.report_stage1()
+        self.select('7.3')
+        self.assertEqual(self.update_aura()[0], 0)
+        self.assertEqual(self.target.read_bytes(), good)
+        self.select('7.4')
+        self.assertEqual(self.update_aura()[0], 0)
+        self.assertEqual(self.target.read_bytes(), failed)
+
+    def test_direct_update_refuses_an_unproven_candidate_without_a_live_image(self):
+        _, failed = self.failed_trial()
+        self.retire_failed_trial()
+        self.select('7.4')
+        self.report_stage1()
+        self.target.unlink()
+        for record in (self.attempt(failed).read_bytes(), b'{}', b'[]', b'garbage'):
+            self.attempt(failed).write_bytes(record)
+            self.assertEqual(self.update_aura()[0], 1)
+            self.assertFalse(self.target.exists())
+
+    def test_ctxr_without_a_stage1_version_never_writes_a_retired_candidate(self):
+        self.retired_trial()
+        live = self.ctxr.read_bytes()
+        self.select('7.4')
+        self.report_stage1()
+        status, out = self.update_aura()
+        self.assertEqual(status, 1)
+        self.assertIn('needs a pin-capable trial loader', out)
+        self.assertEqual(self.ctxr.read_bytes(), live)
+
+    def test_withdrawing_a_retry_keeps_its_attempt_record(self):
+        _, failed = self.failed_trial()
+        for _ in range(2):
+            self.withdraw_retry()
+            self.assertEqual(json.loads(self.attempt(failed).read_text())['sha256'],
+                             hashlib.sha256(failed).hexdigest())
+            self.assertFalse(self.candidate.exists())
+            self.select('7.4')
+            self.assertIn('not rearming', self.update_aura()[1])
+            self.assertFalse(self.marker.exists())
+
+    def test_withdrawing_a_trial_armed_by_an_older_updater_keeps_its_attempt_record(self):
+        live, failed = self.failed_trial()
+        self.assertEqual(self.update_aura('--retry')[0], 0)
+        # update-aura 20261124-31 armed it: its receipts never say `retried`.
+        receipt, attempt = self.candidate.with_name('boot.bin.next.json'), self.attempt(failed)
+        details = json.loads(receipt.read_text())
+        details.pop('retried', None)
+        self.assertEqual(sorted(details), ['dtb_offset', 'generation', 'kernel', 'path', 'previous_sha256', 'sha256'])
+        record = (json.dumps(details, sort_keys=True) + '\n').encode()
+        receipt.write_bytes(record)
+        attempt.write_bytes(record)
+
+        # This version is installed before the restart, and withdraws the trial.
+        self.select('7.3')
+        self.assertIn('withdrawn before it was booted', self.update_aura()[1])
+        self.assertFalse(self.marker.exists())
+        self.assertTrue(attempt.exists())
+        self.assertEqual(attempt.read_bytes(), record)
+
+        # Neither a direct update nor an automatic trial gets the failed candidate.
+        self.select('7.4')
+        self.report_stage1()
+        status, out = self.update_aura()
+        self.assertEqual(status, 0)
+        self.assertIn('already attempted without committing', out)
+        self.assertEqual(self.target.read_bytes(), live)
+        self.report_stage1('1.0.0b4')
+        self.assertIn('not rearming', self.update_aura()[1])
+        self.assertFalse(self.marker.exists())
+        self.assertEqual(self.update_aura('--retry')[0], 0)
+        self.assertEqual(self.candidate.read_bytes(), failed)
+
+    def test_receipts_say_whether_the_trial_is_a_retry(self):
+        self.trial_setup()
+        self.sane()
+        receipt = self.candidate.with_name('boot.bin.next.json')
+        self.apply()
+        attempt = self.attempt(self.candidate.read_bytes())
+        self.assertIs(json.loads(receipt.read_text())['retried'], False)
+        self.assertEqual(receipt.read_bytes(), attempt.read_bytes())
+        for retire in (False, True):  # With the spent trial in place, and staged again without it.
+            self.marker.write_bytes(b'spent\nm1n1/boot.bin.next\n')
+            if retire:
+                self.marker.unlink()
+            self.assertEqual(self.update_aura('--retry')[0], 0)
+            self.assertIs(json.loads(receipt.read_text())['retried'], True)
+            self.assertEqual(receipt.read_bytes(), attempt.read_bytes())
+
+    def test_interrupted_retry_of_a_spent_trial_needs_another_retry(self):
+        live, failed = self.failed_trial()
+        for step in range(1, 3):  # After the marker is removed, and after the records are written.
+            calls = iter(range(1, 9))
+
+            def interrupt():
+                if next(calls) == step:
+                    raise OSError('power lost')
+
+            self.flush.side_effect = interrupt
+            self.assertEqual(self.update_aura('--retry')[0], 1)
+            self.flush.side_effect = None
+            self.assertFalse(self.marker.exists())
+            self.assertEqual(self.update_aura('--commit')[0], 0)
+            self.assertIn('not rearming', self.update_aura()[1])
+            self.assertFalse(self.marker.exists())
+            self.report_stage1()
+            self.assertIn('Stage 2 left unchanged', self.update_aura()[1])
+            self.assertEqual(self.target.read_bytes(), live)
+            self.report_stage1('1.0.0b4')
+            self.assertEqual(self.update_aura('--retry')[0], 0)
+            self.assertEqual(self.marker.read_bytes(), b'armed\nm1n1/boot.bin.next\n')
+            self.assertEqual(self.candidate.read_bytes(), failed)
+            self.assertEqual(list(self.target.parent.glob('*.failed-*')), [])
+            self.marker.write_bytes(b'spent\nm1n1/boot.bin.next\n')
+
+    def test_retry_stages_the_selected_kernel_when_the_spent_trial_is_for_another(self):
+        # 7.4 and 7.5 ship the same trees, so both compose the same Stage 2.
+        payload = self.spent_non_default_trial()
+        self.kernel('7.5', 2, board='j700')
+        self.select('7.5')
+        status, out = self.update_aura()
+        self.assertEqual(status, 0)
+        self.assertIn('(kernel 7.4); not rearming', out)
+        self.assertIn("run 'sudo update-aura --retry'", out)
+        self.assertEqual(self.marker.read_bytes(), b'spent\nm1n1/boot-ctxr.bin.next\n')
+        status, out = self.update_aura('--retry')
+        self.assertEqual(status, 0)
+        self.assertIn('rearmed for kernel 7.5', out)
+        self.assertEqual(self.marker.read_bytes(), b'armed\nm1n1/boot-ctxr.bin.next\n')
+        self.assertEqual(self.candidate.read_bytes(), payload)
+        self.assertEqual(json.loads(self.attempt(payload).read_text())['kernel'], '7.5')
+        self.assertEqual(list(self.ctxr.parent.glob('*.failed-*')), [])
 
     def test_ctxr_recheck_tree_before_arming(self):
         self.ctxr_setup()
@@ -1841,9 +2430,38 @@ class TrialTests(unittest.TestCase):
         with patch('builtins.print') as log:
             self.apply()  # Reverting to the failed candidate does not retry it.
         self.assertIn('already attempted', log.call_args_list[0][0][0])
-        self.assertNotIn('--retry', log.call_args_list[0][0][0])
+        self.assertIn('--retry', log.call_args_list[0][0][0])
         self.assertEqual(self.marker.read_bytes(), b'spent\nm1n1/boot.bin.next\n')
         self.assertEqual(self.target.read_bytes(), b'GOOD-STAGE2')
+
+    def test_attempt_record_that_is_not_an_object_keeps_its_candidate_unarmed(self):
+        for record in (b'[]', b'null', b'"committed"', b'1'):
+            with self.subTest(record=record):
+                self.setUp()
+                self.trial_setup()
+                payload = bootchain.Update(self.root, self.env).plan()[3]
+                attempt = self.attempt(payload)
+                attempt.parent.mkdir(parents=True)
+                attempt.write_bytes(record)
+                with contextlib.redirect_stdout(io.StringIO()) as out:
+                    self.assertEqual(bootchain.main([], self.root, self.env), 0)
+                self.assertIn('already attempted', out.getvalue())
+                self.assertFalse(self.marker.exists())
+                self.assertFalse(self.candidate.exists())
+                self.assertEqual(self.target.read_bytes(), b'GOOD-STAGE2')
+                self.assertEqual(attempt.read_bytes(), record)
+
+    def test_held_update_reads_a_live_record_that_is_not_an_object(self):
+        self.trial_setup()
+        self.apply()
+        self.marker.write_bytes(b'spent\nm1n1/boot.bin.next\n')
+        live = self.attempt(b'GOOD-STAGE2')
+        live.write_bytes(b'[]')
+        with contextlib.redirect_stderr(io.StringIO()) as err:
+            self.assertEqual(bootchain.main([], self.root, self.env), 0)
+        self.assertIn('the live Stage 2 is kept', err.getvalue())
+        self.assertEqual(self.target.read_bytes(), b'GOOD-STAGE2')
+        self.assertEqual(live.read_bytes(), b'[]')
 
     def test_committed_trial_boot_accepts_package_updates(self):
         self.trial_setup()
@@ -4170,6 +4788,8 @@ class TrialRetryTests(unittest.TestCase):
     ordinary_boot = TrialTests.ordinary_boot
     interrupted_twice = TrialTests.interrupted_twice
     sane = TrialTests.sane
+    ctxr_setup = TrialTests.ctxr_setup
+    measure_ctxr = TrialTests.measure_ctxr
 
     def retry(self):
         bootchain.Update(self.root, self.env).retry_trial()
@@ -4218,6 +4838,36 @@ class TrialRetryTests(unittest.TestCase):
         self.commit()
         self.assertEqual(self.target.read_bytes(), candidate_bytes)
         self.assertFalse(self.marker.exists())
+
+    def test_retry_rearms_a_retired_trial_that_stopped_before_unlocking(self):
+        # The ordinary m1n1/boot.bin slot, and a trial whose fallback recorded no reason.
+        self.trial_setup()
+        self.target.write_bytes(bootchain.Update(self.root, self.env).plan()[3])
+        live = self.target.read_bytes()
+        self.kernel('7.4', 3)
+        self.apply()
+        payload = self.candidate.read_bytes()
+        self.marker.write_bytes(b'spent\nm1n1/boot.bin.next\n')
+        default = self.put('/boot/grub2/grubenv', b'saved_entry=abc-7.3\n')
+        self.apply()
+        self.assertFalse(self.marker.exists())
+        self.assertFalse(self.candidate.exists())
+        default.write_bytes(b'saved_entry=abc-7.4\n')
+        self.apply()
+        self.assertFalse(self.marker.exists())
+
+        self.retry()
+        self.assertEqual(self.marker.read_bytes(), b'armed\nm1n1/boot.bin.next\n')
+        self.assertEqual(self.candidate.read_bytes(), payload)
+        self.assertEqual(self.target.read_bytes(), live)
+        self.sane()
+        self.trial_boot()
+        self.commit()
+        self.assertEqual(self.target.read_bytes(), payload)
+        self.assertFalse(self.marker.exists())
+        self.ordinary_boot()
+        with self.assertRaisesRegex(bootchain.Refused, 'no spent Stage 2 trial'):
+            self.retry()
 
     def notice(self):
         return self.root / 'run/aurora-stage2-notice'
@@ -4387,6 +5037,20 @@ class TrialRetryTests(unittest.TestCase):
         self.commit()
         self.assertEqual(self.marker.read_bytes(), b'spent\nm1n1/boot.bin.next\n')
 
+    def test_no_second_try_for_an_aura_that_is_no_longer_installed(self):
+        self.trial_setup()
+        self.apply()
+        self.marker.write_bytes(b'spent\nm1n1/boot.bin.next\n')
+        self.put('/usr/lib64/m1n1/m1n1.bin', b'AURA-2')  # Installed, but not staged yet.
+        with contextlib.redirect_stderr(io.StringIO()) as err:
+            self.commit()
+        self.assertIn('not the selected Stage 2', err.getvalue())
+        self.assertEqual(self.marker.read_bytes(), b'spent\nm1n1/boot.bin.next\n')
+        self.assertEqual(self.target.read_bytes(), b'GOOD-STAGE2')
+        self.apply()
+        self.assertEqual(self.marker.read_bytes(), b'armed\nm1n1/boot.bin.next\n')
+        self.assertTrue(self.candidate.read_bytes().startswith(b'AURA-2'))
+
     def test_retry_refuses_when_no_spent_trial_or_armed_or_running_or_foreign(self):
         self.trial_setup()
         with self.assertRaisesRegex(bootchain.Refused, 'no spent Stage 2 trial'):
@@ -4425,6 +5089,61 @@ class TrialRetryTests(unittest.TestCase):
         with self.assertRaisesRegex(bootchain.Refused, 'spent trial is for kernel 7.3, not 7.4'):
             self.retry()
         self.assertEqual(self.marker.read_bytes(), b'spent\nm1n1/boot.bin.next\n')
+
+    def fail_two_auras(self):
+        for aura in (b'AURA', b'AURA-2'):
+            self.put('/usr/lib64/m1n1/m1n1.bin', aura)
+            self.apply()
+            self.assertTrue(self.candidate.read_bytes().startswith(aura))
+            self.marker.write_bytes(f'spent\nm1n1/{self.candidate.name}\n'.encode())
+
+    def assert_retry_tries_the_selected_aura(self):
+        live = self.target.read_bytes()
+        other = self.candidate.read_bytes()
+        self.put('/usr/lib64/m1n1/m1n1.bin', b'AURA')
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            self.apply()
+        self.assertIn('already attempted', out.getvalue())
+        self.assertIn('--retry', out.getvalue())
+        self.assertEqual(self.candidate.read_bytes(), other)
+        self.retry()
+        self.assertEqual(self.marker.read_text(), f'armed\nm1n1/{self.candidate.name}\n')
+        payload = self.candidate.read_bytes()
+        self.assertEqual(payload, bootchain.Update(self.root, self.env).plan()[3])
+        self.assertNotEqual(payload, other)
+        self.assertEqual(self.target.read_bytes(), live)
+        self.assertNotIn('result', json.loads(TrialTests.attempt(self, other).read_text()))
+
+    def assert_retry_refuses_an_untried_aura(self):
+        def state():
+            return {p: p.read_bytes() for d in ('esp', 'var') for p in (self.root / d).rglob('*') if p.is_file()}
+        self.put('/usr/lib64/m1n1/m1n1.bin', b'AURA-3')
+        before = state()
+        with self.assertRaisesRegex(bootchain.Refused, 'not the selected Stage 2'):
+            self.retry()
+        self.assertEqual(state(), before)
+
+    def test_retry_tries_the_selected_aura_not_the_last_one(self):
+        self.trial_setup()
+        self.fail_two_auras()
+        self.assert_retry_refuses_an_untried_aura()
+        self.assert_retry_tries_the_selected_aura()
+
+    def test_ctxr_retry_tries_the_selected_aura_not_the_last_one(self):
+        self.ctxr_setup()
+        self.fail_two_auras()
+        self.assert_retry_refuses_an_untried_aura()
+        self.assert_retry_tries_the_selected_aura()
+
+    def test_retry_compares_a_signed_candidate_without_its_signature(self):
+        def sign(update, payload):
+            return payload + b'aura_sig' + bytes(104) + len(payload).to_bytes(8, 'little') + b'AURSIGT1'
+        self.trial_setup()
+        with patch.object(bootchain.Update, 'sign', sign):
+            self.apply()
+        self.marker.write_bytes(b'spent\nm1n1/boot.bin.next\n')
+        self.retry()
+        self.assertEqual(self.marker.read_bytes(), b'armed\nm1n1/boot.bin.next\n')
 
     def test_prefers_aurora_boot_and_aura_conf_with_legacy_fallbacks(self):
         self.kernel('7.3', 2)

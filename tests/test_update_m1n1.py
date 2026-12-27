@@ -245,6 +245,61 @@ class UpdateM1n1(unittest.TestCase):
         self.assertFalse((self.esp / 'm1n1/boot-ctxr.bin.new').exists())
         self.assert_frozen()
 
+    def test_ctxr_fallback_after_a_root_snapshot_rollback(self):
+        self.monitor_free()
+        self.on('j616s', 't6040')
+        self.assertEqual(self.run_update().returncode, 0)
+        live = self.ctxr.read_bytes()
+        chosen = self.root / 'proc/device-tree/chosen'
+        node = chosen / 'aurora,boot-security/measurement@0'
+        node.mkdir(parents=True)
+        (chosen / 'aura,stage1-version').write_bytes(b'1.0.0b23\0')
+        (node / 'stage').write_bytes(b'stage1\0')
+        (node / 'component').write_bytes(b'next-stage\0')
+        (node / 'sha256').write_bytes(hashlib.sha256(live).digest())
+        env = dict(M1N1='/m1n1.bin', U_BOOT='/u-boot-nodtb.bin', TARGET='/esp/m1n1/boot.bin',
+                   ESP_ROOT='/esp', ESP_FSTYPE='vfat', ESP_DEVICE='/dev/test-esp',
+                   AURORA_DEVICE_TREE_COMPATIBLE='/compatible', AURORA_MONITOR_FREE_MARKER='/monitor-free')
+        updater = bootchain.ArchUpdate(self.root, env)
+        with patch.object(updater, 'check_esp'), patch.object(updater, 'flush_esp'):
+            (self.root / 'm1n1.bin').write_bytes(b'NEWER-AURA')
+            updater.apply()
+            _, candidate, receipt, marker, relative = updater.trial_paths()
+            digest = hashlib.sha256(candidate.read_bytes()).hexdigest()
+            record = updater.attempts() / digest
+            saved = self.root / 'saved-attempt'
+            record.rename(saved)
+            self.assertEqual(saved.read_bytes(), receipt.read_bytes())
+
+            # The older root has the old package and no record. The ESP
+            # still has the spent marker, candidate and receipt.
+            (self.root / 'm1n1.bin').write_bytes(AURA)
+            marker.write_bytes(f'spent\n{relative}\n'.encode())
+            before = {p: p.read_bytes() for p in self.esp.rglob('*') if p.is_file()}
+            with self.assertRaisesRegex(bootchain.Refused, 'cannot verify fallback'):
+                updater.commit()
+            updater.apply()
+            self.assertFalse(record.exists())
+            self.assertEqual({p: p.read_bytes() for p in self.esp.rglob('*') if p.is_file()}, before)
+            record.write_bytes(b'{}')
+            with self.assertRaisesRegex(bootchain.Refused, 'cannot verify fallback'):
+                updater.commit()
+            updater.apply()
+            self.assertEqual(record.read_bytes(), b'{}')
+            self.assertEqual({p: p.read_bytes() for p in self.esp.rglob('*') if p.is_file()}, before)
+            record.unlink()
+            shutil.copyfile(saved, record)
+            with contextlib.redirect_stdout(io.StringIO()) as out:
+                updater.commit()
+            self.assertIn('previous Stage 2 verified on disk', out.getvalue())
+            self.assertEqual({p: p.read_bytes() for p in self.esp.rglob('*') if p.is_file()}, before)
+            updater.apply()
+            for stale in (candidate, receipt, marker):
+                self.assertFalse(stale.exists())
+            self.assertEqual(record.read_bytes(), saved.read_bytes())
+            self.assertEqual(self.ctxr.read_bytes(), live)
+            self.assert_frozen()
+
     def test_macho_unchanged_stage2_keeps_the_rollback_copy(self):
         self.monitor_free()
         self.on('j700', 't8140')
@@ -438,8 +493,8 @@ def git_blob(path):
 # #372, #453, #520, #601, #625, #656, #693, #698; U-Boot source order: #857 and #862 backported to the #698
 # base, fedora-aurora 170473e4) as git blob ids: these files are shared with Fedora byte for byte.
 FEDORA_BLOBS = {
-    'bootchain.py': 'c32536c68434941062e2cb1aba1f5edf9d9b2a4d',
-    'test_bootchain.py': 'f8007ea2a09ccb82906820e95b59cf969f9dc5de',
+    'bootchain.py': 'c5ec357da204949ce7adb97f942d7c6491c40c3d',
+    'test_bootchain.py': 'deb3086a3ba9d33abafc9bd10e47cb6911eb9aa1',
     'aurora-stage2-commit.service': '741bacf9ee8eed1f4760542ea932ae4499d6d309',
     'aurora-stage2-guard.service': '693a255c2bedb707e55fb0e7db45ae9d9d87949d',
     'aurora-stage2-guard.timer': '02dfb37c3eb71a9531276a026b25c62ac84ef1cb',
@@ -491,7 +546,7 @@ class Recipes(unittest.TestCase):
         self.assertIn('vercmp "$2" 20261023-4', install)
         self.assertRegex(PKGBUILD.read_text(), r'(?m)^pkgname=update-aura$')
         self.assertRegex(PKGBUILD.read_text(), r'(?m)^pkgver=20261023$')
-        self.assertRegex(PKGBUILD.read_text(), r'(?m)^pkgrel=34$')
+        self.assertRegex(PKGBUILD.read_text(), r'(?m)^pkgrel=36$')
         self.assertIn("depends+=('aurora-stub-tools>=0.1.0-1')", PKGBUILD.read_text())
         self.assertIn("aurora-upgrade-offer.sh", PKGBUILD.read_text())
         self.assertRegex(PKGBUILD.read_text(), r"(?m)^conflicts=\('asahi-scripts' 'aurora-sep<1-33'\)$")
