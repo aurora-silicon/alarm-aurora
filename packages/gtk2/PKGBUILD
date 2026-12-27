@@ -6,9 +6,10 @@
 # host's libgtk-x11-2.0.so.0 (steamui.so, vgui2_s.so); its runtime carries
 # only x86 copies.
 
-pkgname=gtk2
+pkgbase=gtk2
+pkgname=(gtk2 aurora-steam-indicator)
 pkgver=2.24.33
-pkgrel=5
+pkgrel=6
 pkgdesc="GObject-based multi-platform GUI toolkit (legacy)"
 url="https://www.gtk.org/"
 arch=(aarch64)
@@ -42,19 +43,43 @@ makedepends=(
   glib2-devel
   gobject-introspection
   gtk-doc
+  cmake
+  libdbusmenu-glib
 )
+checkdepends=(python)
+_ayatana=0.6.1
+_menu=18.10.20180917~bzr492
 source=(
   "git+https://gitlab.gnome.org/GNOME/gtk.git#tag=$pkgver"
   gtk-query-immodules-2.0.hook
   0001-Lower-severity-of-XID-collision-warnings.patch
   0002-Stop-looking-for-modules-in-cwd.patch
+  "libayatana-appindicator-$_ayatana.tar.gz::https://codeload.github.com/AyatanaIndicators/libayatana-appindicator/tar.gz/refs/tags/$_ayatana"
+  "https://deb.debian.org/debian/pool/main/libd/libdbusmenu/libdbusmenu_${_menu}+repack1.orig.tar.xz"
 )
 b2sums=('1b18d1cfef55466209cf93be45af15dc058a8b74d13ab590cfc7f0b09b0584adc62d4330aaed65185c0142cc8c326e4274c8e75e0af94bec5be3cfcca105c1e6'
         '9c531f9f605e1739e13c39c1cac22daddd9574f3082f18bcf0b9dfaa4c41f2485d55be03a9ed12fb4504d509f0d5ac63980a9d9349e3f80a06595c6430c78096'
         '45ecc976d9eb9d990fc204230aa052a6d1b2bdfdc94788be37d576ab262a1da49855eb46ecd4bfce4efde6e2f817a1660c6d1fa756be3b372f7f8d13b0ef0fd0'
-        '06ca1c6f0e8f6a7c7a3cc08ce3d358af978d28fc4aa8d9e981883e3ad5adf7d821bcb27bc8b93bf65171a92396ac8f7ad62c90db501a492cca7c30b6081e957f')
+        '06ca1c6f0e8f6a7c7a3cc08ce3d358af978d28fc4aa8d9e981883e3ad5adf7d821bcb27bc8b93bf65171a92396ac8f7ad62c90db501a492cca7c30b6081e957f'
+        '3eff2608fe377809c6d7a5f97feaefeaa3cab78f73fe264e9470dd5b5c1dc9f33768ab0959754ddf11917104c3229f275206dac7cfab8ac7ef4510450a4395e7'
+        '6eafe480c71971d217529ca8472b0c9dd21eff044f9607644ce9718fe749459cab1d1c55896ad33b1c059ed6cd5994a3dca28d50739e91d34017bfc15df5f2d3')
 
 prepare() {
+  # ALARM has only GTK 3 builds of Ayatana and the DBusMenu adapter.
+  # Build the GTK 2 menu parser into the indicator. The server and the
+  # rest of the GLib API come from Arch. Neither file uses config macros.
+  local indicator=libayatana-appindicator-$_ayatana
+  touch "libdbusmenu-$_menu/libdbusmenu-gtk/config.h"
+  sed -i 's/dbusmenu-gtk-0.4/dbusmenu-glib-0.4/' "$indicator/CMakeLists.txt"
+  cat >> "$indicator/src/CMakeLists.txt" <<'CMAKE'
+
+target_sources(ayatana-appindicator PRIVATE
+    "${MENU}/libdbusmenu-gtk/parser.c"
+    "${MENU}/libdbusmenu-gtk/menuitem.c")
+target_include_directories(ayatana-appindicator PRIVATE "${MENU}")
+target_link_options(ayatana-appindicator PRIVATE -Wl,-z,defs)
+CMAKE
+
   cd gtk
   git apply -3 ../0001-Lower-severity-of-XID-collision-warnings.patch
 
@@ -81,9 +106,47 @@ build() {
   ./configure "${configure_options[@]}"
   sed -i -e 's/ -shared / -Wl,-O1,--as-needed\0/g' libtool
   make
+
+  # Point the indicator build at the new, uninstalled GTK 2 libraries.
+  cd "$srcdir"
+  local pc
+  mkdir -p tray-pc
+  for pc in gtk+-2.0 gdk-x11-2.0; do
+    sed 's,^Cflags:.*,Cflags: -I${pcfiledir}/../gtk -I${pcfiledir}/../gtk/gdk,' "gtk/$pc.pc" > "tray-pc/$pc.pc"
+  done
+  PKG_CONFIG_PATH="$srcdir/tray-pc" cmake -S "libayatana-appindicator-$_ayatana" -B tray \
+    -DFLAVOUR_GTK2=ON -DMENU="$srcdir/libdbusmenu-$_menu" \
+    -DENABLE_GTKDOC=OFF -DENABLE_BINDINGS_VALA=OFF -DENABLE_BINDINGS_MONO=OFF
+  LIBRARY_PATH="$srcdir/gtk/gtk/.libs:$srcdir/gtk/gdk/.libs" cmake --build tray --target ayatana-appindicator
 }
 
-package() {
+check() {
+  # Exercise the same four lookups as Steam with GTK 2 loaded locally.
+  LD_LIBRARY_PATH="$srcdir/gtk/gtk/.libs:$srcdir/gtk/gdk/.libs" python -I - <<'PYTHON'
+import ctypes, os
+gtk = ctypes.CDLL("libgtk-x11-2.0.so.0")
+tray = ctypes.CDLL("tray/src/libayatana-appindicator.so.1")
+for name in ("new_with_path", "set_menu", "set_status", "set_title"):
+    getattr(tray, "app_indicator_" + name)
+try:
+    ctypes.CDLL("libgtk-3.so.0", mode=os.RTLD_NOLOAD)
+except OSError:
+    pass
+else:
+    raise SystemExit("GTK 3 loaded alongside GTK 2")
+PYTHON
+}
+
+package_aurora-steam-indicator() {
+  pkgdesc="GTK 2 tray menu support for the native Steam client"
+  url="https://github.com/AyatanaIndicators/libayatana-appindicator"
+  license=('GPL-3.0-only' 'LGPL-2.1-or-later')
+  depends=(gtk2 libdbusmenu-glib glib2 glibc)
+  install -Dm755 tray/src/libayatana-appindicator.so.1 \
+    "$pkgdir/usr/lib/aurora-steam-native/indicator/libappindicator.so.1"
+}
+
+package_gtk2() {
   optdepends=(
     'adwaita-fonts: Default font'
     'adwaita-icon-theme: Default icon theme'

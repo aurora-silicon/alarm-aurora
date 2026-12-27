@@ -163,6 +163,36 @@ class FexSteamTests(unittest.TestCase):
         ):
             self.assertIn(expected, package_fn)
 
+    def test_steam_uses_its_own_gtk2_indicator(self):
+        steam = 'aurora-steam-native'
+        self.assertIn('aurora-steam-indicator', field(steam, 'package_aurora-steam-native', 'depends'))
+        self.assertIn('aurora-steam-indicator', field('gtk2', None, 'pkgname'))
+        deps = field('gtk2', 'package_aurora-steam-indicator', 'depends')
+        self.assertIn('gtk2', deps)
+        self.assertIn('libdbusmenu-glib', deps)
+        self.assertNotIn('gtk3', deps)
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / 'bin').mkdir()
+            (root / 'indicator').mkdir()
+            (root / 'proton-env').touch()
+            (root / 'userpages').symlink_to(shutil.which('true'))
+            native = root / 'bin/steam-native4k'
+            native.write_text('#!/bin/bash\necho "${LD_LIBRARY_PATH-}"\n')
+            native.chmod(0o755)
+            wrapper = (ROOT / 'packages' / steam / 'steam').read_text()
+            wrapper = wrapper.replace('@LIBDIR@', str(root)).replace('@USERPAGES@', str(root / 'userpages'))
+            env = dict(HOME=tmp, PATH=os.environ['PATH'], AURORA_STEAM_ROOT=tmp, AURORA_STEAM_GAMEMODE='0')
+
+            def client_path(previous=''):
+                return subprocess.check_output(['bash', '-c', wrapper], text=True,
+                                               env=dict(env, LD_LIBRARY_PATH=previous)).strip()
+
+            self.assertEqual(client_path('/opt/lib'), '/opt/lib')
+            (root / 'indicator/libappindicator.so.1').touch()
+            self.assertEqual(client_path(), str(root / 'indicator'))
+            self.assertEqual(client_path('/opt/lib'), f'/opt/lib:{root}/indicator')
+
     def test_steam_registers_each_game_process_with_gamemode(self):
         # The watcher follows the client's logs/gameprocess_log.txt through
         # inotify, registers every tracked PID and sleeps in between.
@@ -363,7 +393,7 @@ class FexSteamTests(unittest.TestCase):
     def test_gtk2_is_built_here_for_the_native_client(self):
         # Arch Linux ARM dropped GTK 2; steamui.so needs libgtk-x11-2.0.so.0.
         self.assertEqual(field('gtk2', None, 'arch'), ['aarch64'])
-        self.assertIn('libgtk-x11-2.0.so', field('gtk2', 'package', 'provides'))
+        self.assertIn('libgtk-x11-2.0.so', field('gtk2', 'package_gtk2', 'provides'))
 
 
 if __name__ == '__main__':

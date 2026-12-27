@@ -105,4 +105,9 @@ if [ "${AURORA_STEAM_GAMEMODE:-1}" != 0 ] && [[ $(busctl --user call org.freedes
 fi
 # steam-native4k bypasses Valve's steam.sh, which normally adds the runtime tools.
 export PATH="${AURORA_STEAM_ROOT:-$HOME/.steam/root}/steamapps/common/SteamLinuxRuntime_4-arm64/pressure-vessel/bin:$PATH"
+# Steam builds a GTK 2 menu. Keep the compatible indicator private to
+# Steam and leave the caller's own libraries first.
+if [ -r "$lib/indicator/libappindicator.so.1" ]; then
+	export LD_LIBRARY_PATH="${LD_LIBRARY_PATH:+$LD_LIBRARY_PATH:}$lib/indicator"
+fi
 exec "$lib/bin/steam-native4k" "$@"
