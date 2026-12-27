@@ -174,7 +174,7 @@ class ArchUpdate(bootchain.Update):
                 self.stage_trial(selected, payload)
             else:
                 unloaded = self.stage1_hold(target)
-                self.withdraw_stale_trial(selected, reason=unloaded)
+                self.withdraw_stale_trial(selected, reason=unloaded, payload=payload)
                 if unloaded:
                     self.keep(selected, target, unloaded)
         elif previous != payload and (hold := self.stage2_hold(target, payload)):

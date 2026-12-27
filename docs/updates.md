@@ -46,16 +46,11 @@ live SHA-256 and removes the marker; a failed write or read-back restores the pr
 the candidate. `aurora-stage2-guard.timer` reboots a trial that has not committed after twelve minutes,
 covering a boot that feeds the hardware watchdog but never passes the checks.
 
-After a fallback the commit service logs one line, keeps the working image and leaves `.next` and
-`.next.json` for inspection; the recorded attempt means that exact candidate is never armed again
-automatically. That also happens if a trial boot is powered off or rebooted before root is unlocked
-(for example at the LUKS passphrase prompt), because Stage 1 has already marked `aura-try` `spent`
-before loading the candidate. To try that exact staged candidate again on the next reboot once the
-system is ready, run `sudo update-aura --retry` (it re-verifies the staged candidate, the matching
-kernel, the Stage 1 target proof and the DT ABI guard before rearming `aura-try`). Any change to
-the Stage 2 inputs (kernel device trees, aura, U-Boot or `/etc/aura.conf` / `/etc/m1n1.conf`)
-is a new candidate with its own trial, also on the same kernel release, and the previous candidate is
-kept as `.failed-<sha256>`. A commit marks its record `committed`, so reverting to that exact image is
+Stage 1 marks the trial `spent` before loading the candidate. If the boot was interrupted before the checks ran, the commit service can rearm that candidate once. It checks that the installed packages and configuration still select the same Stage 2, even on the same kernel release. It skips the automatic retry after a recorded crash or failed checks.
+
+Restoring an older root snapshot can remove the attempt record while the separate ESP still holds the candidate and receipt. A missing or different record stops fallback verification. Keep the saved snapshot for comparison. Never recreate an attempt record from the ESP receipt. When the original independent record is available again, the commit service can verify the previous image. An ordinary `update-aura` run retires a spent candidate only when it belongs to this updater and the selected Stage 2 is already live and matches the previous image. The attempt record stays on the root filesystem. Explicit `sudo update-aura --retry` checks the selected inputs again.
+
+A commit marks its record `committed`, so reverting to that exact image is
 trialled again. Once a trial boot has committed, the rest of that boot is an ordinary boot and pacman
 updates can stage the next candidate. Records named after a kernel release (asahi-scripts 20261023-4)
 still block the candidate whose hash they contain. `journalctl -u aurora-stage2-commit -u aurora-stage2-guard` shows the outcome.

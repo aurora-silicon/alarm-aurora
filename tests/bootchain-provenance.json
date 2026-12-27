@@ -1,11 +1,11 @@
 {
   "repository": "https://github.com/aurora-silicon/fedora-aurora",
-  "commit": "1bebe689cddb150dfabc0b6dd735ad647847619b",
+  "commit": "538f2f2e9c16ee832e2f1762f77de1b984b91372",
   "source_directory": "packages/update-aura",
   "copy_directory": "packages/update-aura",
   "upstream_files_sha256": {
-    "bootchain.py": "c19a51d0d6c7bdf85223be1f10b4778f0f002e846e4817a374a082ca9e3f35d7",
-    "test_bootchain.py": "cfe1c60fa1b36fdcc7010e2ddf4f40e420d83fd3b7d7541577184950d5011d9f"
+    "bootchain.py": "b5bdfa30d4b5a99e267ab4942a12d562d6c4fb3471e17aae41cd8ff1fce48267",
+    "test_bootchain.py": "cc7d3f2fadeff5f042d4f20cb29486f35765bcc1d52036267e93e076f1535c0f"
   },
-  "adaptations": "None in these files: change them in fedora-aurora first and copy them here. Arch-specific paths are handled in bootchain_arch.py. Vendored from fedora-aurora#1176 (1bebe689cddb, on fedora-aurora main): safer Stage 2 renames (#1104, #1135), each distinct device tree checked once (#1109), and no message about the CTXR pin (#1176)."
+  "adaptations": "None in these files. Change them in fedora-aurora first and copy them here. Arch-specific paths are handled in bootchain_arch.py. Vendored from fedora-aurora#1229 (538f2f2e9c16), including #1206 to retry only the selected Stage 2."
 }
