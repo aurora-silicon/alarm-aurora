@@ -348,6 +348,27 @@ remember_last_entry: no
         self.assertFalse((self.esp / 'EFI/limine').exists())
         self.assertTrue((self.esp / 'limine.conf').read_text().endswith('  path: boot():/EFI/grub/grubaa64.efi\n'))
 
+    def test_a_rename_over_a_boot_file_is_on_disk_before_the_old_file_is_let_go(self):
+        # On VFAT a rename frees the replaced file's clusters, and only a sync of the renamed file writes its entry:
+        # a power cut in between left the kernel, the menu or U-Boot's loader pointing at freed clusters.
+        self.ctxr('apple,j713', 'apple,t8132', 'apple,arm-platform')
+        self.update()
+        write(self.root / 'boot/initramfs-linux-aurora.img', b'NEW INITRD')
+        write(self.limine, b'NEW LIMINE EFI limine.conf')
+        self.grub.write_text(self.grub.read_text().replace('GRUB_TIMEOUT=5', 'GRUB_TIMEOUT=7'))
+        self.log.unlink()
+        # Each logs its call, and whether the updater still holds the file that the rename replaced.
+        held = 'h=dropped; for f in /proc/$PPID/fd/*; do case "$(readlink "$f")" in "{}"*) h=held ;; esac; done\n'
+        write(self.bin / 'mv', '#!/bin/sh\n' + held.format('$3') + f'echo "mv $3 $h" >> {self.log}\nexec /usr/bin/mv "$@"\n', 0o755)
+        write(self.bin / 'sync', '#!/bin/sh\n' + held.format('$1 (deleted)') + f'echo "sync $* $h" >> {self.log}\n', 0o755)
+        self.update()
+        calls = self.calls()
+        efi = self.esp / 'Aurora/limine/linux-aurora'
+        for target in (efi / 'linux.efi', efi / 'initramfs.img', self.esp / 'limine.conf', self.grub_efi):
+            with self.subTest(target=target.name):
+                at = calls.index(f'mv {target} held')
+                self.assertEqual(calls[at + 1:at + 3], [f'sync {target.parent} dropped', f'sync {target} held'])
+
     def test_native_installs_limine_without_grub_entry(self):
         self.grub_efi.unlink()
         write(self.esp / 'Aurora/limine/state', 'native\n')
