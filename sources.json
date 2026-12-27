@@ -137,11 +137,11 @@
   },
   "aurora-firstboot": {
     "repository": "https://github.com/aurora-silicon/aurora-platform",
-    "commit": "23f6d4fe2ab006ec378a5a8bfcf32b6ecbc32b8a",
+    "commit": "a4a7b2d39fffda65ee1e9b8079742ef5a44420ec",
     "version": "0.1.13",
-    "source_url": "https://codeload.github.com/aurora-silicon/aurora-platform/tar.gz/23f6d4fe2ab006ec378a5a8bfcf32b6ecbc32b8a",
-    "archive_root": "aurora-platform-23f6d4fe2ab006ec378a5a8bfcf32b6ecbc32b8a",
-    "sha256": "e7e4d98415d515094a7db5228443462dfc23e0177ef4cdc7aa75f68b0c1b49b1"
+    "source_url": "https://codeload.github.com/aurora-silicon/aurora-platform/tar.gz/a4a7b2d39fffda65ee1e9b8079742ef5a44420ec",
+    "archive_root": "aurora-platform-a4a7b2d39fffda65ee1e9b8079742ef5a44420ec",
+    "sha256": "82b420e2a5d816c45b6b8f466dccc6cf898f1fbf59245749b74b11d5646e6764"
   },
   "aurora-cec": {
     "repository": "https://github.com/aurora-silicon/aurora-platform",
