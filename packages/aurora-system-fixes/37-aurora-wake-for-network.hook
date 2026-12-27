@@ -1,0 +1,14 @@
+# Apply the wake-for-network policy right after an install or upgrade, not
+# at the next boot or power event. Skipped in a chroot (image builds) and
+# without a running udevd.
+[Trigger]
+Type = Path
+Operation = Install
+Operation = Upgrade
+Target = usr/lib/aurora/aurora-wake-for-network
+Target = usr/lib/udev/rules.d/63-aurora-wake-for-network.rules
+
+[Action]
+Description = Applying the wake-for-network policy...
+When = PostTransaction
+Exec = /bin/sh -c 'systemd-detect-virt -q --chroot && exit 0; [ -S /run/udev/control ] || exit 0; /usr/lib/aurora/aurora-wake-for-network >/dev/null 2>&1 || :'
