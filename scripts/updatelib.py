@@ -187,6 +187,21 @@ def gh_api(route, *fields, method=None, paginate=False):
     return json.loads(output) if output.strip() else None
 
 
+def releases(repository, per_page=20, max_pages=100):
+    """The repository's releases, newest first, one small page at a time.
+
+    A page of 100 releases carries every release's assets; with a few hundred
+    releases GitHub answers it with HTTP 504 ("couldn't respond in time") or a
+    reset HTTP/2 stream, so pages stay small and each goes through gh()'s
+    retries. Callers stop iterating once they have what they need.
+    """
+    for page in range(1, max_pages + 1):
+        batch = gh_api(f'repos/{repository}/releases?per_page={per_page}&page={page}') or []
+        yield from batch
+        if len(batch) < per_page:
+            return
+
+
 def repository_slug(url):
     match = re.fullmatch(r'https://github\.com/([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+?)(?:\.git)?/?', url)
     if not match:
