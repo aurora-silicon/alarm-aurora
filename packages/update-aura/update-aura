@@ -89,7 +89,8 @@ trap cleanup EXIT
 
 # Preflight before mounting the ESP. The apply pass checks again under the lock.
 if [[ $mode != --commit && $mode != --guard && $mode != --retry ]]; then
-    python3 "$AURORA_BOOTCHAIN" --check || exit 1
+    # Preserve a signal status so the package hook can leave the update due.
+    python3 "$AURORA_BOOTCHAIN" --check || exit "$?"
 fi
 if [[ -z $TARGET ]]; then
     if [[ -f /usr/share/aurora-vendor-firmware/functions.sh ]]; then
