@@ -219,6 +219,17 @@ class PlasmaSetupRecipeTests(unittest.TestCase):
         for patch in patches:
             self.assertTrue((ROOT/'packages/plasma-setup'/patch).is_file(), patch)
 
+    def test_keyboard_rows_activate_on_return_and_keypad_enter(self):
+        name = '0002-keyboard-activate-on-return.patch'
+        self.assertIn(name, self.recipe('printf "%s\n" "${source[@]}"'))
+        self.assertIn(name, '\n'.join(self.recipe('declare -f prepare')))
+        patch = (ROOT / 'packages/plasma-setup' / name).read_text()
+        self.assertIn('modules/keyboard/contents/ui/main.qml', patch)
+        self.assertIn('component LayoutDelegate: ItemDelegate', patch)
+        self.assertIn('event.key === Qt.Key_Return || event.key === Qt.Key_Enter', patch)
+        self.assertIn('if (!event.isAutoRepeat)', patch)
+        self.assertIn('delegate.click()', patch)
+
     def test_setup_user_files_stay_non_executable(self):
         # A recursive mode of 0750 made the setup user's autostart entry
         # executable, and systemd's autostart generator warns about that.

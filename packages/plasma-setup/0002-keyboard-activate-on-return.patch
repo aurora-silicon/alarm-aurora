@@ -1,0 +1,24 @@
+Subject: [PATCH] keyboard: activate the highlighted layout or variant on Return
+
+The arrow keys move the highlight. Pressing Return or keypad Enter
+should apply that choice, just like clicking the row. Ignore repeat
+events so holding a key does not repeat the system update.
+
+--- a/modules/keyboard/contents/ui/main.qml
++++ b/modules/keyboard/contents/ui/main.qml
+@@ -260,6 +260,15 @@ component LayoutDelegate: ItemDelegate {
+         required property string variantName
+         required property int index
+
++        Keys.onPressed: event => {
++            if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) {
++                event.accepted = true;
++                if (!event.isAutoRepeat) {
++                    delegate.click();
++                }
++            }
++        }
++
+         onClicked: {
+             ListView.view.currentIndex = index;
+             KeyboardUtil.layoutName = shortName;

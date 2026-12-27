@@ -4,7 +4,7 @@
 pkgname=plasma-setup
 pkgver=6.8.4
 _dirver=$(echo $pkgver | cut -d. -f1-3)
-pkgrel=1
+pkgrel=2
 pkgdesc='First-run setup wizard for KDE Plasma that creates the initial user account'
 arch=(aarch64)
 url='https://invent.kde.org/plasma/plasma-setup'
@@ -44,14 +44,17 @@ backup=(etc/xdg/plasmasetuprc)
 # FCAB0BE4409158D0DA74C07B9F027EB21F7D0A18 and verified against upstream
 # plasma-setup-6.8.4.tar.xz.sha256; the digest pins those bytes.
 source=(https://download.kde.org/stable/plasma/$_dirver/$pkgname-$pkgver.tar.xz
-        0001-tmpfiles-keep-the-setup-user-s-files-non-executable.patch)
+        0001-tmpfiles-keep-the-setup-user-s-files-non-executable.patch
+        0002-keyboard-activate-on-return.patch)
 sha256sums=('5184f6f0e7f813832b317801847eff98b7ea1cdcd70654263bd0869a331fda96'
-            '226e8b0506beef413abf5d8847adad44123793e097dbc6d0a1c2685c13158ea8')
+            '226e8b0506beef413abf5d8847adad44123793e097dbc6d0a1c2685c13158ea8'
+            '5202c842f4b7cd0ca97907422ae22ae6b3555da44a8dd1b2beeaac3357d5b276')
 
 prepare() {
   # The setup user's autostart entry must not be executable: systemd's
   # autostart generator warns about it on every boot until setup completes.
   patch -d $pkgname-$pkgver -p1 < 0001-tmpfiles-keep-the-setup-user-s-files-non-executable.patch
+  patch -d $pkgname-$pkgver -p1 < 0002-keyboard-activate-on-return.patch
 }
 
 build() {
