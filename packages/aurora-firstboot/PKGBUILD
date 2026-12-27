@@ -1,7 +1,7 @@
 pkgbase=aurora-firstboot
 pkgname=(aurora-firstboot aurora-power-budget aurora-gamemode aurora-secboot aurora-attestation-client aurora-attestation-verifier)
 pkgver=0.1.13
-pkgrel=28
+pkgrel=29
 pkgdesc='Aurora per-install root encryption and Linux owner setup'
 arch=('any')
 license=('MIT')
@@ -29,6 +29,43 @@ EOF
 # screen, and the panel is then not switched here and back again. Every write
 # is a display commit, so a notch that is hidden already is left alone.
 ExecStartPre=-+/bin/sh -c 'if [ "$(cat /var/lib/aurora/control/notch 2>/dev/null)" = shown ]; then exit 0; fi; for f in /sys/class/drm/card*-eDP-*/notch; do if [ "$(cat "$f" 2>/dev/null)" = shown ]; then echo hidden > "$f"; fi; done'
+EOF
+  # From aurora-platform#187; drop this once the pinned commit contains it.
+  install -Dm644 /dev/stdin "$pkgdir/usr/lib/aurora/zram-8gb.conf" <<'EOF'
+# Compressed swap for Macs with 8 GB of memory: aurora-zram-8gb.service puts
+# this in place of the distribution's zram-generator.conf before zram0 is set up.
+#
+# At the usual size, all of RAM, swap is full while memory could hold more
+# compressed pages, and systemd-oomd ends the browser. For the same browser tabs
+# zstd needs about half the memory of the kernel's default (lzo-rle), which
+# leaves room for a device larger than RAM.
+[zram0]
+zram-size = ram * 1.5
+compression-algorithm = zstd
+EOF
+  install -Dm644 /dev/stdin "$pkgdir/usr/lib/systemd/system/aurora-zram-8gb.service" <<'EOF'
+[Unit]
+Description=Size compressed swap for 8 GB of memory
+Documentation=man:zram-generator.conf(5)
+DefaultDependencies=no
+Before=systemd-zram-setup@zram0.service
+# 8 GB Macs report 7.3 to 7.9 GiB. Larger ones keep the distribution's size.
+ConditionMemory=<=9G
+# zram-generator reads /run before the others, and the owner's file must win.
+ConditionPathExists=!/run/systemd/zram-generator.conf
+ConditionPathExists=!/etc/systemd/zram-generator.conf
+ConditionPathExists=!/usr/local/lib/systemd/zram-generator.conf
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+# systemd-zram-setup@.service reads the configuration again when it starts.
+ExecStart=/usr/bin/install -Dm644 /usr/lib/aurora/zram-8gb.conf /run/systemd/zram-generator.conf
+EOF
+  install -Dm644 /dev/stdin "$pkgdir/usr/lib/systemd/system/systemd-zram-setup@zram0.service.d/50-aurora-zram-8gb.conf" <<'EOF'
+# Only where the distribution or the owner has turned zram0 on.
+[Unit]
+Wants=aurora-zram-8gb.service
 EOF
 }
 package_aurora-power-budget() {
