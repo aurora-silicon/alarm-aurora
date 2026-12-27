@@ -65,7 +65,9 @@ omarchy-aurora's `limine-cmdline`): `root=UUID=` and the subvolume from fstab's 
 then `GRUB_CMDLINE_LINUX` and `GRUB_CMDLINE_LINUX_DEFAULT` after `/etc/default/grub` and every
 `/etc/default/grub.d/*.cfg` (aurora-boot's console and MTE drop-ins, aurora-userpages' `user4k=on`), without
 repeats. `GRUB_TIMEOUT` becomes Limine's `timeout`, and `GRUB_TIMEOUT_STYLE=hidden` becomes `quiet: yes`
-(the menu shows on a key press during the timeout). If the root filesystem cannot be told, the menu is left
+(the menu shows on a key press during the timeout). `term_font_scale: 2x2` is set globally so HiDPI Retina
+panels below Limine's 2560x1440 auto-scaling threshold (such as MacBook Neo's 2408x1506 display) do not fall
+back to 1x1 text. If the root filesystem cannot be told, the menu is left
 as it was.
 
 ## The move
