@@ -17,7 +17,7 @@ import unittest
 SCRIPT = Path(__file__).resolve().parents[1] / "packages/aurora-boot/aurora-initrd-check"
 
 
-def _make_cpio_newc(entries: list[tuple[str, bytes]]) -> bytes:
+def _make_cpio_newc(entries: list[tuple[str, bytes]], modes: dict[str, int] | None = None) -> bytes:
     out = bytearray()
     ino = 1
     for name, data in entries:
@@ -25,7 +25,7 @@ def _make_cpio_newc(entries: list[tuple[str, bytes]]) -> bytes:
         hdr = (
             b"070701"
             + f"{ino:08x}".encode()
-            + f"{0o100644:08x}".encode()
+            + f"{(modes or {}).get(name, 0o100644):08x}".encode()
             + b"00000000" * 2
             + f"{1:08x}".encode()
             + b"00000000"
@@ -54,6 +54,21 @@ def _make_cpio_newc(entries: list[tuple[str, bytes]]) -> bytes:
     while len(out) % 4:
         out.append(0)
     return bytes(out)
+
+
+def aurora_archive(kver: str) -> bytes:
+    helper = "usr/lib/aurora/aurora-initrd-root"
+    link = "usr/lib/systemd/system/initrd.target.wants/aurora-initrd-root.service"
+    return _make_cpio_newc([
+        ("etc/aurora/image-layout", b"layout"),
+        (helper, b"helper"),
+        ("usr/lib/aurora/vendor/omarchy-mac-encrypt", b"library"),
+        ("usr/lib/systemd/system/aurora-initrd-root.service", b"unit"),
+        ("usr/lib/systemd/system/sysroot.mount.d/aurora-root.conf", b"mount"),
+        ("usr/lib/systemd/system/dev-mapper-root.device.d/aurora-root.conf", b"mapper"),
+        (link, b"../aurora-initrd-root.service"),
+        (f"usr/lib/modules/{kver}/kernel/nvme-apple.ko", b"nvme"),
+    ], {helper: 0o100755, link: 0o120777})
 
 
 def _make_uki(sections: dict[str, bytes]) -> bytes:

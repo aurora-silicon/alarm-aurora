@@ -1,10 +1,12 @@
 """aurora-limine-update's previous kernel: the replaced kernel that this boot runs stays on the ESP with
 its modules, as a menu entry after the new one, and never keeps the new kernel from being written."""
+import gzip
 import os
 import shutil
 import unittest
 
 import test_limine_boot as lb
+from test_aurora_initrd_check import aurora_archive
 from test_limine_boot import BOOT, PKGBUILD, UUID, run, write
 
 OLD, NEW, NEWER = '7.3.0-1-90-ARCH', '7.4.0-1-3-ARCH', '7.4.1-1-1-ARCH'
@@ -281,11 +283,17 @@ class PreviousKernelTests(lb.Fixture):
         result = self.update(check=False)
         self.assertNotEqual(result.returncode, 0)
         self.assertIn(f'keeps starting {OLD}, and its modules are back', result.stdout)
+        self.assertIn('sudo /usr/lib/aurora/aurora-limine-update', result.stdout)
         self.assertEqual(self.conf.read_text(), menu)
         self.assertEqual((self.dir / 'linux-aurora/Image').read_text(), f'IMAGE {OLD}')
         self.assertEqual((self.modules / OLD / 'kernel/wifi.ko').read_text(), f'KO {OLD}')
         self.assertFalse((self.modules / OLD / 'pkgbase').exists())
         self.assertFalse(self.kept.exists())
+        # mkinitcpio has already restored the modules when hook 99 runs.
+        again = self.update(check=False)
+        self.assertNotEqual(again.returncode, 0)
+        self.assertNotIn('its modules are gone', again.stdout)
+        self.assertTrue((self.modules / OLD / 'kernel/wifi.ko').is_file())
         # Once there is room, the new kernel follows, and the old modules go when it runs.
         write(self.bin / 'df', f'#!/bin/sh\necho Avail\necho {500 * 1024 * 1024}\n', 0o755)
         self.update()
@@ -293,6 +301,32 @@ class PreviousKernelTests(lb.Fixture):
         self.boot(NEW)
         self.update()
         self.assertFalse((self.modules / OLD).exists())
+
+    def test_retry_after_unpack_keeps_the_running_kernels_only_modules(self):
+        self.update()
+        self.update('--keep-modules')
+        self.remove(OLD)
+        self.install(NEW)
+        # pacman stopped before the first Limine post hook, then the user
+        # installs the same package again. OLD no longer has a pkgbase.
+        self.update('--keep-modules')
+        self.update()
+        self.assertEqual(self.titles()[1:], [f'/Aurora Linux (previous kernel {OLD})'])
+        self.assertEqual((self.modules / OLD / 'kernel/wifi.ko').read_text(), f'KO {OLD}')
+        self.assertFalse(self.kept.exists())
+
+    def test_retry_without_esp_room_restores_modules_for_the_default(self):
+        self.update()
+        self.update('--keep-modules')
+        self.remove(OLD)
+        self.install(NEW)
+        self.update('--keep-modules')
+        write(self.bin / 'df', '#!/bin/sh\necho Avail\necho 4096\n', 0o755)
+        self.assertNotEqual(self.update(check=False).returncode, 0)
+        self.assertEqual((self.dir / 'linux-aurora/Image').read_text(), f'IMAGE {OLD}')
+        self.assertTrue((self.modules / OLD / 'kernel/wifi.ko').is_file())
+        self.assertFalse((self.modules / OLD / 'pkgbase').exists())
+        self.assertFalse(self.kept.exists())
 
     def test_a_run_during_the_transaction_leaves_the_modules_for_the_last_one(self):
         self.update()
@@ -307,6 +341,81 @@ class PreviousKernelTests(lb.Fixture):
         self.update()
         self.assertEqual(self.titles()[1], f'/Aurora Linux (previous kernel {OLD})')
         self.assertFalse(self.kept.exists())
+
+    def test_partial_rebuild_and_retry_preserve_the_running_kernel(self):
+        self.update()
+        before = {p: p.read_bytes() for p in self.esp.rglob('*') if p.is_file()}
+        self.update('--keep-modules')
+        self.remove(OLD)
+        self.install(NEW)
+        write(self.root / 'etc/aurora/image-layout', 'test\n')
+        self.env['AURORA_INITRD_CHECK'] = str(BOOT / 'aurora-initrd-check')
+        image = self.root / 'boot/initramfs-linux-aurora.img'
+        kernel = self.root / 'boot/vmlinuz-linux-aurora'
+        module = write(self.modules / NEW / 'kernel/nvme-apple.ko', b'nvme')
+        write(self.modules / NEW / 'modules.builtin',
+              'apple-mailbox.ko\ndockchannel-hid.ko\nspi-hid-apple.ko\nhid-apple.ko\n')
+        archive = aurora_archive(NEW)
+        good = gzip.compress(archive)
+
+        def rejected(reason):
+            result = self.update(check=False)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn(reason, result.stderr)
+            self.assertEqual({p: p.read_bytes() for p in self.esp.rglob('*') if p.is_file()}, before)
+            self.assertEqual((self.modules / OLD / 'kernel/wifi.ko').read_text(), f'KO {OLD}')
+            self.assertTrue((self.modules / OLD / '.aurora-previous').is_file())
+            self.assertTrue((self.kept / OLD / 'modules.dep').is_file())
+
+        # A non-empty file from a failed compression used to replace the working one.
+        write(image, good[:-8])
+        rejected('could not read initrd')
+        write(image, archive[:-16])
+        rejected('missing trailer')
+        write(image, aurora_archive(OLD))
+        rejected('missing nvme-apple')
+        write(image, archive.replace(b'aurora-initrd-root.service', b'broken-initrd-root.service'))
+        rejected('missing or invalid')
+        write(image, good)
+        write(kernel, 'short')
+        rejected('incomplete or mismatched')
+        write(kernel, f'IMAGE {NEW}')
+        module.unlink()
+        rejected('missing installed module nvme-apple')
+        write(module, b'nvme')
+        image.unlink()
+        rejected('incomplete or mismatched')
+        write(image, b'')
+        rejected('initrd missing or empty')
+        write(image, good)
+        # An intact default must not hide an incomplete second kernel.
+        other = self.modules / NEWER
+        write(other / 'pkgbase', 'linux-aurora-trial\n')
+        write(other / 'vmlinuz', 'TRIAL')
+        rejected('incomplete or mismatched boot files for linux-aurora-trial')
+        shutil.rmtree(other)
+        self.update('--keep-modules')
+        self.update()
+        self.assertIn(f'/Aurora Linux (previous kernel {OLD})', self.titles())
+        self.assertEqual((self.previous / 'Image').read_text(), f'IMAGE {OLD}')
+        self.assertEqual((self.previous / 'initramfs.img').read_text(), f'INITRD {OLD}')
+        self.assertEqual((self.dir / 'linux-aurora/Image').read_text(), f'IMAGE {NEW}')
+        self.assertEqual((self.dir / 'linux-aurora/initramfs.img').read_bytes(), good)
+        self.assertFalse(self.kept.exists())
+
+    def test_partial_rebuild_does_not_replace_a_working_uki(self):
+        self.ctxr('apple,j704', 'apple,t8142', 'apple,arm-platform')
+        write(self.root / 'proc/device-tree/chosen/aurora,ctxr-exec-window', b'\1')
+        self.update()
+        uki = self.dir / 'linux-aurora/linux.efi'
+        before = uki.read_bytes()
+        write(self.root / 'etc/aurora/image-layout', 'test\n')
+        self.env['AURORA_INITRD_CHECK'] = str(BOOT / 'aurora-initrd-check')
+        write(self.root / 'boot/initramfs-linux-aurora.img', gzip.compress(aurora_archive(OLD))[:-8])
+        result = self.update(check=False)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('could not read initrd', result.stderr)
+        self.assertEqual(uki.read_bytes(), before)
 
     def test_a_first_write_that_fails_gives_the_running_kernel_its_modules_back(self):
         self.update()

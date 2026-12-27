@@ -85,6 +85,11 @@ generation_of() {
 # Before the transaction: hard-link the running kernel's modules aside, if the ESP copy is that kernel.
 keep_modules() {
   local from=$modules/$running k f
+  # Retry after pacman removed the old package but before a post hook
+  # put the modules back. The saved tree can be the only remaining copy.
+  if [[ ! -f $from/pkgbase && -f $kept_modules/$running/modules.dep ]]; then
+    return 0
+  fi
   rm -rf "$kept_modules"
   [[ -f $from/pkgbase && -f $from/modules.dep ]] || return 0
   k=$(<"$from/pkgbase"); [[ $k =~ ^[A-Za-z0-9._+-]+$ && $(release_of "$dir/$k") == "$running" ]] || return 0
@@ -140,15 +145,21 @@ done
 
 # When this run fails before it wrote that package's new kernel, the ESP still starts the running one, and pacman has
 # removed its modules: it would come up without most drivers. Put back the ones set aside before the transaction.
-# WRITING is set once the new files are known good. A run before that, while mkinitcpio still works, decides nothing.
+# WRITING is set once the new files are known good. An invalid pair also needs the modules back,
+# but leaves the saved copy available for a later complete mkinitcpio run.
 # DECIDED is set when nothing needs the modules set aside any more.
 declare -A written=() built=()
-writing='' decided=''
+writing='' decided='' invalid_pair=''
 restore_modules() {
-  [[ -n $writing && -n $started && -z ${written[$started]:-} ]] || return 0
+  [[ -n $writing || ( -n $invalid_pair && ! -e $keep_off ) ]] || return 0
+  [[ -n $started && -z ${written[$started]:-} ]] || return 0
   [[ -f $kept_modules/$running/modules.dep && ! -f $modules/$running/pkgbase && ! -e $modules_cleanup ]] || return 0
   if install -d "$modules/$running" && cp -aln "$kept_modules/$running/." "$modules/$running/" &&
      touch "$modules/$running/.aurora-previous"; then
+    if [[ -n $invalid_pair ]]; then
+      log "restored the modules of $running. Repair the boot files before restarting"
+      return 0
+    fi
     log "the new kernel is not on the ESP: this Mac keeps starting $running, and its modules are back"
     log "make room on $ESP, then run: sudo /usr/lib/aurora/aurora-limine-update"
     decided=1
@@ -159,7 +170,8 @@ restore_modules() {
 labels=''
 finish() {
   (( $1 == 0 )) || restore_modules
-  if [[ -n $decided || ( -e $modules/$running/.aurora-previous && -e $modules/$running/modules.dep ) ]]; then
+  # A later retry can still offer this boot as the previous entry.
+  if [[ -z $invalid_pair ]] && [[ -n $decided || ( -e $modules/$running/.aurora-previous && -e $modules/$running/modules.dep ) ]]; then
     rm -rf "$kept_modules"
   fi
   [[ -z $labels ]] || rm -rf "$labels"
@@ -231,7 +243,7 @@ for f in "$modules"/*/pkgbase; do
   [[ -f $f ]] || continue
   pkgbase=$(<"$f"); [[ $pkgbase =~ ^[A-Za-z0-9._+-]+$ ]] || continue
   if [[ -f ${f%/*}/vmlinuz || -f $boot/vmlinuz-$pkgbase || -f $boot/initramfs-$pkgbase.img ]]; then
-    installed[${pkgbase,,}]=1
+    installed[${pkgbase,,}]=$pkgbase
   fi
   [[ -f $boot/vmlinuz-$pkgbase && -f $boot/initramfs-$pkgbase.img ]] || continue
   [[ " ${kernels[*]-} " == *" $pkgbase "* ]] || kernels+=("$pkgbase")
@@ -243,6 +255,21 @@ for f in "$modules"/*/pkgbase; do
 done
 # linux-aurora first, then the others by name.
 IFS=$'\n' read -r -d '' -a kernels < <(printf '%s\n' "${kernels[@]-}" | awk 'NF' | sort | awk '$0 == "linux-aurora" { print; next } { rest = rest $0 "\n" } END { printf "%s", rest }') || true
+# Both mkinitcpio and pacman's final hook run this updater. A failed earlier hook
+# does not stop pacman. Check before building a UKI or changing any ESP file.
+if [[ -f ${AURORA_IMAGE_LAYOUT:-/etc/aurora/image-layout} ]]; then
+  checker=${AURORA_INITRD_CHECK:-/usr/libexec/aurora/aurora-initrd-check}
+  for k in "${installed[@]}"; do
+    [[ $k == linux-aurora* ]] || continue
+    # A missing file excludes this kernel from the menu. Do not publish a subset.
+    if [[ -z ${matched[$k]:-} ]] ||
+       ! "$checker" "${release[$k]}" "$boot/vmlinuz-$k" "$boot/initramfs-$k.img" \
+         --modules-dir "$modules/${release[$k]}" --limine-source; then
+      invalid_pair=1
+      fail "incomplete or mismatched boot files for $k. Keeping the ESP unchanged. Do not restart until fixed"
+    fi
+  done
+fi
 (( ${#kernels[@]} )) || fail "no kernel with /boot/vmlinuz-* and /boot/initramfs-*.img; $conf is unchanged"
 
 uki=0
@@ -376,7 +403,10 @@ else
     if [[ -e $modules_cleanup ]]; then
       log "not keeping $running: kernel-modules-hook removes its modules at the next boot"
     elif [[ ! -f $kept_modules/$running/modules.dep ]]; then
-      log "not keeping $running: its modules are gone"
+      # A preceding mkinitcpio post hook may already have put them back.
+      if [[ ! -f $modules/$running/.aurora-previous || ! -f $modules/$running/modules.dep ]]; then
+        log "not keeping $running: its modules are gone"
+      fi
     elif ! trees_suit "$kept_modules/$running"; then
       log "not keeping $running: it needs older device trees than ${release[$k]}, which Stage 2 no longer has"
     else replaced=$k; fi

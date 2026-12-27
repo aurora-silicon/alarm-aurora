@@ -165,6 +165,7 @@ class Fixture(unittest.TestCase):
               '        n, f = v.split("=", 1); out.append(f"|{n}@{vma[n]}|".encode() + open(f, "rb").read())\n'
               'open(a[-1], "wb").write(b"".join(out))\n', 0o755)
         self.env = dict(os.environ, PATH=f'{self.bin}:{os.environ["PATH"]}', ESP=str(self.esp),
+                        AURORA_IMAGE_LAYOUT=str(r / 'etc/aurora/image-layout'),
                         AURORA_LIMINE_LIB=str(BOOT), AURORA_LIMINE_CMDLINE=str(BOOT / 'aurora-limine-cmdline'),
                         AURORA_LIMINE_GRUB_DEFAULT=str(self.grub), AURORA_LIMINE_GRUB_CFG=str(self.grub),
                         AURORA_LIMINE_GRUB_DROPINS=str(dropins), AURORA_LIMINE_FSTAB=str(self.fstab),
