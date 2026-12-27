@@ -914,8 +914,10 @@ def find_provision_helper() -> str | None:
     return shutil.which("speakerguardd-provision")
 
 
-def mask_units(units: tuple[str, ...], *, root: Path | None = None) -> None:
-    """Stop (if running), disable, and mask units cleanly."""
+def mask_units(
+    units: tuple[str, ...], *, root: Path | None = None, defer: bool = False,
+) -> None:
+    """Mask units on disk. Stop them only when switching the live stack."""
     if root is not None:
         etc_systemd = root / "etc/systemd/system"
         etc_systemd.mkdir(parents=True, exist_ok=True)
@@ -928,7 +930,7 @@ def mask_units(units: tuple[str, ...], *, root: Path | None = None) -> None:
 
     if not shutil.which("systemctl"):
         return
-    live = systemd_running()
+    live = not defer and systemd_running()
     for u in units:
         if live:
             run_cmd(["systemctl", "stop", u])
@@ -943,6 +945,7 @@ def unmask_and_preset_units(
     preset_units: tuple[str, ...],
     *,
     root: Path | None = None,
+    defer: bool = False,
 ) -> None:
     if root is not None:
         etc_systemd = root / "etc/systemd/system"
@@ -954,7 +957,7 @@ def unmask_and_preset_units(
 
     if not shutil.which("systemctl"):
         return
-    live = systemd_running()
+    live = not defer and systemd_running()
     base = ["systemctl"] if live else ["systemctl", "--no-reload"]
     for u in units:
         run_cmd(base + ["unmask", u])
@@ -1184,7 +1187,10 @@ def cmd_select(args: argparse.Namespace) -> int:
                 return 1
             session_stopped = True
         try:
-            mask_units(SGV2_SYSTEM_UNITS + ("aurora-speaker-upgrade.service",), root=root)
+            mask_units(
+                SGV2_SYSTEM_UNITS + ("aurora-speaker-upgrade.service",),
+                root=root, defer=args.no_switch,
+            )
             if not args.no_switch and root is None:
                 if not switch_kernel_interlock("speakersafetyd"):
                     _rollback_speakersafetyd_selection(
@@ -1196,7 +1202,9 @@ def cmd_select(args: argparse.Namespace) -> int:
                     return 1
             write_selection(stack, config_path)
             install_speakersafetyd_dropin(root=root)
-            unmask_and_preset_units(("speakersafetyd.service",), (), root=root)
+            unmask_and_preset_units(("speakersafetyd.service",), (), root=root, defer=args.no_switch)
+            if args.no_switch and root is None and shutil.which("systemctl"):
+                run_cmd(["systemctl", "--no-reload", "enable", "speakersafetyd.service"])
             if not args.no_switch and root is None:
                 if helper and systemd_running():
                     run_cmd(
@@ -1234,11 +1242,11 @@ def cmd_select(args: argparse.Namespace) -> int:
     remove_speakersafetyd_dropin(root=root)
     disable_legacy_dsp(root=root)
     write_selection(stack, config_path)
-    mask_units(LEGACY_UNITS, root=root)
+    mask_units(LEGACY_UNITS, root=root, defer=args.no_switch)
     unmask_and_preset_units(
         SGV2_SYSTEM_UNITS + ("aurora-speaker-upgrade.service",),
         SGV2_PRESET_UNITS,
-        root=root,
+        root=root, defer=args.no_switch,
     )
     if not args.no_switch and root is None:
         if systemd_running() and shutil.which("systemctl"):

@@ -1,0 +1,146 @@
+#!/bin/bash
+# Make this Mac's own keys: the BrlAPI key (brltty) and the default TLS pair
+# (ssl-cert). Their packages write them once, when they are installed, which
+# for the packages of an image is while the image is built.
+#
+# aurora-install-keys.service runs this once, before brltty and every other
+# service. A missing key is made if its package is installed. An existing key
+# is made again only if it was written during the image build:
+#   - in the day before the image was sealed. /usr/lib/aurora/image-format is
+#     written last, on the same clock as the keys, so this Mac's clock does
+#     not matter.
+#   - for the TLS pair also: key and certificate were written together, the
+#     certificate starts on that day, signs itself and belongs to the key.
+# Any other key is the owner's and stays. New files are complete before they
+# take the place of the old ones; an interrupted run is finished at the next
+# boot. Nothing is restarted.
+set -u
+export PATH=${AURORA_KEYS_PATH:-/usr/sbin:/usr/bin}
+umask 077
+root=${AURORA_KEYS_ROOT:-}
+state=$root/var/lib/aurora/install-keys-done
+seal=$root/usr/lib/aurora/image-format
+brlapi=$root/etc/brlapi.key
+key=$root/etc/ssl/private/ssl-cert-snakeoil.key
+certs=$root/etc/ssl/certs
+cert=$certs/ssl-cert-snakeoil.pem
+stage=$root/etc/ssl/private/.aurora-new
+
+present() { [[ -e $1 || -L $1 ]]; }
+regular() { [[ -f $1 && ! -L $1 ]]; }
+mtime() { stat -c %Y -- "$1"; }
+relabel() { if command -v restorecon >/dev/null; then restorecon -- "$@" || true; fi; }
+
+[[ ! -e $state ]] || exit 0
+# Not installed from an Aurora image: there is no build time to compare with.
+[[ -f $seal ]] || exit 0
+sealed=$(mtime "$seal") || exit 1
+during_build() { (( $1 <= sealed && $1 >= sealed - 86400 )); }
+
+make_brlapi() {
+  local new=$root/etc/.brlapi.key.aurora-new
+  rm -f -- "$new"
+  if present "$brlapi"; then
+    if ! regular "$brlapi" || ! during_build "$(mtime "$brlapi")"; then
+      echo "$brlapi: kept"
+      return 0
+    fi
+  # vstp is in the package that makes the key: brltty, or brlapi on Fedora.
+  elif ! command -v vstp >/dev/null; then
+    return 0
+  fi
+  mcookie > "$new" && [[ -s $new ]] || { rm -f -- "$new"; return 1; }
+  if present "$brlapi"; then
+    chown --reference="$brlapi" -- "$new" && chmod --reference="$brlapi" -- "$new" || return 1
+  else
+    # Debian's and Ubuntu's brltty have no brlapi group and leave it to root.
+    if getent group brlapi >/dev/null; then chgrp brlapi -- "$new" || return 1; fi
+    chmod 0640 -- "$new" || return 1
+  fi
+  sync -- "$new" && mv -fT -- "$new" "$brlapi" || return 1
+  relabel "$brlapi"
+  echo "$brlapi: made for this Mac"
+}
+
+# The certificate in $2 signs itself and belongs to the key in $1.
+is_pair() {
+  local public
+  public=$(openssl pkey -in "$1" -pubout 2>/dev/null </dev/null) && [[ -n $public ]] &&
+    [[ $public == "$(openssl x509 -in "$2" -noout -pubkey 2>/dev/null)" ]] &&
+    openssl verify -no_check_time -CAfile "$2" "$2" >/dev/null 2>&1
+}
+
+cert_during_build() {
+  local start
+  regular "$cert" && during_build "$(mtime "$cert")" &&
+    start=$(openssl x509 -in "$cert" -noout -startdate 2>/dev/null) &&
+    start=$(date -d "${start#*=}" +%s) && during_build "$start"
+}
+
+pair_during_build() {
+  local apart
+  regular "$key" && during_build "$(mtime "$key")" && cert_during_build || return 1
+  apart=$(( $(mtime "$key") - $(mtime "$cert") ))
+  (( apart >= -10 && apart <= 10 )) && is_pair "$key" "$cert"
+}
+
+# Put a complete new pair in place. Safe to repeat from any point.
+place_tls() {
+  local hash number=0
+  if [[ -f $stage/certs/${cert##*/} ]]; then
+    mv -fT -- "$stage/certs/${cert##*/}" "$cert" || return 1
+  fi
+  if [[ -f $stage/private/${key##*/} ]]; then
+    mv -fT -- "$stage/private/${key##*/}" "$key" || return 1
+  fi
+  # OpenSSL finds a certificate by a link named after its subject's hash.
+  hash=$(openssl x509 -in "$cert" -noout -hash) || return 1
+  find "$certs" -maxdepth 1 -lname "${cert##*/}" -delete || return 1
+  while present "$certs/$hash.$number"; do number=$(( number + 1 )); done
+  ln -s -- "${cert##*/}" "$certs/$hash.$number" || return 1
+  sync -- "$certs" "${key%/*}" && rm -rf -- "$stage" || return 1
+  echo "$key: made for this Mac"
+}
+
+make_tls() {
+  if [[ -e $stage/ready ]]; then place_tls; return; fi
+  rm -rf -- "$stage"
+  if present "$key"; then
+    if ! pair_during_build; then echo "$key: kept"; return 0; fi
+  elif present "$cert" && ! cert_during_build; then
+    echo "$cert: kept without its key"
+    return 0
+  fi
+  if ! command -v make-ssl-cert >/dev/null; then
+    ! present "$key" || echo "$key: kept, ssl-cert is not installed"
+    return 0
+  fi
+  mkdir -p -- "$stage/private" "$stage/certs" || return 1
+  # make-ssl-cert writes straight to the final names. In a mount namespace of
+  # its own those are the staging directories. The key's directory goes last:
+  # it hides the staging directories.
+  # shellcheck disable=SC2016
+  if ! DEBIAN_FRONTEND=noninteractive TMPDIR=/run unshare --mount sh -c '
+      mount --bind "$1/certs" /etc/ssl/certs && mount --bind "$1/private" /etc/ssl/private &&
+        exec make-ssl-cert generate-default-snakeoil --force-overwrite' sh "$stage" >/dev/null </dev/null ||
+    ! is_pair "$stage/private/${key##*/}" "$stage/certs/${cert##*/}"; then
+    rm -rf -- "$stage"
+    return 1
+  fi
+  if present "$key"; then
+    chown --reference="$key" -- "$stage/private/${key##*/}" &&
+      chmod --reference="$key" -- "$stage/private/${key##*/}" || return 1
+  fi
+  sync -- "$stage/private/${key##*/}" "$stage/certs/${cert##*/}" "$stage/private" "$stage/certs" &&
+    : > "$stage/ready" && sync -- "$stage/ready" "$stage" || return 1
+  place_tls
+}
+
+status=0
+make_brlapi || { echo "$brlapi: could not be made, unchanged until the next boot" >&2; status=1; }
+make_tls || { echo "$key: could not be made, trying again at the next boot" >&2; status=1; }
+if (( status == 0 )); then
+  sync -- "$root/etc" && (umask 022; mkdir -p -- "${state%/*}") && : > "$state" && sync -- "$state" "${state%/*}" || status=1
+  relabel "$state"
+fi
+exit "$status"

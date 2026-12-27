@@ -9,7 +9,7 @@
 pkgname=gnome-shell-aurora
 _tag=51.2
 pkgver=51.2.aurora1
-pkgrel=2
+pkgrel=3
 epoch=1
 pkgdesc="Next generation desktop shell, keeping built-in panels at the system brightness level"
 url="https://gitlab.gnome.org/GNOME/gnome-shell"
@@ -98,7 +98,7 @@ b2sums=('8bf4e0a85fd5257ec3b71c59c1ea50e46023cb2bda93bb5ef684de0958e0ad54769999c
         '3f036a17a1b1003213bdbca531dd886375de01ec393733ee947db7ca42f3694d92db1237f3f4374f71d53b60c539267d50c0dd312a34027c0dfd7233ee0eafef'
         '8d3b804254c950aef3c40e79fbbaf555a855c36483abb56abf5fbc923e6809b3bc3a48828b5946c74684bc3e54c2b60b1567391fc6eb078acd4bf9508dc775ac'
         '5f6eaf3a040fbc2d8937dfc3e6fc9ba356f69947a024ecb8b288955e2d3ab23867801f3291b5cc1212a5e6a79170688cf40233b86e67813c69d01fd4a624cedc'
-        'db6d4ea4e1a474985d30d36728dd8a7e999f58907269bba0a8beff3d737699f0880f5f97368de45bef59960461c1e9ac785e8850fdf01b7de4d3cd4cbddaffd1'
+        '8eadd094a23389f1867ccd3859d20ed7c031a7089315e72eaaf724a968dab51c6f316131ef2ba235db939543bdbc48d5c886b85203fd3248433cb983299d9b3c'
         'ae47dbe1312b7294d32f3d9fcd84310d38870f7e641e139df250206c472a668b4a89512e82efce2fe809f5fcbc58c1770fe9a45364503227f04bf0d6daaf42db')
 
 prepare() {
