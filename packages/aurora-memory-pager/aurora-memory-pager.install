@@ -1,0 +1,10 @@
+# Change policy at boot. Starting the pager on install would stop live zram.
+post_install() {
+  systemctl --preset-mode=enable-only preset aurora-pagerd.service >/dev/null 2>&1 || :
+  echo 'Reboot to use aurora-pagerd in place of generated zram0 swap.'
+}
+
+pre_remove() {
+  systemctl disable aurora-pagerd.service >/dev/null 2>&1 || :
+  echo 'Reboot to restore the previous swap policy. Never delete an active swapfile.'
+}
