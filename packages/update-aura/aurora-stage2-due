@@ -28,7 +28,11 @@ case "${1:-}" in
         # Give each transaction a distinct inode, even if already due.
         : > "$due.new"
         mv -fT -- "$due.new" "$due"
-        sync "$due" "${due%/*}"
+        # Pacman has unpacked the inputs under /usr/lib. Syncing just
+        # the mark and its directory can leave old or empty inputs at
+        # the next boot. Cover a separate /var as well as the usual
+        # single root filesystem before later hooks publish the kernel.
+        sync -f /usr/lib "$due"
         ;;
     --clear)
         rm -f -- "$due"
