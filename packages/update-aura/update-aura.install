@@ -26,7 +26,12 @@ _preset_stage2_units() {
 }
 
 _preset_stage2_due() {
-  systemctl --preset-mode=enable-only preset aurora-stage2-due.service >/dev/null 2>&1 || :
+  # Later upgrades leave the administrator's choice alone, so a failed
+  # initial preset needs attention now.
+  if ! systemctl --quiet --preset-mode=enable-only preset aurora-stage2-due.service; then
+    printf '%s\n' 'update-aura: could not apply the preset for interrupted Stage 2 updates.' \
+      'After fixing the error, run systemctl --preset-mode=enable-only preset aurora-stage2-due.service as root.' >&2
+  fi
 }
 
 _offer_boot_upgrade() {
