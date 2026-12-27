@@ -462,7 +462,21 @@ class Stage2Due(unittest.TestCase):
         self.helper = SCRIPT.parent / 'aurora-stage2-due'
         self.env = dict(os.environ, AURORA_STAGE2_DUE=str(self.due),
                         PATH=f'{root}:{os.environ["PATH"]}', HELPER=str(self.helper))
+        # Record sync requests without flushing the host's filesystems.
+        sync = root / 'sync'
+        sync.write_text('#!/bin/sh\n'
+                        'test -f "$AURORA_STAGE2_DUE" || exit 9\n'
+                        'printf "%s\\n" "$@" > "$AURORA_STAGE2_DUE.args"\n'
+                        'exit "${SYNC_STATUS:-0}"\n')
+        sync.chmod(0o755)
         self.mark()
+
+    def test_mark_flushes_unpacked_inputs_and_state(self):
+        args = self.due.with_suffix('.args')
+        self.assertEqual(args.read_text().splitlines(), ['-f', '/usr/lib', str(self.due)])
+        result = subprocess.run([self.helper, '--mark'], env=dict(self.env, SYNC_STATUS='1'))
+        self.assertEqual(result.returncode, 1)
+        self.assertTrue(self.due.exists())
 
     def mark(self):
         subprocess.run([self.helper, '--mark'], check=True, env=self.env)
