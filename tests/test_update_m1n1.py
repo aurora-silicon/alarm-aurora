@@ -15,6 +15,7 @@ import os
 from pathlib import Path
 from unittest.mock import patch
 import re
+import shlex
 import struct
 import subprocess
 import sys
@@ -447,6 +448,101 @@ FEDORA_BLOBS = {
 }
 # fedora-aurora packages/kernel-aurora/dtb-abi: both kernels declare one generation.
 FEDORA_DTB_ABI = 'd00491fd7e5bb6fa28c517a0bb32b8b506539d4d'
+
+
+class Stage2Due(unittest.TestCase):
+    """Run the helper with a private mark and a simulated Stage 2 updater."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        root = Path(tmp.name)
+        self.due = root / 'state/stage2-due'
+        self.updater = root / 'update-aura'
+        self.helper = SCRIPT.parent / 'aurora-stage2-due'
+        self.env = dict(os.environ, AURORA_STAGE2_DUE=str(self.due),
+                        PATH=f'{root}:{os.environ["PATH"]}', HELPER=str(self.helper))
+        self.mark()
+
+    def mark(self):
+        subprocess.run([self.helper, '--mark'], check=True, env=self.env)
+
+    def install(self, script):
+        self.updater.write_text('#!/bin/sh\n' + script + '\n')
+        self.updater.chmod(0o755)
+
+    def boot(self, status=0):
+        result = subprocess.run([self.helper], env=self.env, capture_output=True, timeout=10)
+        self.assertEqual(result.returncode, status, result.stderr)
+
+    def test_recovery_clears_only_its_own_mark(self):
+        # The next package transaction reaches its 05 hook before this boot's
+        # recovery has returned from updating the previous kernel.
+        self.install('"$HELPER" --mark')
+        self.boot()
+        self.assertTrue(self.due.exists())
+        self.install('exit 1')
+        self.boot(1)
+        self.assertTrue(self.due.exists())
+        self.install('exit 0')
+        self.boot()
+        self.assertFalse(self.due.exists())
+        # A stale service start after the mark was cleared must do nothing.
+        self.install('exit 2')
+        self.boot()
+
+    def test_updater_propagates_interrupted_preflight(self):
+        root = self.updater.parent
+        script = SCRIPT.read_text().replace('/run/lock', str(root / 'locks')).replace(
+            '/etc/default', str(root / 'defaults'))
+        self.updater.write_text(script)
+        self.updater.chmod(0o755)
+        fake = root / 'check.py'
+        fake.write_text('import sys\nassert "--check" in sys.argv\nsys.exit(137)\n')
+        env = dict(self.env, TARGET=str(root / 'boot.bin'), AURORA_BOOTCHAIN=str(fake))
+        result = subprocess.run([self.updater], env=env, capture_output=True)
+        self.assertEqual(result.returncode, 137, result.stderr)
+
+    def run_hook(self, env):
+        hook = (SCRIPT.parent / '95-update-aura-install.hook').read_text()
+        cmd = shlex.split(next(line[7:] for line in hook.splitlines() if line.startswith('Exec = ')))
+        cmd[-1] = cmd[-1].replace('/usr/bin/update-aura', 'update-aura').replace(
+            '/usr/libexec/aurora/aurora-stage2-due', '"$HELPER"')
+        self.assertNotIn('/usr/', cmd[-1])
+        return subprocess.run(cmd, env=env, capture_output=True, timeout=10)
+
+    def test_hook_keeps_the_mark_on_interruption_but_not_refusal(self):
+        for status in (0, 1, 126, 127, 137, 143):
+            with self.subTest(status=status):
+                self.mark()
+                self.install(f'exit {status}')
+                result = self.run_hook(self.env)
+                self.assertEqual(result.returncode, status, result.stderr)
+                self.assertEqual(self.due.exists(), status >= 126)
+
+    def test_apply_interruption_survives_unmount_failure(self):
+        root = self.updater.parent
+        functions = root / 'functions.sh'
+        functions.write_text('mount_sys_esp() { :; }\n'
+                             'umount() { echo "unmounted $1"; return "$UNMOUNT"; }\n')
+        script = SCRIPT.read_text().replace('/run/lock', str(root / 'locks')).replace(
+            '/etc/default', str(root / 'defaults')).replace(
+            '/usr/share/aurora-vendor-firmware/functions.sh', str(functions)).replace(
+            '/run/.system-efi', str(root / 'esp'))
+        self.updater.write_text(script)
+        self.updater.chmod(0o755)
+        fake = root / 'apply.py'
+        fake.write_text('import os, sys\n'
+                        'sys.exit(0 if "--check" in sys.argv else int(os.environ["APPLY"]))\n')
+        for apply, unmount, expected in ((137, 32, 137), (137, 0, 137), (0, 32, 32), (0, 0, 0)):
+            with self.subTest(apply=apply, unmount=unmount):
+                self.mark()
+                env = dict(self.env, TARGET='', AURORA_BOOTCHAIN=str(fake),
+                           APPLY=str(apply), UNMOUNT=str(unmount))
+                result = self.run_hook(env)
+                self.assertIn(f"unmounted {root}/esp".encode(), result.stdout)
+                self.assertEqual(result.returncode, expected, result.stderr)
+                self.assertEqual(self.due.exists(), expected >= 126)
 
 
 class Recipes(unittest.TestCase):

@@ -1,4 +1,4 @@
-#!/bin/sh
+#!/bin/bash
 # SPDX-License-Identifier: MIT
 # Remembers across a power loss that Stage 2 has to be refreshed.
 #   --mark    a kernel changed: due from now on
@@ -7,23 +7,43 @@
 # The mark is on disk before the boot menu gets the new kernel. If the power
 # goes before update-aura is through, the new kernel boots with the old
 # kernel's device trees, and nothing else repairs that.
-set -u
+set -eu
 due=${AURORA_STAGE2_DUE:-/var/lib/update-aura/stage2-due}
+
+case "${1:-}" in
+    --mark) mkdir -p "${due%/*}" ;;
+    --clear|'') [[ -e $due ]] || exit 0 ;;
+    *)
+        echo "usage: aurora-stage2-due [--mark|--clear]" >&2
+        exit 2
+        ;;
+esac
+
+# Serialize mark replacement and the compare-and-clear below. Drop this
+# lock while the updater runs, since it takes its own locks.
+exec 7<"${due%/*}"
+flock -x 7
 case "${1:-}" in
     --mark)
-        mkdir -p "${due%/*}" && : > "$due" && sync "$due" "${due%/*}"
+        # Give each transaction a distinct inode, even if already due.
+        : > "$due.new"
+        mv -fT -- "$due.new" "$due"
+        sync "$due" "${due%/*}"
         ;;
     --clear)
         rm -f -- "$due"
         ;;
     '')
+        # The transaction can finish after systemd checked the condition.
+        [[ -e $due ]] || exit 0
+        exec 6<"$due"
+        flock -u 7
         echo "update-aura: the last update stopped before Stage 2 was refreshed; finishing it" >&2
-        # A failure keeps the mark: the next boot tries again.
-        update-aura || exit
-        rm -f -- "$due"
-        ;;
-    *)
-        echo "usage: aurora-stage2-due [--mark|--clear]" >&2
-        exit 2
+        # A failure keeps the mark. A success only finishes this mark.
+        update-aura 6<&- 7<&-
+        flock -x 7
+        if [[ $due -ef /dev/fd/6 ]]; then
+            rm -f -- "$due"
+        fi
         ;;
 esac

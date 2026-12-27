@@ -83,13 +83,17 @@ exec 8>/run/lock/update-m1n1.lock
 flock -x 8
 mounted=false
 cleanup() {
-    if $mounted; then umount /run/.system-efi; fi
+    # A failed unmount must not hide an interrupted apply from the hook.
+    local status=$? unmount_status=0
+    if $mounted; then umount /run/.system-efi || unmount_status=$?; fi
+    exit "$((status ? status : unmount_status))"
 }
 trap cleanup EXIT
 
 # Preflight before mounting the ESP. The apply pass checks again under the lock.
 if [[ $mode != --commit && $mode != --guard && $mode != --retry ]]; then
-    python3 "$AURORA_BOOTCHAIN" --check || exit 1
+    # Preserve a signal status so the package hook can leave the update due.
+    python3 "$AURORA_BOOTCHAIN" --check || exit "$?"
 fi
 if [[ -z $TARGET ]]; then
     if [[ -f /usr/share/aurora-vendor-firmware/functions.sh ]]; then
