@@ -5,6 +5,7 @@ import json
 import os
 from pathlib import Path
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -28,6 +29,7 @@ FILES = (
     'aurora-gdm-monitors-sync',
     '60-aurora-gdm-monitors-sync-gdm.conf',
     '60-aurora-gdm-monitors-sync-user.conf',
+    'aurora-gdm-monitors-sync-logout@.service',
 )
 
 
@@ -62,6 +64,51 @@ class AuroraGnomeTopbarTests(unittest.TestCase):
 
     def test_monitors_sync_uses_only_the_systems_python(self):
         self.assertEqual((PKG / 'aurora-gdm-monitors-sync').read_text().splitlines()[0], '#!/usr/bin/python3 -I')
+
+    def test_logout_sync_template_unit(self):
+        user_drop = (PKG / '60-aurora-gdm-monitors-sync-user.conf').read_text()
+        user_lines = user_drop.splitlines()
+        self.assertIn('Wants=aurora-gdm-monitors-sync-logout@%i.service', user_lines)
+        self.assertIn('ExecStartPre=+-/usr/lib/aurora-gdm-monitors-sync --uid %i', user_lines)
+        self.assertFalse(any(line.startswith('ExecStopPost=') for line in user_lines))
+
+        logout_unit = (PKG / 'aurora-gdm-monitors-sync-logout@.service').read_text()
+        logout_lines = logout_unit.splitlines()
+        self.assertIn('BindsTo=user@%i.service', logout_lines)
+        self.assertIn('After=user@%i.service', logout_lines)
+        self.assertIn('Type=oneshot', logout_lines)
+        self.assertIn('RemainAfterExit=yes', logout_lines)
+        self.assertIn('ExecStart=/usr/bin/true', logout_lines)
+        self.assertIn('ExecStop=-/usr/lib/aurora-gdm-monitors-sync --from-uid %i', logout_lines)
+        self.assertFalse(any(line.startswith('User=') for line in logout_lines))
+
+        pkgbuild = (PKG / 'PKGBUILD').read_text()
+        self.assertIn('/usr/lib/systemd/system/aurora-gdm-monitors-sync-logout@.service', pkgbuild)
+
+        if shutil.which('systemd-analyze'):
+            with tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                sysdir = root / 'usr/lib/systemd/system'
+                (sysdir / 'user@.service.d').mkdir(parents=True)
+                (root / 'usr/bin').mkdir(parents=True, exist_ok=True)
+                (root / 'usr/lib').mkdir(parents=True, exist_ok=True)
+                (sysdir / 'user@.service').write_text(
+                    '[Unit]\nDescription=User Manager for UID %i\n\n'
+                    '[Service]\nUser=%i\nExecStart=/usr/bin/true\n',
+                )
+                for stub in ('sysinit.target', 'basic.target', 'shutdown.target', 'system.slice', '-.slice'):
+                    (sysdir / stub).write_text('[Unit]\nDefaultDependencies=no\n')
+                (sysdir / 'user@.service.d/60-aurora-gdm-monitors-sync.conf').write_text(user_drop)
+                (sysdir / 'aurora-gdm-monitors-sync-logout@.service').write_text(logout_unit)
+                for exe in (root / 'usr/bin/true', root / 'usr/lib/aurora-gdm-monitors-sync'):
+                    exe.write_text('#!/bin/sh\nexit 0\n')
+                    exe.chmod(0o755)
+                res = subprocess.run(
+                    ['systemd-analyze', f'--root={root}', '--man=no', 'verify',
+                     'aurora-gdm-monitors-sync-logout@1000.service', 'user@1000.service'],
+                    capture_output=True, text=True, check=False,
+                )
+                self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
 
     def test_named_pipes_do_not_block(self):
         # GDM waits for this script, so a pipe left by a user must not hang it.

@@ -1,0 +1,10 @@
+[Unit]
+Description=Sync monitors.xml to the GDM greeter when UID %i logs out
+BindsTo=user@%i.service
+After=user@%i.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/bin/true
+ExecStop=-/usr/lib/aurora-gdm-monitors-sync --from-uid %i

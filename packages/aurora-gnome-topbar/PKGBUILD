@@ -1,6 +1,6 @@
 pkgname=aurora-gnome-topbar
 pkgver=44.92
-pkgrel=2
+pkgrel=3
 pkgdesc='Split GNOME top bar around Apple silicon display cutouts'
 arch=('any')
 url='https://github.com/aurora-silicon/alarm-aurora'
@@ -19,7 +19,8 @@ source=(aurora-topbar-extension.js
         60-aurora-topbar-gdm.locks
         aurora-gdm-monitors-sync
         60-aurora-gdm-monitors-sync-gdm.conf
-        60-aurora-gdm-monitors-sync-user.conf)
+        60-aurora-gdm-monitors-sync-user.conf
+        aurora-gdm-monitors-sync-logout@.service)
 sha256sums=(
   '07f7485223cd7829b562170417dbe2521c9fe5fd10f3f3a36cde230db1fb9886'
   '4ce280c8ef004b50ae6c8cda20b5e0940cb7362f09b0de5512041c6b9f34dca9'
@@ -34,7 +35,8 @@ sha256sums=(
   '8b28f1cdd3ee5860287160b663cc0ff842407bcb4fd85fbffd5b713ef1ebafb3'
   'ba6b80d63e279a88a2351cbaeb7897bb510e0afc5750f99c91e09086c03cab1d'
   'e309a5dc389c2b899b7ae7b36870fc1d804a0295f6b14e5fdc2debcfa9d236ca'
-  'f2ccce935ae3716c6c1724c24a320c67143720e235e3aaad1bb03b9031002e69'
+  'f215823e6de89ab35c1289e9ad849e863e31c96068f363c0da3f594759a200f7'
+  '1c705b7d0a028875b2cd3cb48b0c286d2b8ec12679f532d903f9f79d7255ebe7'
 )
 
 package() {
@@ -65,4 +67,6 @@ package() {
     "$pkgdir/usr/lib/systemd/system/gdm.service.d/60-aurora-gdm-monitors-sync.conf"
   install -Dm644 "$srcdir/60-aurora-gdm-monitors-sync-user.conf" \
     "$pkgdir/usr/lib/systemd/system/user@.service.d/60-aurora-gdm-monitors-sync.conf"
+  install -Dm644 "$srcdir/aurora-gdm-monitors-sync-logout@.service" \
+    "$pkgdir/usr/lib/systemd/system/aurora-gdm-monitors-sync-logout@.service"
 }
