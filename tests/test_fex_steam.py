@@ -169,6 +169,9 @@ class FexSteamTests(unittest.TestCase):
         self.assertIn('steam-devices', field('aurora-steam-native', 'package_steam', 'depends'))
         d = ROOT / 'packages/steam-devices'
         self.assertEqual(field('steam-devices', None, 'arch'), ['any'])
+        # Omarchy's aarch64 repo ships steam-devices 1.0.0.87-4; epoch=1 sorts
+        # our commit-based pkgver above it so pacman -Syu / -Syyuu stay clean.
+        self.assertEqual(field('steam-devices', None, 'epoch'), ['1'])
         package = (d / 'PKGBUILD').read_text().split('\npackage() {', 1)[1]
         for rules in ('60-steam-input.rules', '60-steam-vr.rules'):
             self.assertIn(rules, package)

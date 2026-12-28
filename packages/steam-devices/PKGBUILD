@@ -4,6 +4,7 @@ pkgname=steam-devices
 _commit=22ec85e5ff5ea2e15c56d71a41bcbef46356cd60
 pkgver=1.0.0.61.r100.g22ec85e5ff5
 pkgrel=1
+epoch=1
 pkgdesc='udev rules for the game controllers and VR headsets that Steam uses'
 arch=('any')
 url='https://github.com/ValveSoftware/steam-devices'
