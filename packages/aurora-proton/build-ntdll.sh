@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: MIT
 # Adapted from nixos-aurora/pkgs/proton/ntdll.nix; reproduce GE's Wine prep.
 set -euo pipefail
-[[ $# == 9 ]] || { echo 'usage: build-ntdll WORK WINE GE STAGING RESTORE VKXML VIDEOXML SVE_FIX PULSE_FIX' >&2; exit 2; }
+[[ $# -gt 10 ]] || { echo 'usage: build-ntdll WORK WINE GE STAGING RESTORE VKXML VIDEOXML SVE_FIX PULSE_FIX PROTON_DIR NTDLL_PATCH...' >&2; exit 2; }
 work=$(realpath -m "$1")
 wine=$(realpath "$2")
 ge=$(realpath "$3")
@@ -12,6 +12,8 @@ vk=$(realpath "$6")
 video=$(realpath "$7")
 sve_fix=$(realpath "$8")
 pulse_fix=$(realpath "$9")
+proton=$(realpath "${10}")
+shift 10
 mkdir -p "$work/ge"
 tar -xf "$ge" -C "$work/ge" --strip-components=1
 mkdir -p "$work/ge/wine" "$work/ge/wine-staging"
@@ -45,6 +47,10 @@ export AURORA_RESTORE_CONFIGURE="$restore"
 cd "$work/ge/wine"
 patch -Np1 < "$sve_fix"
 patch -Np1 < "$pulse_fix"
+patch -Np1 -F0 --no-backup-if-mismatch < "$proton/wine-win32u-vulkan-vr-ext-null-guard.patch"
+for fix in "$@"; do
+  patch -Np1 -F0 --no-backup-if-mismatch < "$proton/$fix"
+done
 perl tools/make_requests
 perl tools/make_specfiles
 (cd dlls/winevulkan && python3 make_vulkan -x "$vk" -X "$video")
@@ -54,6 +60,19 @@ autoreconf -if
 unset CFLAGS CXXFLAGS CPPFLAGS LDFLAGS OBJCFLAGS OBJCXXFLAGS
 mkdir build
 cd build
-../configure --enable-archs=aarch64 --disable-tests --without-x --without-freetype --without-fontconfig \
+../configure --enable-archs=arm64ec,aarch64 --disable-tests --without-x --without-wayland \
+  --with-freetype --with-fontconfig --with-dbus --with-opengl --with-vulkan \
   --with-pulse --with-udev --with-alsa
-make -j "${AURORA_BUILD_JOBS:-4}" dlls/ntdll/ntdll.so dlls/winepulse.drv/winepulse.so
+for macro in \
+  'SONAME_LIBFREETYPE "libfreetype.so.6"' \
+  'SONAME_LIBFONTCONFIG "libfontconfig.so.1"' \
+  'SONAME_LIBDBUS_1 "libdbus-1.so.3"' \
+  'SONAME_LIBEGL "libEGL.so.1"' \
+  'SONAME_LIBVULKAN "libvulkan.so.1"'; do
+  grep -Fq "#define $macro" include/config.h || {
+    echo "missing expected Wine configure definition: #define $macro" >&2
+    exit 1
+  }
+done
+make -j "${AURORA_BUILD_JOBS:-4}" dlls/ntdll/ntdll.so dlls/ntdll/aarch64-windows/ntdll.dll \
+  dlls/winepulse.drv/winepulse.so dlls/win32u/win32u.so

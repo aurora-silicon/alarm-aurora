@@ -43,11 +43,11 @@ packaging report in [#335](https://github.com/aurora-silicon/alarm-aurora/issues
   from a Mesa before the rename) selects `/usr/lib/libvulkan_aurora.so` (x86_64) or
   `/usr/lib32/libvulkan_aurora.so` (i686), or the matching `libvulkan_asahi.so`,
   with its target present in this payload.
-- Both architectures have `libdisplay-info.so.3`, versioned `libgallium-*.so`,
+- Both architectures have `libdisplay-info.so.4`, versioned `libgallium-*.so`,
   EGL, GLX, GBM, its DRI backend, and the Asahi, Zink and software DRI libraries.
   Required files have little-endian ELF shared-object headers of the correct
   class and machine (`EM_X86_64` or `EM_386`).
-- Each bundled display-info library must declare SONAME `libdisplay-info.so.3`
+- Each bundled display-info library must declare SONAME `libdisplay-info.so.4`
   and export the strong `di_*` imports required by libraries of its architecture.
   The check compares symbol names and rejects a dependency on another SONAME.
   It does not verify symbol versions or execute the guest loader.

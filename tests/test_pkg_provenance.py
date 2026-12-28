@@ -186,6 +186,49 @@ class PkgProvenanceTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, 'no attestation from the expected Aurora GCP runner job'):
                 pkg_provenance.verify_package(pkg, REPO, SHA, invocations)
 
+    def test_verify_package_worker_threads_isolate_xdg_cache_home(self):
+        import concurrent.futures
+        import os
+
+        pkg = Path('/tmp/mesa-aurora-1-aarch64.pkg.tar.zst')
+        with tempfile.TemporaryDirectory() as tmp:
+            seed = Path(tmp) / 'seed-cache'
+            root_file = seed / 'gh' / '.sigstore' / 'root' / 'root.json'
+            root_file.parent.mkdir(parents=True)
+            root_file.write_text('{"signed": true}')
+            seen_caches = []
+            seen_seeded = []
+            main_env_seen = []
+
+            def fake_run(cmd, **kwargs):
+                env = kwargs.get('env')
+                if env is None:
+                    main_env_seen.append(None)
+                else:
+                    cache = env['XDG_CACHE_HOME']
+                    seen_caches.append(cache)
+                    seen_seeded.append((Path(cache) / 'gh' / '.sigstore' / 'root' / 'root.json').read_text())
+
+            with patch.dict(os.environ, {'XDG_CACHE_HOME': str(seed)}), \
+                    patch.object(subprocess, 'run', side_effect=fake_run):
+                pkg_provenance.verify_package(pkg, REPO, SHA, {})
+                with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
+                    # Use a barrier so two distinct worker threads run concurrently.
+                    import threading
+                    barrier = threading.Barrier(2)
+
+                    def worker(_):
+                        barrier.wait(timeout=5)
+                        pkg_provenance.verify_package(pkg, REPO, SHA, {})
+
+                    list(pool.map(worker, range(2)))
+
+            self.assertEqual(main_env_seen, [None])
+            self.assertEqual(len(seen_caches), 2)
+            self.assertEqual(len(set(seen_caches)), 2)
+            self.assertNotIn(str(seed), seen_caches)
+            self.assertEqual(seen_seeded, ['{"signed": true}', '{"signed": true}'])
+
     def test_verified_gcp_receipt_validates_digests_attempt_and_consistency(self):
         uri = f'https://github.com/{REPO}/actions/runs/4200/attempts/1'
         manifest = {
@@ -310,22 +353,66 @@ class WorkflowGcpWiringTests(unittest.TestCase):
         self.assertNotIn('aurora-gcp-arm64', workflow)
         self.assertNotIn('runner.environment', workflow)
         self.assertIn('namespace-profile-linux-arm64-8x16', workflow)
-        self.assertEqual(workflow.count("vars.AURORA_NAMESPACE_ALARM_ARM64 == 'on'"), 2)
+        self.assertEqual(workflow.count("vars.AURORA_NAMESPACE_ALARM_ARM64 == 'on'"), 1)
+        # Firefox needs swap, which Namespace machines refuse.
+        self.assertRegex(workflow, r"AURORA_NAMESPACE_ALARM_ARM64 == 'on' &&\s+matrix\.package != 'firefox' &&")
         self.assertIn("github.event.pull_request.head.repo.full_name == github.repository", workflow)
         self.assertIn('bash scripts/ci-build-package', workflow)
         self.assertIn('cache/base', workflow)
 
-        def verify(**kwargs):
-            return pkg_provenance.gcp_build_invocations(_run_meta(), REPO, 'linux-aurora', **kwargs)
+        def verify(pkg='linux-aurora', **kwargs):
+            return pkg_provenance.gcp_build_invocations(_run_meta(), REPO, pkg, **kwargs)
 
         managed = _gcp_job('linux-aurora') | {
             'runner_group_name': 'Default', 'runner_group_id': 1, 'runner_name': 'nsc-runner-example',
             'labels': ['namespace-profile-linux-arm64-8x16'],
         }
         self.assertTrue(verify(jobs=[managed]))
-        for delta in ({'labels': ['self-hosted']}, {'runner_group_id': 2}, {'runner_group_name': 'other'},
+        for delta in ({'labels': ['self-hosted']}, {'labels': ['namespace-profile-linux-amd64-build']},
+                      {'runner_group_id': 2}, {'runner_group_name': 'other'},
                       {'runner_name': 'unrecognized'}, {'conclusion': 'failure'}, {'run_id': 0}):
             self.assertFalse(verify(jobs=[managed | delta]))
+
+        # Only Mesa builds on the 32-vCPU size; the kernel did before the shared build.
+        big = managed | {'labels': ['nscloud-ubuntu-24.04-arm64-32x64']}
+        self.assertEqual(workflow.count(big['labels'][0]), 1)
+        self.assertIn(f"(matrix.package == 'mesa-aurora' && '{big['labels'][0]}' || ", workflow)
+        self.assertTrue(verify(jobs=[big]))
+        for delta in ({'labels': [*big['labels'], 'self-hosted']}, {'labels': []}, {'runner_group_id': 2},
+                      {'runner_group_name': 'other'}, {'runner_name': 'unrecognized'}, {'conclusion': 'failure'}):
+            self.assertFalse(verify(jobs=[big | delta]))
+        self.assertTrue(verify('mesa-aurora', jobs=[big | {'name': 'build (mesa-aurora)'}]))
+        for other in ('aurora-cec', 'mesa-aurora-fex-guest'):
+            self.assertFalse(verify(other, jobs=[big | {'name': f'build ({other})'}]))
+
+        # Non-GCP arm64 packages (e.g. aurora-cec) and amd64 packages routed to
+        # Namespace in packages.yml must each require their matching profile label.
+        cec_job = managed | {'name': 'build (aurora-cec)'}
+        self.assertTrue(verify('aurora-cec', jobs=[cec_job]))
+        self.assertFalse(verify('aurora-cec', jobs=[cec_job | {'labels': ['namespace-profile-linux-amd64-build']}]))
+        self.assertFalse(verify('aurora-cec', jobs=[_gcp_job('aurora-cec')]))
+
+        for amd64_pkg in ('mesa-aurora-fex-guest', 'aurora-flatpak-gl-x86_64'):
+            amd64_job = managed | {
+                'name': f'build ({amd64_pkg})',
+                'labels': ['namespace-profile-linux-amd64-build'],
+            }
+            self.assertTrue(verify(amd64_pkg, jobs=[amd64_job]))
+            self.assertFalse(verify(amd64_pkg, jobs=[amd64_job | {'labels': ['namespace-profile-linux-arm64-8x16']}]))
+            self.assertFalse(verify(amd64_pkg, jobs=[_gcp_job(amd64_pkg)]))
+
+        # Ubicloud arm64 jobs: Default group, exactly one size label, runner id name.
+        self.assertIn("vars.AURORA_UBICLOUD_ARM64 == 'on'", workflow)
+        ubicloud = managed | {'runner_name': 'gr' + 'a1' * 12, 'labels': ['ubicloud-standard-30-arm']}
+        self.assertTrue(verify(jobs=[ubicloud]))
+        self.assertTrue(verify('aurora-cec', jobs=[ubicloud | {'name': 'build (aurora-cec)',
+                                                              'labels': ['ubicloud-standard-16-arm']}]))
+        for delta in ({'labels': ['ubicloud-standard-30-arm', 'self-hosted']}, {'labels': ['ubicloud-standard-30']},
+                      {'runner_group_id': 2}, {'runner_group_name': 'other'}, {'runner_name': 'gr' + 'a1' * 11},
+                      {'runner_name': 'GR' + 'A1' * 12}, {'runner_name': 'nsc-runner-example'},
+                      {'runner_name': None}, {'conclusion': 'failure'}):
+            self.assertFalse(verify(jobs=[ubicloud | delta]))
+        self.assertFalse(verify('mesa-aurora-fex-guest', jobs=[ubicloud | {'name': 'build (mesa-aurora-fex-guest)'}]))
 
 
 if __name__ == '__main__':

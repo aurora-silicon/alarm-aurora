@@ -100,6 +100,14 @@ class CheckTests(lb.Fixture):
         r = self.assert_fails(".uname '7.3.0', but linux-aurora is release 7.3.1")
         self.assertIn('info: running 7.3.0; the next default boot starts 7.3.1', r.stdout)
 
+    def test_restored_modules_of_a_replaced_kernel_are_not_the_release(self):
+        write(self.root / 'usr/lib/modules/7.3.0/vmlinuz', b'IMAGE linux-aurora')
+        self.native()
+        write(self.root / 'usr/lib/modules/7.4.0-aurora3/pkgbase', 'linux-aurora\n')
+        write(self.root / 'usr/lib/modules/7.4.0-aurora3/vmlinuz', b'IMAGE replaced')
+        r = self.check()
+        self.assertEqual(r.returncode, 0, r.stdout)
+
     def test_a_changed_command_line_makes_the_uki_stale(self):
         self.native()
         with self.grub.open('a') as f:

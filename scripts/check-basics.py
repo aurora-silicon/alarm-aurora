@@ -8,8 +8,8 @@ filesystems the installer writes):
   locale     a UTF-8 default (/etc/locale.conf) that is actually generated
   terminal   desktops ship their terminal and its launcher
   wallpaper  GNOME's backgrounds and default picture; Plasma's wallpapers
-  boot       Limine's menu names files on the ESP and defaults to the
-             stock UKI on monitor-free installer images.
+  boot       every ESP file fits the native installer limit. Limine defaults
+             to the stock UKI on monitor-free installer images.
              GRUB finds /boot by filesystem UUID on the startup disk only:
              no partition number in the core, no lookup without a hint;
              every module, font, file and filesystem UUID its
@@ -24,7 +24,10 @@ filesystems the installer writes):
              a short press of the power button suspends or is explicitly ignored
   GL         factory images leave Mesa driver selection automatic
   ssh        no sshd unit is enabled; remote login is the owner's choice
+  plymouth   the greeter and splash can start without a circular wait
   units      no unit file or drop-in is executable (systemd warns every boot)
+  keys       (--keys-root) no private key is in the finished image; each Mac
+             makes its own
   fsck       every filesystem /etc/fstab asks to check has its fsck.<type>
              (systemd skips the check silently without it, and Linux never
              clears a FAT dirty bit itself)
@@ -35,9 +38,11 @@ filesystems the installer writes):
 from there instead of /usr and /etc.
 """
 import argparse
+from graphlib import CycleError, TopologicalSorter
 import os
 from pathlib import Path, PurePosixPath
 import re
+import stat
 import struct
 import subprocess
 import sys
@@ -337,6 +342,87 @@ def check_unit_modes(root):
             if path.stat().st_mode & 0o111:
                 return f'{directory}/{path.relative_to(base)} is marked executable'
     return None
+
+
+# Keys are made on each Mac, never in the image. Private keys in PEM form are
+# found by content; these known ones have no such mark.
+KEY_FILES = ('etc/brlapi.key', 'etc/ssh/ssh_host_*_key', 'etc/pacman.d/gnupg/private-keys-v1.d/*',
+             'var/lib/NetworkManager/secret_key', 'var/lib/systemd/credential.secret',
+             'var/lib/systemd/random-seed')
+PRIVATE_KEY = re.compile(rb'-----BEGIN ([A-Z0-9]+ )*PRIVATE KEY')
+# ImageMagick's file type table names the PEM header.
+KEYS_ALLOWED = ('etc/ImageMagick-*/mime.xml',)
+# Flatpak's content is the same downloaded files on every system.
+KEYS_SKIPPED = ('var/lib/flatpak',)
+
+
+def check_keys(root):
+    """No private key made during the build is in the image."""
+    base = root.root
+    found = {str(path.relative_to(base)) for pattern in KEY_FILES for path in base.glob(pattern)}
+    for top in ('etc', 'var', 'root', 'home'):
+        for directory, directories, files in os.walk(base / top):
+            here = Path(directory).relative_to(base)
+            directories[:] = [name for name in directories if str(here / name) not in KEYS_SKIPPED]
+            for name in files:
+                path = Path(directory, name)
+                if not stat.S_ISREG(path.lstat().st_mode):
+                    continue
+                with path.open('rb') as stream:
+                    if PRIVATE_KEY.search(stream.read(1 << 20)):
+                        found.add(str(here / name))
+    found = sorted(name for name in found
+                   if not any(PurePosixPath(name).match(pattern) for pattern in KEYS_ALLOWED))
+    if found:
+        return 'private keys made during the build: ' + ', '.join('/' + name for name in found)
+    return None
+
+
+def check_plymouth_order(root):
+    """Check the active greeter's startup graph, including Plymouth's runtime wait."""
+    alias = 'display-manager.service'
+    manager = root.path('/etc/systemd/system/' + alias).name
+    quit_unit, wait = 'plymouth-quit.service', 'plymouth-quit-wait.service'
+    units = {manager, quit_unit, wait, 'aurora-gpu-ready.service', 'aurora-firstboot.service'}
+    after = {unit: set() for unit in units}
+    owner = quit_unit
+    for unit in units:
+        # systemd reads drop-ins under the real name and the enabled alias.
+        names = [unit, alias] if unit == manager else [unit]
+        fragments = {}
+        for directory in ('/usr/lib/systemd/system', '/etc/systemd/system'):
+            if root.path(f'{directory}/{unit}').is_file():
+                fragments[''] = f'{directory}/{unit}'
+            for name in names:
+                folder = f'{directory}/{name}.d'
+                for path in root.path(folder).glob('*.conf'):
+                    fragments[name, path.name] = f'{folder}/{path.name}'
+        for fragment in fragments.values():
+            text = root.text(fragment) or ''
+            for key, value in re.findall(r'^(After|Before|Conflicts)=(.*)$', text, re.M):
+                for target in value.split():
+                    if target == alias:
+                        target = manager
+                    if target not in units:
+                        continue
+                    if key == 'After':
+                        after[unit].add(target)
+                    elif key == 'Before':
+                        after[target].add(unit)
+                    elif {unit, target} == {manager, quit_unit}:
+                        owner = manager
+
+    # A conflicting greeter displaces the stock quit job. "plymouth --wait"
+    # cannot return until the greeter runs, an edge systemd-analyze cannot see.
+    if owner == manager:
+        del after[quit_unit]
+        for deps in after.values():
+            deps.discard(quit_unit)
+    after[wait].add(owner)
+    try:
+        TopologicalSorter(after).prepare()
+    except CycleError as error:
+        return 'Plymouth ordering cycle: ' + ' -> '.join(error.args[1])
 
 
 def check_greeter(root, profile):
@@ -1240,6 +1326,11 @@ def check_limine_boot(args):
 
 def check_boot(args):
     esp, uuid = Path(args.esp), args.boot_uuid.lower()
+    # Match aurora-installer's NativeESPFiles.swift per-file limit.
+    limit = 64 * 1024 * 1024
+    for path in sorted(esp.rglob('*')):
+        if path.is_file() and (size := path.stat().st_size) > limit:
+            return f'{path.relative_to(esp)} is {size} bytes, installer ESP limit is {limit} bytes'
     if args.grub_flavor == 'arch' and (esp / 'Aurora/limine/state').is_file():
         return check_limine_boot(args)
     if args.require_limine_uki:
@@ -1314,6 +1405,7 @@ def main():
     parser.add_argument('--profile', required=True, choices=['kde', 'gnome', 'minimal'])
     parser.add_argument('--root', help='the finished image root')
     parser.add_argument('--system', help='NixOS: the system closure installed in the root')
+    parser.add_argument('--keys-root', help='the root as the installer writes it, to look for private keys in')
     parser.add_argument('--esp', help='the EFI partition contents')
     parser.add_argument('--require-limine-uki', action='store_true',
                         help='require the stock UKI as the default for a monitor-free Arch image')
@@ -1324,8 +1416,8 @@ def main():
     parser.add_argument('--root-uuid', help='the root filesystem UUID')
     parser.add_argument('--grub-flavor', choices=['arch', 'fedora'], default='arch')
     args = parser.parse_args()
-    if not args.root and not args.esp:
-        parser.error('nothing to check: give --root, --esp or both')
+    if not (args.root or args.keys_root or args.esp):
+        parser.error('nothing to check: give --root, --keys-root or --esp')
     if args.require_limine_uki and (not args.esp or args.grub_flavor != 'arch'):
         parser.error('--require-limine-uki needs an Arch ESP')
     if args.esp and not (args.boot_uuid and (args.boot_dir or args.boot_image)):
@@ -1347,6 +1439,10 @@ def main():
         checks.append(('units', check_unit_modes(root)))
         checks.append(('fsck', check_fsck(root)))
         checks.append(('greeter', check_greeter(root, args.profile)))
+        if args.profile != 'minimal' and not args.system:
+            checks.append(('plymouth', check_plymouth_order(root)))
+    if args.keys_root:
+        checks.append(('keys', check_keys(Root(args.keys_root))))
     if args.esp:
         checks.append(('boot', check_boot(args)))
     failures = [(name, problem) for name, problem in checks if problem]

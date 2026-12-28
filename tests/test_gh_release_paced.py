@@ -1,11 +1,13 @@
-"""scripts/gh-release-paced: a release is uploaded as a draft in batches, a secondary rate
-limit is retried, a rerun resumes a half-uploaded draft, stale, unfinished and stray assets
-are replaced or removed before publishing, and a published tag is refused. Also the plan
-step of publish.yml lets a draft through and refuses a published release."""
+"""scripts/gh-release-paced: a release is uploaded as a draft in batches of at most RATE
+files a minute, only the missing files are sent again after a rate limit, a rerun resumes a
+half-uploaded draft, stale, unfinished and stray assets are replaced or removed before
+publishing, and a published tag is refused. Also the plan step of publish.yml
+lets a draft through and refuses a published release."""
 import hashlib
 import os
 import pathlib
 import re
+import shutil
 import stat
 import subprocess
 import tempfile
@@ -16,7 +18,9 @@ SCRIPT = ROOT / "scripts" / "gh-release-paced"
 
 # A fake gh keeping one release in $FAKE_DIR: exists, draft (true/false), assets/<name>, and
 # starter/<name> for an asset GitHub has not finished (state "starter"). Upload number
-# $FAIL_UPLOAD fails once with the secondary rate limit after storing one file.
+# $FAIL_UPLOAD fails once with the secondary rate limit after storing one file; with $UPLOAD_ERROR
+# every upload fails with that message. sent has one line of file names for each upload. An upload
+# moves the fake clock on by $UPLOAD_SECONDS; times has its start, end and number of files.
 FAKE = r"""#!/bin/bash
 S=$FAKE_DIR; mkdir -p "$S/assets" "$S/starter"
 case "$1 $2" in
@@ -24,6 +28,10 @@ case "$1 $2" in
   case " $* " in *" isDraft "*) cat "$S/draft" ;; *" databaseId "*) echo 7 ;; esac ;;
 "release create") touch "$S/exists"; echo true > "$S/draft" ;;
 "release upload") n=$(cat "$S/uploads" 2>/dev/null || echo 0); n=$((n + 1)); echo $n > "$S/uploads"
+  l=; for a in "$@"; do [ -f "$a" ] && l="$l ${a##*/}"; done; echo "$l" >> "$S/sent"
+  [ -z "${UPLOAD_ERROR:-}" ] || { echo "$UPLOAD_ERROR" >&2; exit 1; }
+  t=$(date +%s); echo $((t + ${UPLOAD_SECONDS:-0})) > "$S/clock"
+  echo "$t $(date +%s) $(echo $l | wc -w)" >> "$S/times"
   for a in "$@"; do [ -f "$a" ] || continue; b=${a##*/}; b=${b//[^A-Za-z0-9._-]/.}; cp "$a" "$S/assets/$b"; rm -f "$S/starter/$b"
     if [ "$n" = "${FAIL_UPLOAD:-0}" ] && [ ! -e "$S/failed" ]; then
       touch "$S/failed"; echo "HTTP 403: You have exceeded a secondary rate limit" >&2; exit 1; fi; done; exit 0 ;;
@@ -46,6 +54,12 @@ class GhReleasePaced(unittest.TestCase):
         gh = pathlib.Path(f"{self.d}/bin/gh")
         gh.write_text(FAKE)
         gh.chmod(gh.stat().st_mode | stat.S_IEXEC)
+        # a fake clock: sleep notes its argument and moves the clock on, so no test waits in real time
+        for name, body in (("date", 'cat "$FAKE_DIR/clock" 2>/dev/null || echo 0'),
+                           ("sleep", 'echo "$1" >> "$FAKE_DIR/sleeps"; echo $(($(date +%s) + $1)) > "$FAKE_DIR/clock"')):
+            tool = pathlib.Path(f"{self.d}/bin/{name}")
+            tool.write_text(f"#!/bin/bash\n{body}\n")
+            tool.chmod(tool.stat().st_mode | stat.S_IEXEC)
         self.src = pathlib.Path(f"{self.d}/src")
         self.src.mkdir()
         for i in range(23):
@@ -60,9 +74,28 @@ class GhReleasePaced(unittest.TestCase):
 
     def run_it(self, **extra):
         env = dict(os.environ, PATH=f"{self.d}/bin:" + os.environ["PATH"], FAKE_DIR=str(self.state),
-                   GH_RETRY_DELAY="0", GH_RETRY_RATE_DELAY="0", BATCH="5", PAUSE="0", GITHUB_REPOSITORY="x/y", GITHUB_SHA="abc", **extra)
+                   GH_RETRY_DELAY="0", BATCH="5", GITHUB_REPOSITORY="x/y", GITHUB_SHA="abc")
+        for name in ("RATE", "GH_RETRY_RATE_DELAY", "GH_RETRY_RATE_ATTEMPTS", "GH_RETRY_MAX_DELAY"):
+            env.pop(name, None)
+        env.update(extra)
         return subprocess.run([str(SCRIPT), "t1", str(self.src), "title", "notes"], env=env,
                               capture_output=True, text=True)
+
+    def reset(self):
+        shutil.rmtree(self.state)
+        self.state.mkdir()
+
+    def most_files_in_a_minute(self):
+        """The most files that any 60 seconds can have seen, wherever in its upload each file went out."""
+        times = [tuple(map(int, line.split())) for line in (self.state / "times").read_text().splitlines()]
+        return max(sum(n for _, end, n in times[:i + 1] if end > start - 60) for i, (start, _, _) in enumerate(times))
+
+    def sleeps(self):
+        log = self.state / "sleeps"
+        return [int(n) for n in log.read_text().split()] if log.exists() else []
+
+    def sent(self):
+        return [line.split() for line in (self.state / "sent").read_text().splitlines()]
 
     def published_matches_src(self):
         self.assertEqual((self.state / "draft").read_text().strip(), "false")
@@ -82,6 +115,69 @@ class GhReleasePaced(unittest.TestCase):
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertIn("secondary rate limit", r.stderr)
         self.published_matches_src()
+
+    def test_after_a_rate_limit_only_the_missing_files_are_sent_again(self):
+        r = self.run_it(FAIL_UPLOAD="2")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        names = sorted(p.name for p in self.src.iterdir())
+        # the refused upload had stored f05; the other four of its batch follow
+        self.assertEqual(self.sent()[1:3], [names[5:10], names[6:10]])
+        self.assertEqual(self.sleeps(), [60])
+
+    def test_after_a_rate_limit_the_pace_is_halved(self):
+        r = self.run_it(RATE="10")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(self.most_files_in_a_minute(), 10)
+        self.reset()
+        r = self.run_it(RATE="10", FAIL_UPLOAD="1")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.published_matches_src()
+        self.assertEqual(self.most_files_in_a_minute(), 5)
+
+    def test_a_lasting_rate_limit_gives_up_and_publishes_nothing(self):
+        for error in ("HTTP 403: You have exceeded a secondary rate limit", "HTTP 429: Too Many Requests"):
+            with self.subTest(error):
+                self.reset()
+                r = self.run_it(UPLOAD_ERROR=error, GH_RETRY_RATE_ATTEMPTS="6", GH_RETRY_MAX_DELAY="300")
+                self.assertNotEqual(r.returncode, 0)
+                self.assertEqual(len(self.sent()), 6)
+                self.assertEqual(self.sleeps(), [60, 120, 240, 300, 300])
+                self.assertEqual((self.state / "draft").read_text().strip(), "true")
+
+    def test_another_upload_error_stops_at_once(self):
+        r = self.run_it(UPLOAD_ERROR="HTTP 403: Resource not accessible by integration")
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("Resource not accessible", r.stderr)
+        self.assertEqual(len(self.sent()), 1)
+        self.assertEqual(self.sleeps(), [])
+        self.assertEqual((self.state / "draft").read_text().strip(), "true")
+
+    def test_the_default_pace_keeps_to_80_files_a_minute(self):
+        for i in range(23, 170):
+            (self.src / f"f{i:03d}-1-aarch64.pkg.tar.zst").write_text(f"pkg {i}\n")
+        r = self.run_it(BATCH="40", UPLOAD_SECONDS="9")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.published_matches_src()
+        self.assertEqual([len(names) for names in self.sent()], [40, 40, 40, 40, 10])
+        self.assertEqual(self.most_files_in_a_minute(), 80)
+        # batches 3 and 5 wait for room in the minute, 2 and 4 follow at once
+        self.assertEqual(self.sleeps(), [52, 52])
+
+    def test_a_slow_upload_adds_no_pause(self):
+        r = self.run_it(RATE="10", UPLOAD_SECONDS="70")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(len(self.sent()), 5)
+        self.assertEqual(self.sleeps(), [])
+
+    def test_a_resumed_draft_does_not_wait_for_files_it_has(self):
+        self.draft()
+        for p in sorted(self.src.iterdir())[:-1]:
+            (self.state / "assets" / p.name).write_bytes(p.read_bytes())
+        r = self.run_it(RATE="5")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.published_matches_src()
+        self.assertEqual([len(names) for names in self.sent()], [1])
+        self.assertEqual(self.sleeps(), [])
 
     def test_a_rerun_resumes_a_half_uploaded_draft(self):
         self.draft()
