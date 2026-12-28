@@ -104,7 +104,8 @@ echo "cmdline: root=UUID={UUID} rw $words" > {self.limine_conf}''')
 class AuroraHibernateTests(unittest.TestCase):
     def test_units_run_only_with_the_layout(self):
         for name in UNITS:
-            self.assertIn(LAYOUT, (PKG / name).read_text().splitlines(), name)
+            # The setup runs everywhere: it also makes an image invalid that a boot without the layout left.
+            self.assertEqual(LAYOUT in (PKG / name).read_text().splitlines(), name != 'aurora-hibernate-setup.service', name)
         setup = ini(PKG / 'aurora-hibernate-setup.service')
         self.assertEqual(setup['Service']['Type'], 'oneshot')
         self.assertIn('display-manager.service', setup['Unit']['Before'].split())
@@ -155,6 +156,49 @@ class AuroraHibernateTests(unittest.TestCase):
             self.assertEqual(result.returncode, 0)
             self.assertIn("no 'disk'", result.stdout)
             self.assertFalse((Path(tmp) / 'dropin.cfg').exists())
+
+    def test_an_image_that_a_boot_did_not_resume_is_made_invalid(self):
+        """Also by a boot that offers no hibernation: the next one may, and would resume it."""
+        def no_layout(s):
+            (s.tmp / 'dt/chosen/aura,hibernate-layout').unlink()
+
+        def no_disk(s):
+            (s.power / 'state').write_text('freeze mem\n')
+
+        def switched_off(s):
+            (s.tmp / 'conf').write_text(f'SWAP_FILE={s.swap}\nHIBERNATE=no\n')
+
+        def another_file_now(s):
+            no_layout(s)
+            s.made.write_text(f'{s.swap}\n\n')
+            (s.tmp / 'conf').write_text(f'SWAP_FILE={s.tmp}/another\n')
+
+        def nothing(s):
+            pass
+        for signature, page, on, change, gone in (
+                (b'S1SUSPEND\0', 16384, False, no_layout, True), (b'S1SUSPEND\0', 16384, False, no_disk, True),
+                (b'S1SUSPEND\0', 16384, False, switched_off, True), (b'S1SUSPEND\0', 16384, False, another_file_now, True),
+                (b'S1SUSPEND\0', 16384, False, nothing, True), (b'S1SUSPEND\0', 4096, False, no_layout, True),
+                (b'SWAPSPACE2', 16384, False, no_layout, False), (b'S1SUSPEND\0', 16384, True, no_layout, False)):
+            with self.subTest(signature=signature, page=page, on=on, change=change.__name__), tempfile.TemporaryDirectory() as tmp:
+                s = Setup(tmp)
+                change(s)
+                s.swap.write_bytes(bytes(page - 10) + signature + b'x' * 65536)
+                stub(s.bin, 'swapon', f'[[ $1 == --show* && {int(on)} == 1 ]] && echo {s.swap}; exit 0')
+                stub(s.bin, 'mkswap', f'echo mkswap "$@" >> {s.calls}')
+                result = s.run()
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.assertEqual(f'mkswap -p 16384 {s.swap}' in s.calls_text(), gone, s.calls_text())
+                self.assertEqual('did not resume' in result.stdout, gone)
+        with tempfile.TemporaryDirectory() as tmp:
+            # It could not be done: the unit says so, and nothing else happens.
+            s = Setup(tmp)
+            s.swap.write_bytes(bytes(16374) + b'S1SUSPEND\0')
+            stub(s.bin, 'swapon', 'exit 0')
+            stub(s.bin, 'mkswap', 'exit 1')
+            result = s.run()
+            self.assertEqual((result.returncode, s.resume()), (1, ('0:0', '0')))
+            self.assertIn('could not make the image', result.stdout)
 
     def test_resume_target_only_after_the_boot_loader_took_the_words(self):
         with tempfile.TemporaryDirectory() as tmp:

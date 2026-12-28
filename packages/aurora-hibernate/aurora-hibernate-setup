@@ -13,7 +13,9 @@
 # Refuses an encrypted root whose swap file would be on an unencrypted device.
 # --disable (HIBERNATE=no runs it too) withdraws the resume target, the drop-in and the boot loader's words
 # and turns the file off; --remove (the package's pre_remove) also deletes the file and the subvolume this
-# script made. Does nothing on a Mac without the layout. Settings: /etc/aurora-hibernate.conf.
+# script made. Settings: /etc/aurora-hibernate.conf.
+# Before all of that, on every Mac and with every kernel: an image that this boot did not resume is made
+# invalid. On a Mac without the layout that is all it does.
 set -uo pipefail
 
 conf=${AURORA_HIBERNATE_CONF:-/etc/aurora-hibernate.conf}
@@ -84,6 +86,37 @@ withdraw_resume() {
   return 0
 }
 
+# The kernel's page size: the swap header and resume_offset count in it. Not getconf alone: a process tree
+# run with 4K user pages (user4k) on the 16K kernel sees 4096 there. The default huge page is a PMD, which
+# tells the kernel page in every process.
+kernel_page_size() {
+  case "$(awk '/^Hugepagesize:/ {print $2}' "$meminfo" 2>/dev/null)" in
+    2048) echo 4096 ;; 32768) echo 16384 ;; 524288) echo 65536 ;; *) getconf PAGESIZE ;;
+  esac
+}
+page=$(kernel_page_size)
+in_use() { swapon --show=NAME --noheadings | grep -xF -- "$1" >/dev/null; }
+
+# This boot has mounted the file systems that an image in FILE remembers, so nothing may ever resume it: a
+# later boot would write the old memory over a disk that has moved on. The kernel of this boot may know no
+# hibernation while the next one does (a kernel picked in the boot menu), so this asks for neither the layout
+# nor "disk". The kernel puts S1SUSPEND where the swap signature was, at the end of the first page of the
+# kernel that wrote it.
+drop_stale_image() {
+  local file=$1 size
+  [[ -f $file ]] && ! in_use "$file" || return 0
+  for size in 4096 16384 65536; do
+    [[ $(head -c "$size" "$file" | tail -c 10 | tr -d '\0') == S1SUSPEND ]] || continue
+    mkswap -p "$page" "$file" >/dev/null || { log "could not make the image in $file invalid: do not boot a kernel with resume= until $file is deleted"; return 1; }
+    log "$file held an image that this boot did not resume: made invalid"
+    return 0
+  done
+}
+recorded=""
+[[ ! -s $made ]] || recorded=$(sed -n 1p "$made")
+[[ -z $recorded || $recorded == "$SWAP_FILE" ]] || drop_stale_image "$recorded" || exit 1
+drop_stale_image "$SWAP_FILE" || exit 1
+
 if [[ $mode != setup ]]; then
   withdraw_resume
   if [[ -f $dropin ]]; then
@@ -91,14 +124,13 @@ if [[ $mode != setup ]]; then
     refresh_boot_loader || log "could not refresh the boot loader: resume= stays on its command line until its next update"
     log "removed $dropin"
   fi
-  file=$SWAP_FILE
-  [[ ! -s $made ]] || file=$(sed -n 1p "$made")
-  if swapon --show=NAME --noheadings | grep -qxF "$file"; then
+  file=${recorded:-$SWAP_FILE}
+  if in_use "$file"; then
     swapoff "$file" && log "turned $file off" || log "could not turn $file off"
   fi
   if [[ $mode == remove && -s $made ]]; then
     subvol=$(sed -n 2p "$made")
-    if ! swapon --show=NAME --noheadings | grep -qxF "$file"; then
+    if ! in_use "$file"; then
       rm -f "$file" && log "deleted $file"
       if [[ -n $subvol ]]; then
         btrfs subvolume delete "$subvol" >/dev/null 2>&1 && log "deleted the subvolume $subvol" || log "kept $subvol (not empty or not a subvolume)"
@@ -112,22 +144,14 @@ fi
 [[ -e $dt/chosen/aura,hibernate-layout ]] || exit 0
 grep -qw disk "$power/state" 2>/dev/null || { log "the kernel offers no hibernation (no 'disk' in $power/state)"; exit 0; }
 
-# The kernel's page size: the swap header and resume_offset count in it. Not getconf alone: a process tree
-# run with 4K user pages (user4k) on the 16K kernel sees 4096 there. The default huge page is a PMD, which
-# tells the kernel page in every process.
-kernel_page_size() {
-  case "$(awk '/^Hugepagesize:/ {print $2}' "$meminfo" 2>/dev/null)" in
-    2048) echo 4096 ;; 32768) echo 16384 ;; 524288) echo 65536 ;; *) getconf PAGESIZE ;;
-  esac
-}
 physical_start() { btrfs inspect-internal map-swapfile "$1" 2>/dev/null | awk '/^Physical start:/ {print $3}'; }
 # The block device of the file system at PATH, through any /dev/mapper link (an encrypted root is
 # /dev/mapper/root -> /dev/dm-0).
 block_device() { local s; s=$(findmnt -n -o SOURCE -T "$1") || return 1; s=${s%%\[*}; readlink -f "$s"; }
-# Whether DEVICE sits on dm-crypt anywhere below it.
-encrypted() { lsblk -s -n -r -o TYPE "$1" 2>/dev/null | grep -qx crypt; }
+# Whether DEVICE sits on dm-crypt anywhere below it. Not grep -q: it leaves early, the writer may die of that,
+# and pipefail would turn the "yes" into a "no".
+encrypted() { lsblk -s -n -r -o TYPE "$1" 2>/dev/null | grep -x crypt >/dev/null; }
 
-page=$(kernel_page_size)
 [[ $SWAP_FILE == /?* && $SWAP_FILE != */ ]] || { log "SWAP_FILE=$SWAP_FILE is not an absolute file path"; exit 1; }
 dir=${SWAP_FILE%/*}; dir=${dir:-/}
 
@@ -190,11 +214,10 @@ if encrypted "$(block_device /)" && ! encrypted "$(block_device "$SWAP_FILE")"; 
   exit 0
 fi
 
-swaps=$(swapon --show=NAME --noheadings)
-if ! grep -qxF "$SWAP_FILE" <<<"$swaps"; then
+if ! in_use "$SWAP_FILE"; then
   # No priority given: the kernel's automatic ones are below every explicit one, so a zram swap (which sets
-  # one) takes everyday paging first and leaves this file free for the image. A file that still holds an image (a boot that did not resume it) is made a plain swap again: this boot
-  # already mounted the file systems the image remembers, so it can never be resumed safely.
+  # one) takes everyday paging first and leaves this file free for the image. A file without a swap header of
+  # this kernel's page size is made a swap file again.
   swapon "$SWAP_FILE" 2>/dev/null || { mkswap -p "$page" "$SWAP_FILE" >/dev/null && swapon "$SWAP_FILE"; } || exit 1
 fi
 

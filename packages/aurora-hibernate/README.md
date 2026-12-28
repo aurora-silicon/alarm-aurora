@@ -3,7 +3,8 @@
 Hibernation (suspend to disk) on Macs whose boot loader gives Linux a fixed hibernation layout.
 aura publishes `/chosen/aura,hibernate-layout` on T6040 and T8142 (the M5 MacBook Airs J813 and
 J815, the M5 MacBook Pro J704), and a kernel with hibernation support for the chip then offers
-`disk` in `/sys/power/state`. Without both, every unit here is skipped and nothing is set up.
+`disk` in `/sys/power/state`. Without both, nothing is set up; an image left from before is still made
+invalid (below).
 
 It needs a kernel with `CONFIG_HIBERNATION` and `CONFIG_APPLE_AURA_HIBERNATE` (T8142:
 aurora-silicon/linux#4187), and an aura whose Stage 2 publishes the layout (aura#653, aura#660).
@@ -34,6 +35,9 @@ aurora-silicon/linux#4187), and an aura whose Stage 2 publishes the layout (aura
   partition read-write to find the disk key. `aurora-hibernate-mounts.service` unmounts every file
   system at or below `/boot` and `/efi` before the image is written and mounts them again after
   the resume. If one is busy, the hibernation is refused.
+- **No old image.** A boot that did not resume the image, for example with an older kernel picked in
+  the boot menu, writes to the disk that the image remembers. A later boot must not restore it, so
+  `aurora-hibernate-setup.service` makes it invalid at every boot, with any kernel and boot loader.
 - **Audio off across the hibernation.** A resume from disk starts from a cold boot: the AOP and
   the speaker amps come back unconfigured, and the restored kernel probes the AOP again.
   `aurora-hibernate-audio.service` runs after speakerguardd-v2's own sleep hook
