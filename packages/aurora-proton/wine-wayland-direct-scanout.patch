@@ -1,0 +1,436 @@
+--- a/dlls/win32u/vulkan.c
++++ b/dlls/win32u/vulkan.c
+@@ -3633,6 +3633,11 @@
+ static BOOL surface_get_fshack_dpi( struct surface *surface )
+ {
+     UINT dpi = NtUserGetDpiForWindow( surface->hwnd ), raw = NtUserGetWinMonitorDpi( surface->hwnd, MDT_RAW_DPI );
++    /* On Wayland, wp_viewporter scales the swapchain natively in the compositor
++     * (and display hardware), and host surfaces report currentExtent == UINT32_MAX
++     * with minImageExtent == 1x1, so fshack would both shrink the swapchain to 1x1
++     * and force an uncompressed STORAGE_BIT compute blit. */
++    if (surface->obj.instance->extensions.has_VK_KHR_wayland_surface) return 0;
+     return fshack_enabled && dpi != raw ? raw : 0;
+ }
+ 
+@@ -4993,15 +4998,45 @@
+ 
+     /* If the swapchain image size is not equal to the presentation size (e.g. because of DPI virtualization or
+      * display mode change emulation), MoltenVK's vkQueuePresentKHR returns VK_SUBOPTIMAL_KHR.
+-     * Create the swapchain with VkSwapchainPresentScalingCreateInfoEXT to avoid this.
++     * Create the swapchain with VkSwapchainPresentScalingCreateInfoEXT to avoid this when the host
++     * surface actually supports stretch scaling, preserving any application pNext chain.
+      */
+     if (get_swapchain_surface_rect( surface->hwnd, &client_rect, NtUserGetWinMonitorDpi( surface->hwnd, MDT_WINE_RAW_DPI ) ) &&
+         !extents_equals( &create_info_host.imageExtent, &client_rect ) &&
++        !find_next_struct( create_info_host.pNext, VK_STRUCTURE_TYPE_SWAPCHAIN_PRESENT_SCALING_CREATE_INFO_EXT ) &&
+         instance->extensions.has_VK_EXT_surface_maintenance1 &&
+-        physical_device->extensions.has_VK_KHR_swapchain_maintenance1)
++        (device->extensions.has_VK_EXT_swapchain_maintenance1 ||
++         device->extensions.has_VK_KHR_swapchain_maintenance1) &&
++        instance->p_vkGetPhysicalDeviceSurfaceCapabilities2KHR)
+     {
+-        scaling.scalingBehavior = VK_PRESENT_SCALING_STRETCH_BIT_EXT;
+-        create_info_host.pNext = &scaling;
++        VkSurfacePresentModeEXT present_mode_info =
++        {
++            .sType = VK_STRUCTURE_TYPE_SURFACE_PRESENT_MODE_EXT,
++            .presentMode = create_info_host.presentMode,
++        };
++        VkPhysicalDeviceSurfaceInfo2KHR surface_info =
++        {
++            .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SURFACE_INFO_2_KHR,
++            .pNext = &present_mode_info,
++            .surface = create_info_host.surface,
++        };
++        VkSurfacePresentScalingCapabilitiesEXT scaling_caps =
++        {
++            .sType = VK_STRUCTURE_TYPE_SURFACE_PRESENT_SCALING_CAPABILITIES_EXT,
++        };
++        VkSurfaceCapabilities2KHR caps2 =
++        {
++            .sType = VK_STRUCTURE_TYPE_SURFACE_CAPABILITIES_2_KHR,
++            .pNext = &scaling_caps,
++        };
++        if (!instance->p_vkGetPhysicalDeviceSurfaceCapabilities2KHR( physical_device->host.physical_device,
++                                                                   &surface_info, &caps2 ) &&
++            (scaling_caps.supportedPresentScaling & VK_PRESENT_SCALING_STRETCH_BIT_EXT))
++        {
++            scaling.pNext = create_info_host.pNext;
++            scaling.scalingBehavior = VK_PRESENT_SCALING_STRETCH_BIT_EXT;
++            create_info_host.pNext = &scaling;
++        }
+     }
+ 
+     if (!(swapchain = calloc( 1, sizeof(*swapchain) ))) return VK_ERROR_OUT_OF_HOST_MEMORY;
+--- a/dlls/winewayland.drv/wayland_surface.c
++++ b/dlls/winewayland.drv/wayland_surface.c
+@@ -116,28 +116,44 @@
+     return region;
+ }
+ 
+-static void wayland_surface_sync_shape_input_region(struct wayland_surface *surface, HRGN shape_region)
++static BOOL wayland_surface_sync_shape_input_region(struct wayland_surface *surface, HRGN shape_region)
+ {
+-    DWORD exstyle = NtUserGetWindowLongW(surface->hwnd, GWL_EXSTYLE);
++    DWORD exstyle = surface->window.exstyle;
+     BOOL transparent = (exstyle & WS_EX_TRANSPARENT) && (exstyle & WS_EX_LAYERED);
++    BOOL changed = (surface->empty_input_region != transparent);
+     struct wl_region *region = NULL;
+ 
+     if (transparent)
+     {
+         region = wl_compositor_create_region(process_wayland.wl_compositor);
+-        if (region) wl_surface_set_input_region(surface->wl_surface, region);
++        if (region)
++        {
++            wl_surface_set_input_region(surface->wl_surface, region);
++            surface->empty_input_region = TRUE;
++        }
++        else changed = FALSE;
+     }
+     else if (shape_region)
+     {
+         region = wayland_surface_create_shape_input_region(surface, shape_region);
+-        if (region) wl_surface_set_input_region(surface->wl_surface, region);
++        if (region)
++        {
++            wl_surface_set_input_region(surface->wl_surface, region);
++            surface->empty_input_region = FALSE;
++        }
++        else changed = FALSE;
++    }
++    else
++    {
++        wl_surface_set_input_region(surface->wl_surface, NULL);
++        surface->empty_input_region = FALSE;
+     }
+-    else wl_surface_set_input_region(surface->wl_surface, NULL);
+ 
+     if (region) wl_region_destroy(region);
++    return changed;
+ }
+ 
+-static HRGN wayland_surface_get_window_shape_region(HWND hwnd)
++HRGN wayland_surface_get_window_shape_region(HWND hwnd)
+ {
+     HRGN shape_region = NtGdiCreateRectRgn(0, 0, 0, 0);
+ 
+@@ -151,14 +167,24 @@
+     return shape_region;
+ }
+ 
+-void wayland_surface_sync_window_regions(struct wayland_surface *surface,
++BOOL wayland_surface_sync_input_region(struct wayland_surface *surface, HRGN shape_region)
++{
++    /* Retain a focusable host window when the compositor cannot minimize it. */
++    if (wayland_surface_is_toplevel(surface) && surface->window.minimized &&
++        !wayland_surface_supports_minimize(surface)) return FALSE;
++
++    return wayland_surface_sync_shape_input_region(surface, shape_region);
++}
++
++BOOL wayland_surface_sync_window_regions(struct wayland_surface *surface,
+                                          struct window_surface *window_surface)
+ {
+     HRGN shape_region, owned_shape_region = 0;
++    BOOL input_region_changed;
+ 
+     /* Retain a focusable host window when the compositor cannot minimize it. */
+     if (wayland_surface_is_toplevel(surface) && surface->window.minimized &&
+-        !wayland_surface_supports_minimize(surface)) return;
++        !wayland_surface_supports_minimize(surface)) return FALSE;
+ 
+     if (window_surface && window_surface->shape_region)
+         shape_region = window_surface->shape_region;
+@@ -166,11 +192,12 @@
+         shape_region = owned_shape_region =
+             wayland_surface_get_window_shape_region(surface->hwnd);
+ 
+-    wayland_surface_sync_shape_input_region(surface, shape_region);
++    input_region_changed = wayland_surface_sync_shape_input_region(surface, shape_region);
+     wayland_surface_set_region_constraints(surface, shape_region,
+                                            window_surface ? window_surface->clip_region : 0);
+ 
+     if (owned_shape_region) NtGdiDeleteObjectApp(owned_shape_region);
++    return input_region_changed;
+ }
+ 
+ static void request_window_surface_expose(HWND hwnd, BOOL allow_inline)
+@@ -2360,7 +2387,9 @@
+     if (surface->stack_below_parent)
+         wl_subsurface_place_below(surface->wl_subsurface,
+                                   toplevel_surface->wl_surface);
+-    else if (toplevel_data->client_surface && toplevel_data->client_surface->wl_subsurface)
++    else if (toplevel_data->client_surface && toplevel_data->client_surface->wl_subsurface &&
++             toplevel_data->client_surface->stack_above_parent &&
++             !wayland_surface_repaint_suspended(toplevel_surface))
+         wl_subsurface_place_above(surface->wl_subsurface,
+                                   toplevel_data->client_surface->wl_surface);
+     else
+@@ -2639,13 +2668,37 @@
+     client->stack_above_parent = stack_above_parent;
+ }
+ 
++static void wayland_client_surface_apply_opaque(struct wayland_client_surface *client, BOOL opaque)
++{
++    struct wl_region *region = NULL;
++
++    if (opaque)
++    {
++        if (!(region = wl_compositor_create_region(process_wayland.wl_compositor)))
++        {
++            ERR("Failed to create client opaque region\n");
++            return;
++        }
++        /* Surface-local regions are clipped by the compositor. Cover future
++         * resizes as well, independently of buffer scale and viewport size. */
++        wl_region_add(region, 0, 0, INT32_MAX, INT32_MAX);
++    }
++
++    /* Let the next WSI buffer commit apply the pending opacity state. */
++    wl_surface_set_opaque_region(client->wl_surface, region);
++    if (region) wl_region_destroy(region);
++    client->opaque = opaque;
++}
++
+ static BOOL wayland_surface_reconfigure_client(struct wayland_surface *surface,
+                                                struct wayland_client_surface *client,
+                                                const RECT *client_rect,
+                                                BOOL stack_above_parent)
+ {
+     struct wayland_window_config *window = &surface->window;
+-    BOOL rect_changed, stack_changed;
++    struct wayland_win_data *client_data;
++    DWORD client_exstyle;
++    BOOL rect_changed, stack_changed, opaque;
+     RECT rect = *client_rect;
+ 
+     /* The offset of the client area origin relatively to the window origin. */
+@@ -2655,6 +2708,19 @@
+ 
+     TRACE("hwnd=%p rect=%s\n", surface->hwnd, wine_dbgstr_rect(&rect));
+ 
++    if (client->client.hwnd == surface->hwnd)
++        client_exstyle = window->exstyle;
++    else
++    {
++        client_data = wayland_win_data_get_nolock(client->client.hwnd);
++        client_exstyle = client_data ? client_data->exstyle : 0;
++    }
++    opaque = !ReadAcquire(&client->has_alpha) &&
++             !(client_exstyle & WS_EX_LAYERED) &&
++             !(window->exstyle & WS_EX_LAYERED);
++    if (opaque != client->opaque)
++        wayland_client_surface_apply_opaque(client, opaque);
++
+     rect_changed = !EqualRect(&client->rect, &rect);
+     stack_changed = client->stack_above_parent != stack_above_parent;
+ 
+@@ -3657,7 +3723,7 @@
+ 
+ BOOL wayland_surface_attach_transparent_carrier(struct wayland_surface *surface)
+ {
+-    return wayland_surface_attach_carrier(surface, FALSE, FALSE);
++    return wayland_surface_attach_carrier(surface, FALSE, TRUE);
+ }
+ 
+ static BOOL wayland_surface_attach_opaque_carrier(struct wayland_surface *surface)
+@@ -5388,25 +5454,46 @@
+ void wayland_client_surface_set_alpha(struct client_surface *client, BOOL alpha)
+ {
+     struct wayland_client_surface *surface = impl_from_client_surface(client);
+-    struct wl_region *region = NULL;
+-
+-    surface->has_alpha = alpha;
+-
+-    if (!alpha)
+-    {
+-        if (!(region = wl_compositor_create_region(process_wayland.wl_compositor)))
++    DWORD client_exstyle = NtUserGetWindowLongW(client->hwnd, GWL_EXSTYLE);
++    HWND ancestor = NtUserGetAncestor(client->hwnd, GA_ROOT);
++    DWORD ancestor_exstyle = !ancestor ? 0 :
++        (ancestor == client->hwnd ? client_exstyle : NtUserGetWindowLongW(ancestor, GWL_EXSTYLE));
++    struct wayland_win_data *data, *toplevel_data;
++    DWORD effective_client_exstyle, toplevel_exstyle;
++    BOOL opaque;
++
++    for (;;)
++    {
++        data = wayland_win_data_get(client->hwnd);
++        effective_client_exstyle = data ? data->exstyle : client_exstyle;
++        if (!data || !surface->toplevel)
+         {
+-            ERR("Failed to create client opaque region\n");
+-            return;
++            toplevel_exstyle = (data && ancestor == client->hwnd) ? data->exstyle : ancestor_exstyle;
++            break;
+         }
+-        /* Surface-local regions are clipped by the compositor. Cover future
+-         * resizes as well, independently of buffer scale and viewport size. */
+-        wl_region_add(region, 0, 0, INT32_MAX, INT32_MAX);
++        if ((toplevel_data = wayland_win_data_get_nolock(surface->toplevel)))
++        {
++            toplevel_exstyle = toplevel_data->wayland_surface ?
++                toplevel_data->wayland_surface->window.exstyle : toplevel_data->exstyle;
++            break;
++        }
++        if (surface->toplevel == ancestor)
++        {
++            toplevel_exstyle = ancestor_exstyle;
++            break;
++        }
++        ancestor = surface->toplevel;
++        wayland_win_data_release(data);
++        ancestor_exstyle = NtUserGetWindowLongW(ancestor, GWL_EXSTYLE);
+     }
+ 
+-    /* Let the next WSI buffer commit apply the pending opacity state. */
+-    wl_surface_set_opaque_region(surface->wl_surface, region);
+-    if (region) wl_region_destroy(region);
++    opaque = !alpha &&
++             !(effective_client_exstyle & WS_EX_LAYERED) &&
++             !(toplevel_exstyle & WS_EX_LAYERED);
++
++    InterlockedExchange(&surface->has_alpha, !!alpha);
++    wayland_client_surface_apply_opaque(surface, opaque);
++    if (data) wayland_win_data_release(data);
+ }
+ 
+ /**********************************************************************
+--- a/dlls/winewayland.drv/waylanddrv.h
++++ b/dlls/winewayland.drv/waylanddrv.h
+@@ -455,6 +455,7 @@
+     struct zwp_linux_dmabuf_feedback_v1 *dmabuf_feedback;
+     /* if true then the client surface has an alpha channel controlling transparency */
+     BOOL has_alpha;
++    BOOL opaque;
+     BOOL has_presented;
+     struct wayland_visual_constraint visual_constraint;
+ };
+@@ -533,6 +534,7 @@
+     struct wayland_surface_config pending, requested, processing, current;
+     struct wayland_toplevel_size_limits toplevel_size_limits;
+     BOOL resizing;
++    BOOL empty_input_region;
+     UINT resize_edge; /* WMSZ_* for a resize initiated through WM_SYSCOMMAND */
+     /* TODO: We can remove this once FSHack is implemented in opengl and vulkan upstream for all drivers.
+      * The opengl implementation is already merged. Then we would only need to ensure contents via expose. */
+@@ -605,8 +607,10 @@
+ BOOL wayland_surface_get_max_track_size(struct wayland_surface *surface, SIZE *size);
+ BOOL wayland_surface_has_hwnd_dmabuf_content(struct wayland_surface *surface);
+ BOOL wayland_surface_client_is_unmaskable(struct wayland_surface *surface);
+-void wayland_surface_sync_window_regions(struct wayland_surface *surface,
++BOOL wayland_surface_sync_window_regions(struct wayland_surface *surface,
+                                          struct window_surface *window_surface);
++HRGN wayland_surface_get_window_shape_region(HWND hwnd);
++BOOL wayland_surface_sync_input_region(struct wayland_surface *surface, HRGN shape_region);
+ BOOL wayland_surface_attach_transparent_carrier(struct wayland_surface *surface);
+ void wayland_surface_prepare_direct_dmabuf_shm_commit(struct wayland_surface *surface);
+ void wayland_surface_finish_direct_dmabuf_shm_commit(struct wayland_surface *surface);
+@@ -692,6 +696,8 @@
+     struct rb_entry entry;
+     /* hwnd that this private data belongs to */
+     HWND hwnd;
++    /* cached GWL_EXSTYLE, kept in sync without taking user_mutex under win_data_mutex */
++    DWORD exstyle;
+     /* last driver cursor, including NULL, survives Wayland surface recreation */
+     HCURSOR hcursor;
+     /* last buffer that was set as window contents */
+--- a/dlls/winewayland.drv/window.c
++++ b/dlls/winewayland.drv/window.c
+@@ -83,6 +83,7 @@
+     if (!(data = calloc(1, sizeof(*data)))) return NULL;
+ 
+     data->hwnd = hwnd;
++    data->exstyle = NtUserGetWindowLongW(hwnd, GWL_EXSTYLE);
+     data->rects = *rects;
+     data->ime_enabled = FALSE;
+     data->num_ime_children = 0;
+@@ -448,6 +449,7 @@
+             TRACE("hwnd=%p keeping minimized toplevel without host minimize support\n", data->hwnd);
+             NtUserPostMessage(data->hwnd, WM_WINE_WINDOW_STATE_CHANGED, 0, 0);
+         }
++        surface->window.exstyle = exstyle;
+         surface->window.minimized = TRUE;
+     }
+     else wayland_win_data_get_config(data, &surface->window);
+@@ -479,7 +481,9 @@
+         wayland_client_surfaces_attach(data, data->hwnd);
+     else
+         wayland_client_surfaces_attach(data, NULL);
+-    wayland_surface_sync_window_regions(surface, window_surface);
++    if (wayland_surface_sync_window_regions(surface, window_surface) &&
++        role != WAYLAND_SURFACE_ROLE_NONE)
++        wl_surface_commit(surface->wl_surface);
+ 
+     /* Size/position changes affect the effective pointer constraint, so update
+      * it as needed. */
+@@ -957,6 +961,7 @@
+     BOOL tray_menu = swp_flags & WINE_SWP_TRAY_MENU;
+     BOOL notification = FALSE;
+     BOOL use_layer_shell = FALSE;
++    DWORD exstyle = NtUserGetWindowLongW(hwnd, GWL_EXSTYLE);
+ 
+     /* A hit-test owner hint may be one of our own dialogs. Do not invert
+      * the Win32 owner chain by turning its owner into an xdg_popup above it. */
+@@ -1029,6 +1034,7 @@
+         toplevel_surface = NULL;
+     }
+ 
++    data->exstyle = exstyle;
+     data->rects = *new_rects;
+     data->is_fullscreen = fullscreen;
+     data->managed = managed;
+@@ -1456,21 +1462,47 @@
+     struct wayland_win_data *data;
+     struct wayland_surface *surface;
+     DWORD changed = style->styleNew ^ style->styleOld;
++    HRGN shape_region = 0;
+ 
+     TRACE("hwnd=%p offset=%d\n", hwnd, offset);
+ 
+     if (hwnd == NtUserGetDesktopWindow()) return;
+-    if (!(data = wayland_win_data_get(hwnd))) return;
+ 
+-    /* Changing WS_EX_LAYERED resets attributes */
+-    if (offset == GWL_EXSTYLE && (changed & WS_EX_LAYERED))
++    if (offset == GWL_EXSTYLE && (changed & (WS_EX_TRANSPARENT | WS_EX_LAYERED)) &&
++        !((style->styleNew & WS_EX_TRANSPARENT) && (style->styleNew & WS_EX_LAYERED)))
++        shape_region = wayland_surface_get_window_shape_region(hwnd);
++
++    if (!(data = wayland_win_data_get(hwnd)))
++    {
++        if (shape_region) NtGdiDeleteObjectApp(shape_region);
++        return;
++    }
++
++    if (offset == GWL_EXSTYLE)
+     {
++        data->exstyle = style->styleNew;
+         if ((surface = data->wayland_surface))
+-            wayland_surface_set_opacity(surface, 0, 0);
+-        data->layered_attribs_set = FALSE;
++            surface->window.exstyle = style->styleNew;
++
++        /* Changing WS_EX_LAYERED resets attributes */
++        if (changed & WS_EX_LAYERED)
++        {
++            if ((surface = data->wayland_surface))
++                wayland_surface_set_opacity(surface, 0, 0);
++            data->layered_attribs_set = FALSE;
++        }
++
++        if ((changed & (WS_EX_TRANSPARENT | WS_EX_LAYERED)) &&
++            (surface = data->wayland_surface) &&
++            wayland_surface_sync_input_region(surface, shape_region))
++        {
++            wl_surface_commit(surface->wl_surface);
++            wl_display_flush(process_wayland.wl_display);
++        }
+     }
+ 
+     wayland_win_data_release(data);
++    if (shape_region) NtGdiDeleteObjectApp(shape_region);
+ }
+ 
+ /*****************************************************************

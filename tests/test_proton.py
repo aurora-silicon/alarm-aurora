@@ -451,7 +451,16 @@ class ProtonSources(unittest.TestCase):
         patches = subprocess.check_output(['bash', '-c', 'source "$1"; echo "${_ntdll_patches[*]}"',
                                            'fixture', str(recipe)], text=True).split()
         self.assertIn('ge-proton11-9/wine-arm64-futex-queue-fast-wake.patch', patches)
-        self.assertEqual(patches[-1], 'wine-arm64-yield-spin-backoff.patch')
+        self.assertEqual(patches[patches.index('wine-arm64-slim-syscall-dispatcher.patch') + 1],
+                         'wine-arm64-fast-emulation-return.patch')
+        self.assertIn('wine-win32u-message-poll-yield.patch', patches)
+        self.assertIn('wine-share-unaligned-image-sections.patch', patches)
+        self.assertEqual(patches[-4:], [
+            'wine-arm64-yield-spin-backoff.patch',
+            'ge-proton11-9/wine-ntdll-srwlock-shared-waiters.patch',
+            'ge-proton11-9/wine-ntdll-futex-queue-ttas-hash.patch',
+            'ge-proton11-9/wine-ntdll-sync-cache-contention.patch',
+        ])
 
     def test_dxvk_recipe_verifies_the_exact_set_it_installs(self):
         recipe = ROOT / 'packages/aurora-proton/PKGBUILD'
@@ -461,6 +470,12 @@ class ProtonSources(unittest.TestCase):
         verify = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(verify)
         self.assertCountEqual(dlls, [name + '.dll' for name in verify.DXVK_DLLS])
+        dxvk_patches = subprocess.check_output(['bash', '-c', 'source "$1"; echo "${_dxvk_patches[*]}"',
+                                                'fixture', str(recipe)], text=True).split()
+        ge_dxvk_patches = subprocess.check_output(['bash', '-c', 'source "$1"; echo "${_ge_dxvk_patches[*]}"',
+                                                   'fixture', str(recipe)], text=True).split()
+        self.assertEqual(dxvk_patches, [])
+        self.assertEqual(len(ge_dxvk_patches), 7)
 
     def test_recipe_matches_all_pinned_sources_host_fex_and_local_digests(self):
         pins = json.loads((ROOT / 'sources.json').read_text())
@@ -476,7 +491,7 @@ class ProtonSources(unittest.TestCase):
         expected[f"fex-{fex['commit']}.tar.gz::{fex['source_url']}"] = fex['sha256']
         for sub_name, sub_record in fex['extra_sources'].items():
             expected[f"{sub_name}-{sub_record['commit']}.tar.gz::{sub_record['source_url']}"] = sub_record['sha256']
-        self.assertEqual(len(expected), 32)
+        self.assertEqual(len(expected), 31)
         directory = ROOT / 'packages/aurora-proton'
         rows = subprocess.check_output(['bash', '-c', 'source "$1"; for i in "${!source[@]}"; do '
                                         'printf "%s %s\\n" "${source[$i]}" "${sha256sums[$i]}"; done',
@@ -489,3 +504,22 @@ class ProtonSources(unittest.TestCase):
         for name, digest in actual.items():
             if '::' not in name:
                 self.assertEqual(hashlib.sha256((directory / name).read_bytes()).hexdigest(), digest, name)
+
+    def test_recipe_enables_wayland_and_replaces_winewayland_so(self):
+        directory = ROOT / 'packages/aurora-proton'
+        build_ntdll = (directory / 'build-ntdll.sh').read_text()
+        self.assertIn('--with-wayland', build_ntdll)
+        self.assertNotIn('--without-wayland', build_ntdll)
+        self.assertIn("'HAVE_LIBWAYLAND_EGL 1'", build_ntdll)
+        self.assertIn("'HAVE_XKBCOMMON_XKBCOMMON_COMPOSE_H 1'", build_ntdll)
+        self.assertIn('dlls/winewayland.drv/winewayland.so', build_ntdll)
+        pkgbuild = (directory / 'PKGBUILD').read_text()
+        depends = subprocess.check_output(
+            ['bash', '-c', 'source "$1"; echo "${depends[*]}"', 'fixture', str(directory / 'PKGBUILD')],
+            text=True,
+        ).split()
+        for dep in ('wayland', 'libxkbcommon'):
+            self.assertIn(dep, depends)
+        self.assertIn('wine-wayland-direct-scanout.patch', pkgbuild)
+        self.assertIn('"files/lib/wine/aarch64-unix/winewayland.so"', pkgbuild)
+        self.assertGreaterEqual(pkgbuild.count('aarch64-unix/winewayland.so"'), 3)
