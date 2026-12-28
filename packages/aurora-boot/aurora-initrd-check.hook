@@ -1,0 +1,14 @@
+[Trigger]
+Operation = Install
+Operation = Upgrade
+Type = Path
+Target = usr/lib/modules/*/vmlinuz
+Target = usr/lib/modules/*/pkgbase
+Target = usr/lib/initcpio/*
+Target = etc/mkinitcpio.conf
+Target = etc/mkinitcpio.conf.d/*
+
+[Action]
+Description = Verifying Aurora initramfs matches kernel...
+When = PostTransaction
+Exec = /usr/libexec/aurora/aurora-initrd-check-all

@@ -7,16 +7,16 @@
 pkgbase=speakerguardd-v2
 pkgname=('speakerguardd-v2')
 pkgver=1.0.0alpha.2
-pkgrel=46
+pkgrel=48
 # Pin (speakerguardd main after v1.0.0-alpha.2: speakerguardd#200, #212, #213,
 # #215, #225, #226, #228, #229, #231, #232, #234, #236, #238, #239, #240,
 # #241, #242, #243, #244, #246, #248, #249, #250, #251, #252, #218, #262, #265, #266, #268, #270, #324, #325, #269, #326, #327, #328, #329, #331, #333, #332, #330, #336, #337, #338, #340, #345, #348, #350, #347, #301, #353, #342, #357, #354, #359, #204, #356, #362, #366, #364, #367, #368, #369, #370, #372, #373, #374, #375, #376, #377, #384, #382, #385, #399, #409, #411, #413, #410, #398, #289, #418, #419, #396, #421, #422, #424,
 # #439, #443, #440, #441, #442, #444, #445, #451, #447, #448, #449,
 # #450, #455, #456, #457, #461, #462, #463, #464, #466, #459, #473, #479,
 # #476, #472, #469, #471, #475, #477,
-# #481, #482, #483, #485, #486, #487, #489): update the first sha256sums entry and the
+# #481, #482, #483, #485, #486, #487, #489, #498): update the first sha256sums entry and the
 # speakerguardd-v2 pin in sources.json with this commit.
-_commit=f0fb8c1485c06b6731fe08159d87db87dde746ef
+_commit=2be6c1831cd503a1f8ff9d3e816c35935c02aeaa
 _src=speakerguardd-$_commit
 pkgdesc='In-graph speaker protection for Apple Silicon Macs (speakerguardd 1.0)'
 arch=('aarch64')
@@ -27,7 +27,7 @@ makedepends=('rust' 'cargo' 'python')
 install=speakerguardd-v2.install
 source=("$pkgbase-$_commit.tar.gz::https://codeload.github.com/aurora-silicon/speakerguardd/tar.gz/$_commit"
         README.md)
-sha256sums=('3ba596f59289dc2c5f14709971bcf73befa27926c7b34ffa2c78b2115eb99b58'
+sha256sums=('aa2ff32c7d2dcf9c9289abf7af7db34edf136c06dd4902dac9251396021bd7cf'
             'da2d4dcf2999ada7753dd64ed01574f80490c8bcb031f94a0765ca7b20ca3590')
 # The crates this package ships; the rig and benchmark crates stay out.
 _crates=(-p sgv2-core -p sgv2-lv2 -p sgv2-supervisor -p aurora-speaker-tuning)
@@ -49,6 +49,7 @@ from pathlib import Path
 lx = '/usr/lib/speakerguardd-v2'
 units = ['speakerguardd.service', 'speakerguardd-provision.service', 'speakerguardd-selfcheck.service',
          'speakerguardd-switchtest.service', 'speakerguardd-seat.service', 'speakerguardd-seat.path', 'speakerguardd-session.service', 'speakerguardd-graph.service',
+         'speakerguardd-ready.service',
          'speakerguardd-sleep.service', 'speakerguardd-mic.service']
 for u in units:
     s = Path('packaging/systemd', u).read_text()
@@ -85,6 +86,8 @@ must('speakerguardd-v2-sleep.service', 'Before=sleep.target', f'ExecCondition={l
      f'ExecStart={lx}/speakerguardd-provision sleep --unit speakerguardd-v2.service',
      f'ExecStop={lx}/speakerguardd-provision wake --unit speakerguardd-v2.service')
 must('speakerguardd-v2-session.service', f'ExecCondition={lx}/speakerguardd-provision is-seat')
+# The first desktop waits briefly while first-boot setup runs (speakerguardd#498).
+must('speakerguardd-v2-ready.service', f'ExecStart={lx}/speakerguardd-provision wait-ready --timeout 30', 'WantedBy=graphical-session-pre.target')
 must('speakerguardd-v2-mic.service', f'ExecStart={lx}/speakerguardd-provision mic', 'Before=systemd-user-sessions.service')
 mic = Path('speakerguardd-v2-mic.service').read_text()
 if not re.search(r'^After=.*\bspeakerguardd-v2-provision\.service\b', mic, re.M) or re.search(r'^ExecCondition=', mic, re.M):
@@ -150,7 +153,7 @@ package_speakerguardd-v2() {
   install -Dm644 speakerguardd-v2.service speakerguardd-v2-provision.service speakerguardd-v2-selfcheck.service \
     speakerguardd-v2-switchtest.service speakerguardd-v2-seat.service speakerguardd-v2-seat.path speakerguardd-v2-sleep.service \
     speakerguardd-v2-mic.service -t "$pkgdir/usr/lib/systemd/system/"
-  install -Dm644 speakerguardd-v2-session.service speakerguardd-v2-graph.service -t "$pkgdir/usr/lib/systemd/user/"
+  install -Dm644 speakerguardd-v2-session.service speakerguardd-v2-graph.service speakerguardd-v2-ready.service -t "$pkgdir/usr/lib/systemd/user/"
   # Enabled by the package itself (pacman applies no presets); the gate in
   # every unit but the microphone's decides whether anything runs.
   install -d "$pkgdir/usr/lib/systemd/system/multi-user.target.wants" "$pkgdir/usr/lib/systemd/user/pipewire.service.wants"
@@ -159,6 +162,13 @@ package_speakerguardd-v2() {
   done
   for u in speakerguardd-v2-graph.service speakerguardd-v2-session.service; do
     ln -s "../$u" "$pkgdir/usr/lib/systemd/user/pipewire.service.wants/$u"
+  done
+  install -d "$pkgdir/usr/lib/systemd/user/graphical-session-pre.target.wants"
+  ln -s ../speakerguardd-v2-ready.service "$pkgdir/usr/lib/systemd/user/graphical-session-pre.target.wants/speakerguardd-v2-ready.service"
+  # Real-time limits for the user manager and for the programs that need them.
+  install -Dm644 packaging/systemd/user@.service.d/50-speakerguardd-rt.conf -t "$pkgdir/usr/lib/systemd/system/user@.service.d/"
+  for u in pipewire.service.d wireplumber.service.d; do
+    install -Dm644 "packaging/systemd/$u/50-speakerguardd-rt.conf" -t "$pkgdir/usr/lib/systemd/user/$u/"
   done
   # Before every sleep: the amps unlinked and the supervisor stopped while awake.
   install -d "$pkgdir/usr/lib/systemd/system/sleep.target.wants"

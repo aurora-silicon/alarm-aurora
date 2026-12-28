@@ -169,7 +169,10 @@ class Fixture(unittest.TestCase):
                         AURORA_OMARCHY_LIMINE_GATE=str(r / 'var/lib/omarchy/limine.enabled'),
                         AURORA_LIMINE_MONITOR_FREE=str(r / 'usr/share/aura/monitor-free'),
                         AURORA_LIMINE_COMPATIBLE=str(r / 'proc/device-tree/compatible'),
-                        AURORA_LIMINE_UKI_STUB=str(self.uki_stub))
+                        AURORA_LIMINE_UKI_STUB=str(self.uki_stub),
+                        AURORA_LIMINE_KEEP_OFF=str(r / 'etc/aurora/no-previous-kernel'),
+                        AURORA_LIMINE_KEPT_MODULES=str(r / 'usr/lib/aurora/previous-modules'),
+                        AURORA_LIMINE_MODULES_CLEANUP=str(r / 'usr/lib/systemd/system/linux-modules-cleanup.service'))
 
     def calls(self):
         return self.log.read_text().splitlines() if self.log.exists() else []
@@ -408,6 +411,20 @@ remember_last_entry: no
   cmdline: {line}
 ''')
         self.assertEqual(list(self.esp.rglob('*.new')), [])
+
+    def test_a_uki_names_the_kernel_in_boot_beside_restored_modules(self):
+        # kernel-modules-hook puts the replaced kernel's directory back under the same package name.
+        self.ctxr('apple,j704', 'apple,t8142', 'apple,arm-platform')
+        modules = self.root / 'usr/lib/modules'
+        shutil.rmtree(modules / '7.3.0')
+        for installed, restored in (('7.4.0-aurora3', '7.3.0-1-90-ARCH'), ('7.3.0-1-90-ARCH', '7.4.0-aurora3')):
+            with self.subTest(installed=installed):
+                for rel, image in ((installed, b'IMAGE linux-aurora'), (restored, b'IMAGE replaced')):
+                    write(modules / rel / 'pkgbase', 'linux-aurora\n')
+                    write(modules / rel / 'vmlinuz', image)
+                self.update()
+                uki = (self.esp / 'Aurora/limine/linux-aurora/linux.efi').read_bytes()
+                self.assertIn(b'|.uname@0x7000|' + installed.encode() + b'|', uki)
 
     def test_an_image_build_without_a_devicetree_boots_ukis(self):
         self.ctxr()
@@ -746,6 +763,14 @@ fi
         self.update()
         head = (self.esp / 'limine.conf').read_text().splitlines()[1:3]
         self.assertEqual(head, ['timeout: 7', 'default_entry: 1'])
+
+    def test_unset_grub_timeout_vars_still_produce_quiet_one_second_menu(self):
+        write(self.grub, 'GRUB_CMDLINE_LINUX="rootflags=subvol=root"\n'
+              'GRUB_CMDLINE_LINUX_DEFAULT="quiet loglevel=3 console=tty0"\n')
+        write(self.esp / 'Aurora/limine/state', 'pending\n')
+        self.update()
+        head = (self.esp / 'limine.conf').read_text().splitlines()[1:4]
+        self.assertEqual(head, ['timeout: 1', 'quiet: yes', 'default_entry: 1'])
 
     def test_a_failed_command_line_leaves_the_menu_alone(self):
         write(self.esp / 'Aurora/limine/state', 'pending\n')
