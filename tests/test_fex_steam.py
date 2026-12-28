@@ -259,6 +259,50 @@ class FexSteamTests(unittest.TestCase):
                 steam.kill()
                 steam.wait()
             self.assertEqual(registered(), ['4242', '4243', '5000'])
+
+    def test_steam_restarts_an_idle_gamemoded_that_an_update_replaced(self):
+        # Only the block between the watcher's source and the exec, so that no
+        # Steam client, Proton or 4K launcher is needed.
+        text = (ROOT / 'packages/aurora-steam-native/steam').read_text()
+        block = text.split('\nPY\n', 1)[1].split('# steam-native4k bypasses', 1)[0]
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            log, daemon, bash = root / 'log', root / 'gamemoded', shutil.which('bash')
+            # The systemctl stub prints MainPID, the busctl stub the client count.
+            for name, body in (('systemctl', 'case "$*" in *" show "*) echo "$MAINPID";; esac\n'),
+                               ('busctl', 'case "$*" in *ListActivatableNames*) echo \'as 1 "com.feralinteractive.GameMode"\';;\n'
+                                          '*ClientCount*) echo "$CLIENTS";; esac\n')):
+                (root / name).write_text(f'#!{bash}\necho "{name} $*" >> {log}\n{body}')
+                (root / name).chmod(0o755)
+
+            def install():
+                # Like pacman: a new file takes the old one's name.
+                shutil.copy(shutil.which('sleep'), root / 'new')
+                (root / 'new').rename(daemon)
+
+            def restarts(pid, clients='i 0', **extra):
+                log.write_text('')
+                env = {'HOME': str(root), 'PATH': f'{root}:{os.environ["PATH"]}', 'MAINPID': str(pid), 'CLIENTS': clients,
+                       'AURORA_STEAM_ROOT': '', **extra}
+                subprocess.run([bash, '-euo', 'pipefail', '-c', 'gamemode_watch=\n' + block], env=env, check=True)
+                return log.read_text().splitlines().count('systemctl --user try-restart gamemoded.service')
+
+            install()
+            process = subprocess.Popen([str(daemon), '60'])
+            try:
+                self.assertEqual(restarts(process.pid), 0)
+                install()
+                self.assertEqual(restarts(process.pid), 1)
+                self.assertEqual(restarts(process.pid, clients='i 1'), 0)
+                self.assertEqual(restarts(process.pid, clients=''), 0)
+                self.assertEqual(restarts(process.pid, AURORA_STEAM_GAMEMODE='0'), 0)
+                # No daemon, or no user manager to ask.
+                self.assertEqual(restarts(0), 0)
+                self.assertEqual(restarts(''), 0)
+            finally:
+                process.kill()
+                process.wait()
+
     def test_fex_mounts_the_stock_guest_rootfs_below_the_aurora_mesa_layer(self):
         d = ROOT / 'packages/fex-emu'
         unit = (d / 'fex-guest-rootfs.mount').read_text()
