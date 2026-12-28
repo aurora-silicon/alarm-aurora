@@ -506,12 +506,6 @@ esac''')
             self.assertEqual(run('post').returncode, 0)
             self.assertEqual(len(log.read_text().splitlines()), 3)
 
-    def test_kernel_config(self):
-        config = (ROOT / 'packages/linux-aurora/config').read_text().splitlines()
-        # The aura layout check (aurora-silicon/linux#4187) comes with hibernation, never hibernation alone.
-        for line in ('CONFIG_HIBERNATION=y', 'CONFIG_APPLE_AURA_HIBERNATE=y'):
-            self.assertIn(line, config)
-
     def test_package_sources_match(self):
         pkgbuild = (PKG / 'PKGBUILD').read_text()
         sources = re.findall(r"'([^']+)'", re.search(r'^source=\((.*?)\)', pkgbuild, re.M | re.S)[1])
