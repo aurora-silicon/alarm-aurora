@@ -26,6 +26,9 @@ PATCHES = [
     '1013-impl-node-don-t-update-the-driver-pending-state.patch',
     '1014-impl-node-remove-pending-from-peers-of-inactive-node.patch',
     '1015-filter-graph-let-a-volume-control-carry-the-mute-sof.patch',
+    '1016-impl-node-preserve-async-slot-parity-on-driver-change.patch',
+    '1017-filter-graph-connect-a-NULL-process-buffer-like-an-u.patch',
+    '1018-gst-report-incompatible-source-caps.patch',
 ]
 
 
@@ -64,11 +67,11 @@ class PipeWireTests(unittest.TestCase):
 
     def test_release_replaces_alarm_and_runs_the_test_suite(self):
         text = (RECIPE / 'PKGBUILD').read_text()
-        self.assertEqual(recipe('echo "$epoch:$pkgver"').strip(), '1:1.6.11')
-        # ALARM's 1:1.6.11-2; a dotted pkgrel sorts above it.
-        self.assertRegex(recipe('echo "$pkgrel"').strip(), r'^2\.[1-9][0-9]*$')
+        self.assertEqual(recipe('echo "$epoch:$pkgver"').strip(), '1:1.6.12')
+        # ALARM's 1:1.6.12-1; a dotted pkgrel sorts above it.
+        self.assertRegex(recipe('echo "$pkgrel"').strip(), r'^1\.[1-9][0-9]*$')
         self.assertEqual(recipe('echo "${arch[*]}"').strip(), 'aarch64')
-        self.assertIn('6fa5f72fa1cc7cf3b37a61a2bd44d92a9e230db8', text)
+        self.assertIn('08b2e14dbe56257035b96dc2c90d971503ef5068', text)
         self.assertRegex(text, re.compile(r'^check\(\) \{\n  meson test -C build', re.M))
         # Every split package requires the exact matching build.
         self.assertIn('"libpipewire=$epoch:$pkgver-$pkgrel"', text)

@@ -313,6 +313,45 @@ class CheckBasicsTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stdout)
         self.assertIn('ssh: ok', result.stdout)
 
+    def check_keys(self, name, text):
+        self.temporary.cleanup()
+        self.setUp()
+        write(self.base / 'root' / name, text)
+        return self.check('--profile', 'minimal', '--keys-root', str(self.base / 'root'))
+
+    def test_private_key_in_the_finished_image_fails(self):
+        pem = '-----BEGIN {}PRIVATE KEY-----\nAAAA\n-----END {}PRIVATE KEY-----\n'
+        for name, text in (('etc/brlapi.key', '0123456789abcdef0123456789abcdef\n'),
+                           ('etc/ssl/private/example.key', pem.format('', '')),
+                           ('etc/ssh/ssh_host_ed25519_key', pem.format('OPENSSH ', 'OPENSSH ')),
+                           ('var/lib/example/server.pem', 'text first\n' + pem.format('RSA ', 'RSA ')),
+                           ('root/key', pem.format('ENCRYPTED ', 'ENCRYPTED ')),
+                           ('etc/pacman.d/gnupg/private-keys-v1.d/0123.key', 'Key: (private-key)\n'),
+                           ('var/lib/NetworkManager/secret_key', b'nm-v2:\0\1')):
+            with self.subTest(name=name):
+                result = self.check_keys(name, text)
+                self.assertEqual(result.returncode, 1, result.stdout)
+                self.assertIn(f'private keys made during the build: /{name}', result.stdout)
+
+    def test_public_files_and_the_magic_table_pass(self):
+        for name, text in (('etc/ImageMagick-7/mime.xml', '<mime magic="-----BEGIN PRIVATE KEY-----" />\n'),
+                           ('etc/ssl/certs/example.pem', '-----BEGIN CERTIFICATE-----\nAAAA\n'),
+                           ('etc/ssh/ssh_host_ed25519_key.pub', 'ssh-ed25519 AAAA\n'),
+                           ('var/lib/flatpak/runtime/x/test.pem', '-----BEGIN PRIVATE KEY-----\n')):
+            with self.subTest(name=name):
+                result = self.check_keys(name, text)
+                self.assertEqual(result.returncode, 0, result.stdout)
+                self.assertIn('keys: ok', result.stdout)
+
+    def test_image_build_looks_for_keys_after_the_finalizer(self):
+        # pacman needs its keyring until the finalizer removes it.
+        root = self.desktop_root('minimal')
+        write(root / 'etc/pacman.d/gnupg/private-keys-v1.d/0123.key', 'Key: (private-key)\n')
+        result = self.check('--profile', 'minimal', '--root', str(root))
+        self.assertEqual(result.returncode, 0, result.stdout)
+        build = (ROOT / 'scripts/build-image').read_text()
+        self.assertLess(build.index('/images/finalize-image" "$image"'), build.index('--keys-root "$mountroot"'))
+
     def test_executable_unit_or_drop_in_fails(self):
         for name in ('usr/lib/systemd/system/macsmc-battery-charge-control-end-threshold.path',
                      'usr/lib/systemd/user/drkonqi-sentry-postman.path.d/50-aurora-ordering.conf',
@@ -538,6 +577,29 @@ class CheckBasicsTests(unittest.TestCase):
     def test_stub_must_name_the_boot_uuid(self):
         self.assert_fails('minimal', lambda root: write(self.base / 'esp/EFI/BOOT/grub.cfg', PREAMBLE),
                           'by UUID on the startup disk')
+
+    def test_installer_esp_file_limit(self):
+        args = self.boot()
+        uki = 'Aurora/limine/linux-aurora/linux.efi'
+        limit = 64 * 1024 * 1024
+        # Sparse files reproduce the published desktop UKI sizes. The limit
+        # applies to every file, even one the default boot entry never uses.
+        for profile, name, size in [('kde', uki, 68_539_904), ('gnome', uki, 67_958_272),
+                                    ('minimal', 'm1n1/extra.bin', limit + 1)]:
+            with self.subTest(profile=profile):
+                path = self.base / 'esp' / name
+                path.parent.mkdir(parents=True, exist_ok=True)
+                with path.open('wb') as stream:
+                    stream.truncate(size)
+                bad = self.check('--profile', profile, *args)
+                self.assertEqual(bad.returncode, 1, bad.stdout)
+                self.assertIn(f'{name} is {size} bytes', bad.stdout)
+                self.assertIn(str(limit), bad.stdout)
+                with path.open('wb') as stream:
+                    stream.truncate(limit)
+                ok = self.check('--profile', profile, *args)
+                self.assertEqual(ok.returncode, 0, ok.stdout)
+                path.unlink()
 
     def test_native_limine_esp_passes_and_catches_missing_files_or_dtb_path(self):
         esp = self.base / 'limine-esp'

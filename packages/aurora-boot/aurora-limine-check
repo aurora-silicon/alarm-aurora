@@ -58,15 +58,19 @@ def ctxr_window():
 def kernels():
     """The kernels aurora-limine-update lists, in its order: {pkgbase: release}, linux-aurora first."""
     import re
-    found = {}
+    found, matched = {}, set()
     for f in sorted(MODULES.glob('*/pkgbase')):
         try:
             k = f.read_text().strip()
         except OSError:
             continue
         if re.fullmatch(r'[A-Za-z0-9._+-]+', k) and (BOOT / f'vmlinuz-{k}').is_file() \
-                and (BOOT / f'initramfs-{k}.img').is_file():
+                and (BOOT / f'initramfs-{k}.img').is_file() and k not in matched:
             found[k] = f.parent.name
+            # A replaced kernel's restored directory has the same name; /boot holds the installed one.
+            vmlinuz = f.parent / 'vmlinuz'
+            if vmlinuz.is_file() and vmlinuz.read_bytes() == (BOOT / f'vmlinuz-{k}').read_bytes():
+                matched.add(k)
     order = sorted(found)
     if 'linux-aurora' in order:
         order.remove('linux-aurora')

@@ -16,7 +16,8 @@ FFMPEG_PATCHES = [
 ]
 GST_PATCHES = ['0001-v4l2-add-ProRes-decoder-and-encoder.patch',
                '0002-v4l2videodec-switch-to-a-supported-capture-format-be.patch',
-               '0003-v4l2videoenc-offset-DTS-and-set-min-pts-when-B-frames.patch']
+               '0003-v4l2videoenc-offset-DTS-and-set-min-pts-when-B-frames.patch',
+               '0004-v4l2-preserve-mplane-output-plane-offsets.patch']
 
 
 def recipe(name, expression):
@@ -48,17 +49,22 @@ class ProResV4l2Tests(unittest.TestCase):
     def test_ffmpeg_requires_v4l2_mem2mem_and_replaces_alarm(self):
         text = (ROOT / 'packages/ffmpeg/PKGBUILD').read_text()
         self.assertIn('    --enable-v4l2-m2m \\\n', text)
-        # ALARM's 2:9.1-2; the Aurora pkgrel sorts above it.
-        self.assertEqual(recipe('ffmpeg', 'echo "$epoch:$pkgver-$pkgrel"').strip(), '2:9.1-2.2')
+        # ALARM's 2:9.1-4; the Aurora pkgrel sorts above it.
+        self.assertEqual(recipe('ffmpeg', 'echo "$epoch:$pkgver-$pkgrel"').strip(), '2:9.1-4.1')
+        # Record the x265 soname so pacman -Syu refuses an incompatible x265 upgrade.
+        pkg_fn = recipe('ffmpeg', 'declare -f package')
+        self.assertIn('libx265.so', pkg_fn)
 
     def test_gst_plugins_good_installs_with_alarms_gstreamer_rebuilds(self):
         depends = recipe('gst-plugins-good', 'printf "%s\\n" "${depends[@]}"').split()
         # ALARM's split packages pin each other at pkgver-pkgrel; this one
         # must not, or ALARM's next GStreamer rebuild cannot install.
-        self.assertIn('gstreamer>=1.28.9', depends)
-        self.assertIn('gst-plugins-base-libs>=1.28.9', depends)
+        pkgver = recipe('gst-plugins-good', 'echo "$pkgver"').strip()
+        self.assertIn(f'gstreamer>={pkgver}', depends)
+        self.assertIn(f'gst-plugins-base-libs>={pkgver}', depends)
         self.assertFalse([d for d in depends if d.startswith('gst') and '=' in d and '>=' not in d])
-        self.assertEqual(recipe('gst-plugins-good', 'echo "$pkgver-$pkgrel"').strip(), '1.28.9-3.2')
+        # ALARM's pkgrel N becomes N.M here, so this build sorts above ALARM's.
+        self.assertRegex(recipe('gst-plugins-good', 'echo "$pkgrel"').strip(), r'^[0-9]+\.[0-9]+$')
         build = recipe('gst-plugins-good', 'declare -f build')
         # ALARM ships these plugins in gst-plugin-gtk, -qmlgl and -qml6.
         for option in ('gtk3', 'qt5', 'qt6'):

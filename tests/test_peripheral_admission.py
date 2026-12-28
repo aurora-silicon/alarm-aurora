@@ -151,6 +151,20 @@ class PeripheralAdmissionTests(unittest.TestCase):
             calls, stderr = self.admit(root, NEO, bluetooth=True)
             self.assertEqual(calls, ['xhci-pci', 'dockchannel-hid', 'aop', 'mt7932-fullmac', 'mt7932_bt_pcie'], stderr)
 
+    def test_neo_without_als_calibration_gets_aop_after_root_extraction(self):
+        # The speakers, headphone jack and microphone need aop too, so a
+        # missing light sensor file holds it back in the initramfs only.
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            self.neo(root)
+            self.firmware(root, 'apple/tpmtfw-j700.bin')
+            calls, stderr = self.admit(root, NEO)
+            self.assertNotIn('aop', calls)
+            self.assertIn(b'AOP probe deferred', stderr)
+            calls, stderr = self.admit(root, NEO, bluetooth=True)
+            self.assertIn('aop', calls)
+            self.assertIn(b'ALS calibration apple/j700-aop-als-cal.bin missing; the ambient light sensor stays off', stderr)
+
     def test_selection_follows_the_device_tree_not_the_board(self):
         # The same board name with a Broadcom radio and an ALS that names no
         # calibration file: aop loads and the MT7932 drivers stay out.
@@ -404,7 +418,7 @@ class PeripheralAdmissionTests(unittest.TestCase):
                        'usr/lib/firmware/regulatory.db',
                        'usr/lib/firmware/regulatory.db.p7s'):
             self.assertIn(f'Target = {target}', alpm_hook)
-        self.assertIn('Exec = /usr/bin/mkinitcpio -P', alpm_hook)
+        self.assertTrue(any(l.startswith("Exec = /usr/bin/sh -c 'for preset in /etc/mkinitcpio.d/*.preset") and 'exec /usr/bin/mkinitcpio -P' in l for l in alpm_hook))
         pkgbuild = (PACKAGE / 'PKGBUILD').read_text()
         self.assertIn("'wireless-regdb'", pkgbuild)
         self.assertIn("'aurora-firmware.hook'", pkgbuild)
@@ -446,15 +460,16 @@ class PeripheralAdmissionTests(unittest.TestCase):
             self.assertIn(b'handoff failed; the real root will retry it', result.stderr)
             self.assertEqual(calls.read_text().splitlines(), ['0'])
 
-    def runtime_handoff(self, root, esp, cmdline=''):
-        """The real-root retry, with the ESP already mounted at esp."""
+    def firmware_handoff(self, root, esp, cmdline='', *, mode='runtime', cpio_status=0):
+        """Run either handoff with the ESP already mounted at esp."""
         tools = root / 'bin'
-        tools.mkdir()
+        tools.mkdir(exist_ok=True)
         (root / 'cmdline').write_text(cmdline + '\n')
         for name, body in (('udevadm', 'exit 0'), ('findmnt', f'echo "{esp}"'),
                            ('mount', 'echo "mount $*" >> "$AURORA_TEST_CALLS"; exit 32'),
                            ('cpio', 'echo "cpio $*" >> "$AURORA_TEST_CALLS"; mkdir -p vendorfw; '
-                                    'cat > vendorfw/.vendorfw.manifest')):
+                                    'cat > vendorfw/.vendorfw.manifest; '
+                                    f'exit {cpio_status}')):
             (tools / name).write_text(f'#!/bin/sh\n{body}\n')
             (tools / name).chmod(0o755)
         admission = root / 'admission'
@@ -471,9 +486,31 @@ class PeripheralAdmissionTests(unittest.TestCase):
             AURORA_FIRMWARE_SEARCH_PATH=str(root / 'search-path'),
             AURORA_TEST_CALLS=str(root / 'calls'),
         )
-        result = subprocess.run(['bash', str(PACKAGE / 'load-vendor-firmware'), 'runtime'], env=env,
+        result = subprocess.run(['bash', str(PACKAGE / 'load-vendor-firmware'), mode], env=env,
                                 capture_output=True)
         return result, (root / 'calls').read_text().splitlines()
+
+    def test_runtime_retries_after_cpio_wrote_a_manifest_then_failed(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            esp = root / 'esp'
+            (esp / 'vendorfw').mkdir(parents=True)
+            archive = esp / 'vendorfw/firmware.cpio'
+            archive.write_bytes(b'partial')
+            result, calls = self.firmware_handoff(root, esp, mode='initrd', cpio_status=2)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn(b'the real root will retry', result.stderr)
+            self.assertEqual(calls[-1], 'admit 0')
+            self.assertFalse((root / 'search-path').exists())
+            self.assertFalse((root / 'destination/vendorfw').exists())
+
+            archive.write_bytes(b'complete')
+            result, calls = self.firmware_handoff(root, esp)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(sum(c.startswith('cpio ') for c in calls), 2, calls)
+            self.assertEqual(calls[-1], 'admit 1')
+            self.assertEqual((root / 'destination/vendorfw/.vendorfw.manifest').read_bytes(), b'complete')
+            self.assertEqual((root / 'search-path').read_text(), str(root / 'destination/vendorfw'))
 
     def test_runtime_retry_reads_the_mounted_esp(self):
         # The real root has the ESP mounted read-write; mounting it again
@@ -482,7 +519,7 @@ class PeripheralAdmissionTests(unittest.TestCase):
             root = Path(temporary)
             (root / 'esp/vendorfw').mkdir(parents=True)
             (root / 'esp/vendorfw/firmware.cpio').write_bytes(b'fixture')
-            result, calls = self.runtime_handoff(root, root / 'esp')
+            result, calls = self.firmware_handoff(root, root / 'esp')
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertEqual(calls, ['cpio --quiet --extract --unconditional --no-absolute-filenames', 'admit 1'])
             self.assertEqual((root / 'destination/vendorfw/.vendorfw.manifest').read_bytes(), b'fixture')
@@ -507,7 +544,7 @@ class PeripheralAdmissionTests(unittest.TestCase):
                 root = Path(temporary)
                 (root / 'esp/vendorfw').mkdir(parents=True)
                 (root / 'esp/vendorfw/firmware.cpio').write_bytes(b'fixture')
-                result, calls = self.runtime_handoff(root, root / 'esp', cmdline)
+                result, calls = self.firmware_handoff(root, root / 'esp', cmdline)
                 destination = root / 'destination'
                 self.assertEqual(result.returncode, status, result.stderr)
                 self.assertFalse((destination / '.vendorfw.cpio').exists(), 'the private copy is removed')
@@ -531,7 +568,7 @@ class PeripheralAdmissionTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             (root / 'esp').mkdir()
-            result, calls = self.runtime_handoff(root, root / 'esp')
+            result, calls = self.firmware_handoff(root, root / 'esp')
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertIn(b'the ESP has no vendor firmware; admitting peripherals without it', result.stderr)
             self.assertNotIn(b'handoff failed', result.stderr)

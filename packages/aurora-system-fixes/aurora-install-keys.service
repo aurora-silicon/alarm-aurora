@@ -1,0 +1,15 @@
+[Unit]
+Description=Make this Mac's own BrlAPI and default TLS keys
+ConditionPathExists=/usr/lib/aurora/image-format
+ConditionPathExists=!/var/lib/aurora/install-keys-done
+DefaultDependencies=no
+After=local-fs.target systemd-random-seed.service systemd-sysusers.service
+# Before brltty.service, which Debian and Ubuntu start ahead of sysinit.target,
+# and through sysinit.target before every other service that reads a key.
+Before=brltty.service brltty-udev.service sysinit.target shutdown.target
+Conflicts=shutdown.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/lib/aurora/aurora-install-keys
+TimeoutStartSec=90

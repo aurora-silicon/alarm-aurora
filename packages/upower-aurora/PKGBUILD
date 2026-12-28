@@ -1,6 +1,6 @@
 pkgname=upower-aurora
 pkgver=1.91.5.aurora1
-pkgrel=7
+pkgrel=8
 _commit=eb458c813532b127440004269efaed13896d5d2d
 pkgdesc='UPower with Aurora macsmc battery time reporting'
 arch=('aarch64')
@@ -18,10 +18,26 @@ checkdepends=('python-dbusmock' 'python-gobject' 'python-packaging' 'umockdev')
 # upowerd starts, so UPower is the only writer of the limit.
 source=("upower-$_commit.tar.gz::https://codeload.github.com/aurora-silicon/upower/tar.gz/$_commit"
         upower-charge-limit-migrate
-        upower-charge-limit-migrate.service)
+        upower-charge-limit-migrate.service
+        0001-kbd-backlight-clamp-brightness.patch
+        0002-kbd-backlight-external-changes.patch
+        0003-kbd-backlight-init-fd.patch)
 sha256sums=('c4cee3e56a8c5d60cf96149bf98c9bcc437d8a5745f0448956bc43ed5165b657'
             'a01273aab1e644f8ff2c65acf7fd9fbab7f16ad4b83180a16db80ce6276ffb1e'
-            'cd2967af1b5ae0b80caf5c9b26f13fb1190c8459c0276135a9d4ffa4e47072b5')
+            'cd2967af1b5ae0b80caf5c9b26f13fb1190c8459c0276135a9d4ffa4e47072b5'
+            '2f6d8a3fa06447f67b70e542396a42c1e69177c42639f5cfd09cc853bf6ed8e8'
+            '083867399cb78189f1b0b0d89e4fa95630fedbd296daad1d6e0eda7a155d6cb3'
+            '6dd80d71fd58922f81f77a59a6385835e16fc192ebc87e23fb031f2071f2b7f9')
+
+prepare() {
+  cd "upower-$_commit"
+  # UPower 1.91.6 LED fixes. aurora-kbd-light writes brightness directly.
+  local fix
+  for fix in "${source[@]}"; do
+    [[ $fix == *.patch ]] || continue
+    patch -Np1 --fuzz=0 -i "../$fix"
+  done
+}
 
 build() {
   arch-meson "upower-$_commit" build \
@@ -33,6 +49,7 @@ build() {
 
 check() {
   meson test -C build --list > registered-tests.txt
+  grep -q kbd-backlight-watch registered-tests.txt
   grep -q test_macsmc_kernel_time_at_zero_rate registered-tests.txt
   grep -q test_other_supply_ignores_kernel_time registered-tests.txt
   grep -q test_macsmc_kernel_time_charge_units registered-tests.txt
