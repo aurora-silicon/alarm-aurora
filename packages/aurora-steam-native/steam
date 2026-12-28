@@ -32,17 +32,17 @@ if [ -z "${AURORA_STEAM_ROOT:-}" ]; then
 			--prefix "${XDG_STATE_HOME:-$HOME/.local/state}/aurora-steam-native/prefix"
 	fi
 fi
-# Games run under GameMode (aurora-gamemode's /etc/gamemode.ini: on the P cores
-# of Macs with at least four, governor left at schedutil). Steam has no global
-# launch option, and the whole client under gamemoderun would hold GameMode,
-# its screen saver inhibition and the P core pinning for as long as Steam is
-# open. Instead a watcher registers each process Steam tracks for a game with
-# gamemoded, as gamemoderun %command% would. The client logs them in
-# logs/gameprocess_log.txt ("AppID N adding PID P as a tracked process"); the
-# watcher sleeps in select() on inotify for that file and on a pidfd for this
-# process, so it wakes only when the log changes or Steam exits. gamemoded
-# drops each PID when it exits, so GameMode ends with the game.
-# AURORA_STEAM_GAMEMODE=0 in the environment turns this off.
+# Games run under GameMode (aurora-gamemode's /etc/gamemode.ini: off the
+# efficiency cores of Macs with at least four P cores, governor left at
+# schedutil). Steam has no global launch option, and the whole client under
+# gamemoderun would hold GameMode, its screen saver inhibition and the core
+# pinning for as long as Steam is open. Instead a watcher registers each
+# process Steam tracks for a game with gamemoded, as gamemoderun %command%
+# would. The client logs them in logs/gameprocess_log.txt ("AppID N adding PID
+# P as a tracked process"); the watcher sleeps in select() on inotify for that
+# file and on a pidfd for this process, so it wakes only when the log changes
+# or Steam exits. gamemoded drops each PID when it exits, so GameMode ends
+# with the game. AURORA_STEAM_GAMEMODE=0 in the environment turns this off.
 IFS= read -r -d '' gamemode_watch <<'PY' || :
 import ctypes, os, re, select, struct, subprocess, sys
 root, steam = sys.argv[1], int(sys.argv[2])
@@ -99,6 +99,14 @@ while True:
 PY
 if [ "${AURORA_STEAM_GAMEMODE:-1}" != 0 ] && [[ $(busctl --user call org.freedesktop.DBus /org/freedesktop/DBus \
 	org.freedesktop.DBus ListActivatableNames 2>/dev/null) == *'"com.feralinteractive.GameMode"'* ]]; then
+	# After an update the old gamemoded runs on until logout and keeps placing
+	# games by its old rules. Restart it, unless a game is using it.
+	gamemode_pid=$(systemctl --user show -p MainPID --value gamemoded.service 2>/dev/null || :)
+	if [ -e "/proc/${gamemode_pid:-0}/exe" ] && ! [ "/proc/$gamemode_pid/exe" -ef "$(command -v gamemoded)" ] &&
+		[ "$(busctl --user --timeout=2 get-property com.feralinteractive.GameMode /com/feralinteractive/GameMode \
+			com.feralinteractive.GameMode ClientCount 2>/dev/null)" = 'i 0' ]; then
+		systemctl --user try-restart gamemoded.service 2>/dev/null || :
+	fi
 	steam_root=${AURORA_STEAM_ROOT:-$(readlink -f -- "$HOME/.steam/root" 2>/dev/null || true)}
 	[ -z "$steam_root" ] || (exec -a aurora-steam-gamemode python3 -c "$gamemode_watch" "$steam_root" "$$" \
 		</dev/null >/dev/null 2>&1) &

@@ -1,6 +1,7 @@
 """GameMode's core detection and Cyberpunk 2077's CPU count must ship together."""
 import hashlib
 from pathlib import Path
+import re
 import subprocess
 import unittest
 
@@ -22,6 +23,16 @@ class GameModePackageTests(unittest.TestCase):
         self.assertIn('Signed-off-by: ', patch.read_text())
         prepare = (PACKAGES / 'gamemode/PKGBUILD').read_text().split('\nprepare() {', 1)[1].split('\n}', 1)[0]
         self.assertIn(name, prepare)
+
+    def test_steam_needs_the_patched_gamemode_by_name(self):
+        # A version would also accept a newer stock package.
+        provides = values('gamemode', '"${provides[@]}"')
+        self.assertIn(CAPABILITY, provides)
+        # What other packages take from Arch's GameMode.
+        for name in ('libgamemode.so', 'libgamemodeauto.so'):
+            self.assertIn(name, provides)
+        steam = (PACKAGES / 'aurora-steam-native/PKGBUILD').read_text().split('\npackage_steam() {', 1)[1]
+        self.assertIn(f"'{CAPABILITY}'", re.search(r'(?m)^  depends=\(.*\)$', steam)[0])
 
 
 if __name__ == '__main__':
