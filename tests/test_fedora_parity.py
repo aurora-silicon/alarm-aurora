@@ -1,6 +1,5 @@
 """Guard source lockstep and exercise lifecycle behavior without a device."""
 import configparser
-import fnmatch
 import hashlib
 import importlib.util
 import json
@@ -25,13 +24,14 @@ class ParityTests(unittest.TestCase):
             text = (ROOT / 'packages' / recipe / 'PKGBUILD').read_text()
             with self.subTest(package=recipe):
                 self.assertEqual(re.search(r'^_commit=(.*)$', text, re.M)[1], sources[key]['commit'])
-                self.assertIn(sources[key]['sha256'], text)
+                self.assertIn(sources[key].get('payload_sha256', sources[key]['sha256']), text)
 
     def test_mesa_consumers_pin_the_host_version_commit_and_archive(self):
         sources = json.loads((ROOT / 'sources.json').read_text())
         self.assertEqual(sources['mesa-aurora'], sources['mesa-aurora-fex-guest'])
         recipes = [(ROOT / 'packages' / name / 'PKGBUILD').read_text()
-                   for name in ('mesa-aurora', 'mesa-aurora-fex-guest', 'aurora-flatpak-gl')]
+                   for name in ('mesa-aurora', 'mesa-aurora-fex-guest', 'aurora-flatpak-gl',
+                                'aurora-flatpak-gl-x86_64')]
         for field in ('epoch', 'pkgver', 'pkgrel', '_commit'):
             values = [re.search(rf'^{field}=(.*)$', text, re.M)[1] for text in recipes]
             self.assertEqual(len(set(values)), 1, (field, values))
@@ -41,7 +41,7 @@ class ParityTests(unittest.TestCase):
     def test_local_source_checksums_are_current(self):
         # Parse through bash so source array ordering and variable expansion match makepkg.
         names = ('alsa-utils-aurora', 'aurora-audio', 'aurora-system-fixes',
-                 'aurora-flatpak-gl', 'mesa-aurora-fex-guest', 'linux-aurora')
+                 'aurora-flatpak-gl', 'aurora-flatpak-gl-x86_64', 'mesa-aurora-fex-guest', 'linux-aurora')
         for name in names:
             directory = ROOT / 'packages' / name
             result = subprocess.check_output(['bash', '-c',
@@ -52,6 +52,17 @@ class ParityTests(unittest.TestCase):
                 if '://' not in source:
                     with self.subTest(package=name, source=source):
                         self.assertEqual(hashlib.sha256((directory / source).read_bytes()).hexdigest(), digest)
+
+    def test_mutter_leaves_the_render_only_gpu_card_alone(self):
+        # Match both drm/asahi platform drivers and drm/aurora (drm_aurora).
+        directory = ROOT / 'packages' / 'aurora-system-fixes'
+        rules = [l for l in (directory / '62-aurora-gpu-render-only.rules').read_text().splitlines()
+                 if l and not l.startswith('#')]
+        self.assertEqual(rules, ['SUBSYSTEM=="drm", KERNEL=="card[0-9]*", '
+                                 'DRIVERS=="aurora|aurora-g15|aurora-g16|aurora-g18|drm_aurora", '
+                                 'TAG+="mutter-device-ignore"'])
+        pkgbuild = (directory / 'PKGBUILD').read_text()
+        self.assertIn('"$pkgdir/usr/lib/udev/rules.d/62-aurora-gpu-render-only.rules"', pkgbuild)
 
     def test_host_clicks_only_where_an_actuator_is(self):
         # Same rule as Fedora's aurora-platform: macOS plays every click from
@@ -65,28 +76,29 @@ class ParityTests(unittest.TestCase):
         pkgbuild = (directory / 'PKGBUILD').read_text()
         self.assertIn('"$pkgdir/usr/lib/udev/rules.d/64-aurora-trackpad-clicks.rules"', pkgbuild)
 
-    def test_trackpads_with_kernel_palm_sizes_drop_the_libinput_threshold(self):
-        # One section for every board whose hid-magicmouse marks palms by tool
-        # area itself (the T6041 MacBook Pros); libinput sees only the board
-        # compatible, so the boards are matched by a glob.
-        directory = ROOT / 'packages' / 'aurora-system-fixes'
-        quirks = configparser.ConfigParser(interpolation=None)
-        quirks.optionxform = str
-        quirks.read_string((directory / '60-aurora-trackpad-palms.quirks').read_text())
-        self.assertEqual(len(quirks.sections()), 1)
-        section = dict(quirks[quirks.sections()[0]])
-        self.assertEqual(section, {
-            'MatchUdevType': 'touchpad', 'MatchName': 'Apple*MTP*', 'MatchVendor': '0x05AC',
-            'MatchDeviceTree': 'apple,j61[46]c', 'AttrPalmSizeThreshold': '0'})
-        board = section['MatchDeviceTree']
-        for compatible in ('apple,j614c', 'apple,j616c'):
-            self.assertTrue(fnmatch.fnmatchcase(compatible, board), compatible)
-        # J616s and K116s palms come from the contact class only; other boards report none.
-        for compatible in ('apple,j614s', 'apple,j616s', 'apple,j575c', 'apple,j700', 'apple,j314s'):
-            self.assertFalse(fnmatch.fnmatchcase(compatible, board), compatible)
-        recipe = (directory / 'PKGBUILD').read_text()
-        self.assertIn('install -Dm644 60-aurora-trackpad-palms.quirks '
-                      '"$pkgdir/usr/share/libinput/60-aurora-trackpad-palms.quirks"', recipe)
+    def test_trackpad_packages_leave_palm_policy_to_libinput(self):
+        packages = ROOT / 'packages'
+        with tempfile.TemporaryDirectory() as tmp:
+            stage = Path(tmp) / 'pkg'
+            subprocess.run(['bash', '-ec', 'source PKGBUILD; pkgdir=$1; package',
+                            'bash', str(stage)], cwd=packages / 'aurora-system-fixes', check=True)
+            self.assertTrue((stage / 'usr/lib/udev/rules.d/64-aurora-trackpad-clicks.rules').is_file())
+            # Simulate the pinned Neo source release without fetching it.
+            recipe = packages / 'aurora-neo-platform-config' / 'PKGBUILD'
+            subprocess.run(['bash', '-ec', """
+                source "$1"
+                pkgdir=$2
+                mkdir "$pkgname-$_commit"
+                touch "$pkgname-$_commit/LICENSE"
+                cat > "$pkgname-$_commit/Makefile" <<'EOF'
+install:
+\tinstall -Dm644 LICENSE $(DESTDIR)/usr/share/libinput/60-aurora-neo-j700.quirks
+\tinstall -Dm644 LICENSE $(DESTDIR)/usr/lib/NetworkManager/conf.d/80-aurora-neo-mt7932.conf
+EOF
+                package
+            """, 'bash', str(recipe), str(stage)], cwd=tmp, check=True)
+            self.assertTrue((stage / 'usr/lib/NetworkManager/conf.d/80-aurora-neo-mt7932.conf').is_file())
+            self.assertEqual(list((stage / 'usr/share/libinput').glob('*.quirks')), [])
 
     def test_mission_control_key_opens_the_overview(self):
         # Same default as Fedora's aurora-platform-core: F3 (KEY_SCALE,
@@ -157,6 +169,50 @@ class ParityTests(unittest.TestCase):
         self.assertIn('install -Dm644 90-aurora-reboot-watchdog.conf '
                       '"$pkgdir/usr/lib/systemd/system.conf.d/90-aurora-reboot-watchdog.conf"', recipe)
 
+    def test_mount_ratelimit_burst_avoids_early_boot_stall(self):
+        # Match Fedora's aurora-platform drop-in: raise systemd's 5/s
+        # mount-monitor-dispatch burst to 50 so early boot mounts do not stall.
+        directory = ROOT / 'packages' / 'aurora-system-fixes'
+        conf = (directory / '90-aurora-mount-ratelimit.conf').read_text()
+        self.assertIn('[Manager]', conf.splitlines())
+        self.assertIn('ManagerEnvironment=SYSTEMD_DEFAULT_MOUNT_RATE_LIMIT_BURST=50', conf.splitlines())
+        recipe = (directory / 'PKGBUILD').read_text()
+        self.assertIn('install -Dm644 90-aurora-mount-ratelimit.conf '
+                      '"$pkgdir/usr/lib/systemd/system.conf.d/90-aurora-mount-ratelimit.conf"', recipe)
+
+    def test_shutdown_timeouts_bounded(self):
+        # Bound system and user manager stop/abort timeouts for fast clean shutdowns.
+        directory = ROOT / 'packages' / 'aurora-system-fixes'
+        sys_conf = (directory / '90-aurora-shutdown-timeouts.conf').read_text()
+        user_conf = (directory / '90-aurora-user-shutdown-timeouts.conf').read_text()
+        self.assertIn('[Manager]', sys_conf.splitlines())
+        self.assertIn('[Manager]', user_conf.splitlines())
+        self.assertEqual(dict(re.findall(r'(?m)^(Default\w+Sec)=(\S+)$', sys_conf)), {
+            'DefaultTimeoutStopSec': '15s',
+            'DefaultTimeoutAbortSec': '10s',
+        })
+        self.assertEqual(dict(re.findall(r'(?m)^(Default\w+Sec)=(\S+)$', user_conf)), {
+            'DefaultTimeoutStopSec': '10s',
+            'DefaultTimeoutAbortSec': '5s',
+        })
+        recipe = (directory / 'PKGBUILD').read_text()
+        self.assertIn('install -Dm644 90-aurora-shutdown-timeouts.conf '
+                      '"$pkgdir/usr/lib/systemd/system.conf.d/90-aurora-shutdown-timeouts.conf"', recipe)
+        self.assertIn('install -Dm644 90-aurora-user-shutdown-timeouts.conf '
+                      '"$pkgdir/usr/lib/systemd/user.conf.d/90-aurora-shutdown-timeouts.conf"', recipe)
+
+    def test_zram_swap_as_on_fedora(self):
+        directory = ROOT / 'packages' / 'aurora-system-fixes'
+        conf = (directory / 'zram-generator.conf').read_text()
+        self.assertEqual([line for line in conf.splitlines() if line and not line.startswith('#')],
+                         ['[zram0]', 'zram-size = min(ram, 8192)'])
+        recipe = (directory / 'PKGBUILD').read_text()
+        self.assertRegex(recipe, r"(?m)^depends=\([^)]*'zram-generator'")
+        # Not a zram-generator.conf.d drop-in: that would override the user's
+        # /etc/systemd/zram-generator.conf.
+        self.assertIn('install -Dm644 zram-generator.conf "$pkgdir/usr/lib/systemd/zram-generator.conf"', recipe)
+        self.assertNotIn('$pkgdir/usr/lib/systemd/zram-generator.conf.d', recipe)
+
     def test_oomd_protects_compositor_from_app_slice_memory_hogs(self):
         # Match Fedora's oomd thresholds (80%/20s) without MemoryHigh=, protect
         # session.slice via MemoryMin/MemoryLow, enable systemd-oomd, and sort
@@ -174,32 +230,50 @@ class ParityTests(unittest.TestCase):
         self.assertIn('DefaultMemoryPressureLimit=80%', defaults.splitlines())
         self.assertIn('DefaultMemoryPressureDurationSec=20s', defaults.splitlines())
         self.assertLess('10-aurora-oomd-defaults.conf', '10-omarchy.conf')
-        user_protect = (directory / '50-aurora-user-slice-protect.conf').read_text()
+        user_protect = (directory / '10-aurora-user-slice-protect.conf').read_text()
         self.assertIn('[Slice]', user_protect.splitlines())
         self.assertIn('MemoryMin=256M', user_protect.splitlines())
         self.assertIn('MemoryLow=512M', user_protect.splitlines())
-        svc_protect = (directory / '50-aurora-session-protect-user-service.conf').read_text()
+        svc_protect = (directory / '10-aurora-session-protect-user-service.conf').read_text()
         self.assertIn('[Service]', svc_protect.splitlines())
         self.assertIn('MemoryMin=256M', svc_protect.splitlines())
         self.assertIn('MemoryLow=512M', svc_protect.splitlines())
-        sess_protect = (directory / '50-aurora-session-protect.conf').read_text()
+        sess_protect = (directory / '10-aurora-session-protect.conf').read_text()
         self.assertIn('[Slice]', sess_protect.splitlines())
         self.assertIn('MemoryMin=256M', sess_protect.splitlines())
         self.assertIn('MemoryLow=512M', sess_protect.splitlines())
         self.assertIn('ManagedOOMMemoryPressure=auto', sess_protect.splitlines())
         self.assertIn('ManagedOOMSwap=auto', sess_protect.splitlines())
+        # These sort before Omarchy's 10-omarchy*.conf too, so its values win.
+        self.assertLess('10-aurora-session-protect.conf', '10-omarchy-memory.conf')
         recipe = (directory / 'PKGBUILD').read_text()
         for src, dst in (
             ('10-aurora-oomd.conf', '"$pkgdir/usr/lib/systemd/user/app.slice.d/10-aurora-oomd.conf"'),
             ('10-aurora-oomd-defaults.conf', '"$pkgdir/usr/lib/systemd/oomd.conf.d/10-aurora-oomd-defaults.conf"'),
-            ('50-aurora-user-slice-protect.conf', '"$pkgdir/usr/lib/systemd/system/user.slice.d/50-aurora-session-protect.conf"'),
-            ('50-aurora-user-slice-protect.conf', '"$pkgdir/usr/lib/systemd/system/user-.slice.d/50-aurora-session-protect.conf"'),
-            ('50-aurora-session-protect-user-service.conf', '"$pkgdir/usr/lib/systemd/system/user@.service.d/50-aurora-session-protect.conf"'),
-            ('50-aurora-session-protect.conf', '"$pkgdir/usr/lib/systemd/user/session.slice.d/50-aurora-session-protect.conf"'),
+            ('10-aurora-user-slice-protect.conf', '"$pkgdir/usr/lib/systemd/system/user.slice.d/10-aurora-session-protect.conf"'),
+            ('10-aurora-user-slice-protect.conf', '"$pkgdir/usr/lib/systemd/system/user-.slice.d/10-aurora-session-protect.conf"'),
+            ('10-aurora-session-protect-user-service.conf', '"$pkgdir/usr/lib/systemd/system/user@.service.d/10-aurora-session-protect.conf"'),
+            ('10-aurora-session-protect.conf', '"$pkgdir/usr/lib/systemd/user/session.slice.d/10-aurora-session-protect.conf"'),
         ):
             self.assertIn(f'install -Dm644 {src} {dst}', recipe)
         self.assertIn('multi-user.target.wants/systemd-oomd.service', recipe)
         self.assertIn('sockets.target.wants/systemd-oomd.socket', recipe)
+
+    def test_mthp_2m_tmpfiles_dropin(self):
+        # 16 KiB Apple Silicon kernels: demote 32 MiB PMD THP to madvise,
+        # enable 2 MiB contpte mTHP unconditionally, and cap khugepaged
+        # empty-PTE collapse at 256 without touching global THP or 64 KiB mTHP.
+        directory = ROOT / 'packages' / 'aurora-system-fixes'
+        lines = [l for l in (directory / '99-aurora-mthp-2m.conf').read_text().splitlines()
+                 if l and not l.startswith('#')]
+        self.assertEqual(lines, [
+            'w- /sys/kernel/mm/transparent_hugepage/hugepages-32768kB/enabled - - - - madvise',
+            'w- /sys/kernel/mm/transparent_hugepage/hugepages-2048kB/enabled - - - - always',
+            'w- /sys/kernel/mm/transparent_hugepage/khugepaged/max_ptes_none - - - - 256',
+        ])
+        recipe = (directory / 'PKGBUILD').read_text()
+        self.assertIn('install -Dm644 99-aurora-mthp-2m.conf '
+                      '"$pkgdir/usr/lib/tmpfiles.d/99-aurora-mthp-2m.conf"', recipe)
 
     def test_flatpak_install_upgrade_remove_preserves_admin_settings(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -264,6 +338,21 @@ esac
         mesa_pkg = text.split('package_mesa-aurora() {', 1)[1].split('\n}\n', 1)[0]
         self.assertIn('vulkan-mesa-implicit-layers=$epoch:$pkgver', mesa_pkg)
         self.assertIn("'vulkan-mesa-implicit-layers'", mesa_pkg)
+
+
+    def test_usb_block_devices_cap_dirty_writeback_ratio(self):
+        directory = ROOT / 'packages' / 'aurora-system-fixes'
+        text = (directory / '65-aurora-usb-bdi-strict-limit.rules').read_text()
+        self.assertIn('SUBSYSTEM=="block"', text)
+        self.assertIn('ENV{DEVTYPE}=="disk"', text)
+        self.assertIn('SUBSYSTEMS=="usb"', text)
+        self.assertIn('ATTR{bdi/max_ratio}="40"', text)
+        self.assertIn('ATTR{bdi/strict_limit}="1"', text)
+        with tempfile.TemporaryDirectory() as tmp:
+            stage = Path(tmp) / 'pkg'
+            subprocess.run(['bash', '-ec', 'source PKGBUILD; pkgdir=$1; package',
+                            'bash', str(stage)], cwd=directory, check=True)
+            self.assertTrue((stage / 'usr/lib/udev/rules.d/65-aurora-usb-bdi-strict-limit.rules').is_file())
 
 
 if __name__ == '__main__':

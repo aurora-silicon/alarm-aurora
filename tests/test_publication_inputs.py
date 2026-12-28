@@ -45,6 +45,17 @@ class PublicationTests(unittest.TestCase):
     def eligible(self, metadata=None):
         return module.eligible_recipes(self.root, metadata or self.metadata, 'aurora-silicon/alarm-aurora')
 
+    def test_recipe_tree_comparison_requires_the_same_path_and_nested_modes(self):
+        helper = self.root / 'packages/mesa/tools/build'
+        helper.parent.mkdir()
+        helper.write_text('build\n')
+        self.commit()
+        self.metadata['head_sha'] = self.git('rev-parse', 'HEAD')
+        helper.chmod(0o755)
+        (self.root / 'packages/firstboot').rename(self.root / 'packages/renamed')
+        self.commit()
+        self.assertEqual(self.eligible(), {'alarm-linux-aurora'})
+
     def test_publisher_only_changes_reuse_all_recipes(self):
         (self.root / '.github/workflows/publish.yml').write_text('new publisher\n')
         self.commit()
@@ -105,6 +116,86 @@ class PublicationTests(unittest.TestCase):
                 helper.write_text('unchanged\n')
                 self.commit()
                 self.assertEqual(self.eligible(), others | {'alarm-mesa-aurora-fex-guest'})
+
+    def test_x86_flatpak_builder_only_invalidates_x86_flatpak(self):
+        pkg = self.root / 'packages/aurora-flatpak-gl-x86_64/PKGBUILD'
+        pkg.parent.mkdir()
+        pkg.write_text('pkgver=1\n')
+        for path in module.FLATPAK_GL_X86_INPUTS:
+            helper = self.root / path
+            helper.parent.mkdir(parents=True, exist_ok=True)
+            helper.write_text('unchanged\n')
+        self.commit()
+        self.metadata['head_sha'] = self.git('rev-parse', 'HEAD')
+        others = {'alarm-linux-aurora', 'alarm-firstboot', 'alarm-mesa'}
+        self.assertEqual(self.eligible(), others | {'alarm-aurora-flatpak-gl-x86_64'})
+        for path in module.FLATPAK_GL_X86_INPUTS:
+            with self.subTest(path=path):
+                helper = self.root / path
+                helper.write_text('changed\n')
+                self.commit()
+                self.assertEqual(self.eligible(), others)
+                helper.unlink()
+                self.commit()
+                self.assertEqual(self.eligible(), others)
+                helper.write_text('unchanged\n')
+                self.commit()
+                self.assertEqual(self.eligible(), others | {'alarm-aurora-flatpak-gl-x86_64'})
+
+    def test_conditional_pgp_block_only_invalidates_recipes_with_pgp_keys(self):
+        before = (
+            '#!/bin/bash\n'
+            'set -euo pipefail\n'
+            'cd /tmp/package-build\n'
+            'runuser -u builder -- makepkg --syncdeps --noconfirm\n'
+        )
+        after = (
+            '#!/bin/bash\n'
+            'set -euo pipefail\n'
+            'cd /tmp/package-build\n'
+            '  # Import bundled upstream signing keys into the disposable builder keyring.\n'
+            '  if [[ -d keys/pgp ]]; then\n'
+            '    runuser -u builder -- gpg --batch --import keys/pgp/*.asc\n'
+            '  fi\n'
+            'runuser -u builder -- makepkg --syncdeps --noconfirm\n'
+        )
+        (self.root / 'scripts/ci-build-package').write_text(before)
+        pgp = self.root / 'packages/fwupd/keys/pgp'
+        pgp.mkdir(parents=True)
+        (self.root / 'packages/fwupd/PKGBUILD').write_text('pkgver=1\n')
+        (pgp / 'upstream.asc').write_text('KEY\n')
+        self.commit()
+        self.metadata['head_sha'] = self.git('rev-parse', 'HEAD')
+        others = {'alarm-linux-aurora', 'alarm-firstboot', 'alarm-mesa'}
+        self.assertEqual(self.eligible(), others | {'alarm-fwupd'})
+
+        (self.root / 'scripts/ci-build-package').write_text(after)
+        self.commit()
+        self.assertEqual(self.eligible(), others)
+
+    def test_unconditional_builder_edit_and_mode_change_invalidate_all_recipes(self):
+        before = (
+            '#!/bin/bash\n'
+            'set -euo pipefail\n'
+            'cd /tmp/package-build\n'
+            'runuser -u builder -- makepkg --syncdeps --noconfirm\n'
+        )
+        script = self.root / 'scripts/ci-build-package'
+        script.write_text(before)
+        script.chmod(0o755)
+        self.commit()
+        self.metadata['head_sha'] = self.git('rev-parse', 'HEAD')
+
+        script.write_text(before.replace('--noconfirm', '--noconfirm --nocheck'))
+        self.commit()
+        with self.assertRaisesRegex(ValueError, 'Build tooling changed: scripts/ci-build-package'):
+            self.eligible()
+
+        script.write_text(before)
+        script.chmod(0o644)
+        self.commit()
+        with self.assertRaisesRegex(ValueError, 'Build tooling changed: scripts/ci-build-package'):
+            self.eligible()
 
     def test_alias_recipes_cannot_reuse_an_artifact_after_its_source_pin_moves(self):
         for name in ('alsa-utils-aurora', 'aurora-flatpak-gl'):
@@ -259,6 +350,16 @@ class CarriedSnapshotTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.collect()
 
+    def test_carried_recipe_survives_shared_tooling_change_when_recipe_unchanged(self):
+        (self.root / module.SHARED[0]).write_text('updated workflow routing\n')
+        subprocess.run(['git', '-C', str(self.root), '-c', 'user.name=t', '-c', 'user.email=t@example.org',
+                        'commit', '-qam', 'workflow change'], check=True)
+        self.plan['head'] = subprocess.check_output(['git', '-C', str(self.root), 'rev-parse', 'HEAD'],
+                                                    text=True).strip()
+        self.collect()
+        self.assertEqual((Path(self.temp.name) / 'out/mesa-1-1-aarch64.pkg.tar.zst').read_bytes(),
+                         b'signed package bytes')
+
     def test_changed_recipe_cannot_be_carried(self):
         (self.root / 'packages/mesa/PKGBUILD').write_text('pkgver=2\n')
         subprocess.run(['git', '-C', str(self.root), '-c', 'user.name=t', '-c', 'user.email=t@example.org',
@@ -267,3 +368,57 @@ class CarriedSnapshotTests(unittest.TestCase):
                                                     text=True).strip()
         with self.assertRaisesRegex(ValueError, 'no longer matches'):
             self.collect()
+
+    def test_parallel_attestation_verifies_every_package_and_propagates_failures(self):
+        gpg = ['gpg', '--homedir', str(self.home), '--batch', '--pinentry-mode', 'loopback', '--passphrase', '']
+        extra_recipe = self.root / 'packages/aura/PKGBUILD'
+        extra_recipe.parent.mkdir(parents=True)
+        extra_recipe.write_text('pkgver=1\n')
+        subprocess.run(['git', '-C', str(self.root), 'add', '.'], check=True)
+        subprocess.run(['git', '-C', str(self.root), '-c', 'user.name=t', '-c', 'user.email=t@example.org',
+                        'commit', '-qm', 'add aura'], check=True)
+        self.head = subprocess.check_output(['git', '-C', str(self.root), 'rev-parse', 'HEAD'], text=True).strip()
+        aura_pkg = self.base / 'aura-1-1-aarch64.pkg.tar.zst'
+        aura_pkg.write_bytes(b'signed aura bytes')
+        subprocess.run(gpg + ['--detach-sign', '--output', str(aura_pkg) + '.sig', str(aura_pkg)], check=True)
+        manifest = json.loads((self.base / 'manifest.json').read_text())
+        manifest['packages'].append({
+            'filename': aura_pkg.name, 'bytes': aura_pkg.stat().st_size,
+            'sha256': hashlib.sha256(aura_pkg.read_bytes()).hexdigest(),
+        })
+        (self.base / 'manifest.json').write_text(json.dumps(manifest))
+        self.plan = {
+            'schema': 1, 'action': 'publish', 'missing': [], 'head': self.head, 'base_release': 'testing-1',
+            'recipes': {
+                'alarm-mesa': {'base': 'testing-1', 'run': 7, 'artifact': 70, 'head_sha': self.head,
+                               'packages': ['mesa-1-1-aarch64.pkg.tar.zst']},
+                'alarm-aura': {'base': 'testing-1', 'run': 8, 'artifact': 80, 'head_sha': self.head,
+                               'packages': [aura_pkg.name]},
+            },
+        }
+        verified = []
+
+        def fake_verify(path, repository, commit, invocations=None):
+            verified.append(path.name)
+            return None
+
+        with patch.object(module, 'attests', return_value=True) as mock_attests, \
+                patch.object(module, 'verify_attestation', side_effect=fake_verify):
+            self.collect()
+        self.assertEqual(sorted(verified), ['aura-1-1-aarch64.pkg.tar.zst', 'mesa-1-1-aarch64.pkg.tar.zst'])
+        mock_attests.assert_called_once_with(self.root, self.head)
+        record = json.loads((Path(self.temp.name) / 'publication-inputs.json').read_text())
+        self.assertEqual([a['name'] for a in record['artifacts']], ['alarm-aura', 'alarm-mesa'])
+
+        def fail_one(path, repository, commit, invocations=None):
+            if path.name == aura_pkg.name:
+                raise ValueError('bad attestation')
+            return None
+
+        fail_dir = Path(self.temp.name) / 'fail-run'
+        fail_dir.mkdir()
+        with chdir(fail_dir), patch.object(module, 'attests', return_value=True), \
+                patch.object(module, 'verify_attestation', side_effect=fail_one):
+            with self.assertRaisesRegex(ValueError, 'bad attestation'):
+                module.collect_plan(self.root, self.plan, 'aurora-silicon/alarm-aurora',
+                                    fail_dir / 'out', self.base)

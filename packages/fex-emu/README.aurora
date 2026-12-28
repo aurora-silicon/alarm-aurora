@@ -9,15 +9,18 @@ repository, so `pacman -S fex-emu` and `pacman -S FEX-Emu` both install it.
 FEX needs a 4 KiB page size. Aurora kernels use 16 KiB pages but can give a
 process tree 4 KiB pages when the kernel is booted with `user4k=on` (the
 default on Aurora images; `aurora-userpages` adds it to the GRUB command line).
-Start x86 programs inside a 4 KiB tree:
+FEX, FEXBash and FEXGetConfig ask the kernel for 4 KiB pages when they start,
+so they work from an ordinary terminal, and so do x86 programs that
+binfmt_misc hands to FEX:
 
-    userpages 4k FEXBash
-    userpages 4k FEX ./program
+    FEXBash
+    FEX ./program
 
-Programs started from a 4 KiB tree inherit it, including x86 programs that
-binfmt_misc hands to FEX. Started from an ordinary 16 KiB process,
-FEX runs with 16 KiB pages and x86 programs fail. `userpages --status` shows
-the current page size. Aurora's Steam launcher starts Steam in a 4 KiB tree.
+The programs they start inherit the 4 KiB pages. FEX keeps the page size it
+was started with if it runs with elevated credentials (a setuid program), and
+without `user4k=on` it stays at 16 KiB pages and x86 programs fail.
+`userpages 4k COMMAND` starts any program in a 4 KiB tree, as Aurora's Steam
+launcher does for Steam, and `userpages --status` shows the current page size.
 
 ## Hardware TSO
 
@@ -41,10 +44,10 @@ global config, /usr/share/fex-emu/Config.json, sets RootFS to
 /usr/share/fex-emu/RootFS/default.erofs, the image from fex-emu-rootfs-arch
 (a dependency of fex-emu). FEXServer mounts the image with erofsfuse when FEX
 starts, and runs erofsfuse with native pages (a 4 KiB page process can't
-serve a FUSE mount on Aurora's kernels), so `userpages 4k FEXBash` works
-without setup. To see the RootFS in use:
+serve a FUSE mount on Aurora's kernels), so `FEXBash` works without setup.
+To see the RootFS in use:
 
-    userpages 4k FEXGetConfig --current-rootfs
+    FEXGetConfig --current-rootfs
 
 If the image is missing, FEX's error names the package to install:
 
@@ -111,6 +114,43 @@ build. Programs started afterwards use the new provider. A bind still in use
 stays mounted below the new one, and goes at the next change once it is idle.
 A FEXServer keeps the RootFS it started with until its last x86 program exits.
 
+## One FEX for x86 programs and Flatpak sandboxes
+
+binfmt_misc hands x86 and x86-64 programs to
+/usr/lib/x86_64-linux-gnu/GL/aurora/fex/FEX, a copy of FEX and FEXServer
+that carries its own AArch64 loader and libraries. These are the only FEX
+registrations (/usr/lib/binfmt.d/FEX-x86.conf and FEX-x86_64.conf, flags
+POCF). The x86_64 build of the GL.aurora Flatpak extension carries the same
+tree at the same path, so x86_64 Flatpak apps, and the ldconfig step Flatpak
+runs before them, start under FEX in their sandbox too.
+
+The bundle snapshots `glibc` (`ld-linux-aarch64.so.1`, `libc`, `libm`),
+`gcc-libs` (`libstdc++`, `libgcc_s`), `fmt` (`libfmt`), `xxhash`
+(`libxxhash`), and the other shared libraries FEX links from the build root
+into `/usr/lib/x86_64-linux-gnu/GL/aurora/fex`. Every host x86 program and
+x86_64 Flatpak app runs on that snapshot until `fex-emu` is rebuilt, including
+after a security update to `glibc`, `gcc-libs`, `fmt`, or `xxhash`; rebuild
+`fex-emu` when those packages move.
+
+Inside a Flatpak sandbox (`/.flatpak-info` present), FEX parses `[Instance]`
+`instance-id` and isolates both the default per-UID FEXServer socket
+(`<uid>.flatpak-<instance-id>.FEXServer.Socket`, falling back to
+`<uid>.flatpak.FEXServer.Socket`) and the server lock file
+(`Server.flatpak-<instance-id>.lock`, falling back to `Server.flatpak.lock`),
+so host x86 programs (including Steam/Proton) and separate x86_64 Flatpak
+sandboxes (including different runtime branches) do not collide on one
+FEXServer or lock file even with `--share=network` and `--filesystem=home`.
+
 ## Thunks
 
-This build has no host library thunks (as the FEX-Emu package it replaces).
+This build ships the 64-bit Vulkan host and guest thunks (`libvulkan-host.so`
+and `libvulkan-guest.so`) for both `fex-emu` (`/usr/lib/fex-emu/HostThunks/`
+and `/usr/share/fex-emu/GuestThunks/`) and `fex-emu-steam`
+(`/usr/share/steam/compatibilitytools.d/fex-aurora/usr/lib/aarch64-linux-gnu/fex-emu/HostThunks/`
+and `/usr/share/steam/compatibilitytools.d/fex-aurora/usr/share/fex-emu/GuestThunks/`,
+matching `ConfigTemplate.json` for `aurora-fex-vk` inside `SteamLinuxRuntime_4`).
+It also ships the guest vDSO thunk (`libVDSO-guest.so`), which needs no host
+library, under `/usr/lib/x86_64-linux-gnu/GL/aurora/fex/GuestThunks/`.
+`aurora-flatpak-gl` copies the FEX bundle (including `GuestThunks/`) into the
+x86_64 GL.aurora extension so FEX and its vDSO thunk stay in lockstep, and the
+Flatpak override points `FEX_THUNKGUESTLIBS` at it.

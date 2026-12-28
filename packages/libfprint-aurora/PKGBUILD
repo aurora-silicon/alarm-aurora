@@ -1,6 +1,6 @@
 pkgname=libfprint-aurora
 pkgver=1.94.100
-pkgrel=11
+pkgrel=13
 pkgdesc='Fingerprint reader library with the Aurora SEP driver'
 arch=('aarch64')
 groups=('aurora-platform-apple-silicon')
@@ -12,7 +12,7 @@ depends=('glib2' 'libgusb' 'libgudev' 'nss' 'openssl' 'pixman' 'systemd-libs')
 makedepends=('meson' 'ninja' 'glib2-devel' 'gobject-introspection' 'gtk-doc' 'systemd')
 checkdepends=('cairo' 'python-cairo' 'python-gobject' 'umockdev')
 _commit=80a4b5ec612892c5c056c48dddaa561452cf37ec
-source=("libfprint-$_commit.tar.gz::https://gitlab.freedesktop.org/api/v4/projects/libfprint%2Flibfprint/repository/archive.tar.gz?sha=80a4b5ec612892c5c056c48dddaa561452cf37ec"
+source=("libfprint-$_commit.tar.gz::https://github.com/aurora-silicon/alarm-aurora/releases/download/source-cache/libfprint-aurora-$_commit.tar.gz"
   '0002-aurora-report-unusable-captures-as-retries.patch'
   '0003-hide-lid-covered-readers-while-the-lid-is-closed.patch'
   '0004-aurora-refuse-unbound-enrollment.patch'

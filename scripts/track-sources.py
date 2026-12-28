@@ -19,19 +19,20 @@ import updatelib as lib  # noqa: E402
 ROOT = Path(__file__).resolve().parents[1]
 SINGLE_ARCHIVE_RECIPES = (
     'aurora-camera-denoise', 'aurora-diag', 'aurora-firstboot', 'aurora-kbd-light', 'aurora-neo-platform-config',
-    'aurora-xart', 'speakerguardd-v2', 'upower-aurora',
+    'aurora-xart', 'libva-v4l2-request-avd', 'speakerguardd-v2', 'upower-aurora',
 )
 GIT_RECIPES = ('alsa-ucm-conf-aurora', 'aurora-bless', 'aurora-speaker-upgrade', 'uboot-aurora')
 RECIPES = {'kernel-aurora': 'linux-aurora', 'aura': 'aura', 'mesa-aurora': 'mesa-aurora',
            'fex-emu': 'fex-emu', 'aurora-steam-native': 'aurora-steam-native',
+           'aurora-stub-tools': 'aurora-stub-tools',
            **{name: name for name in SINGLE_ARCHIVE_RECIPES + GIT_RECIPES}}
 KINDS = {'kernel-aurora': 'kernel', 'mesa-aurora': 'mesa'}
 CI_WORKFLOWS = ['packages.yml']
 # The only files a tracker proposal may change.
-PATCH_PATHS = [r'sources\.json', r'packages/(linux-aurora|aura|mesa-aurora|mesa-aurora-fex-guest|aurora-flatpak-gl|fex-emu|aurora-steam-native)/[^/]+',
+PATCH_PATHS = [r'sources\.json', r'packages/(linux-aurora|aura|mesa-aurora|mesa-aurora-fex-guest|aurora-flatpak-gl|aurora-flatpak-gl-x86_64|fex-emu|aurora-steam-native|aurora-stub-tools)/[^/]+',
                rf"packages/({'|'.join(SINGLE_ARCHIVE_RECIPES + GIT_RECIPES)})/PKGBUILD"]
-# fex-emu tracks by hand (merge: manual): the fork's submodules are pinned at
-# its gitlinks in sources.json and PKGBUILD, and a reviewer moves them with it.
+# FEX tips are reported for manual updates. Both host and Proton recipes must
+# move with the reviewed gitlinks and Proton's versioned corresponding source.
 
 
 def sync_mesa_consumers(root, pin=None):
@@ -43,7 +44,7 @@ def sync_mesa_consumers(root, pin=None):
         pin = json.loads((root / 'sources.json').read_text())['mesa-aurora']
     if pin['commit'] != fields['_commit']:
         raise ValueError('Mesa source pin must move before its recipes')
-    for name in ('mesa-aurora-fex-guest', 'aurora-flatpak-gl'):
+    for name in ('mesa-aurora-fex-guest', 'aurora-flatpak-gl', 'aurora-flatpak-gl-x86_64'):
         pkgbuild = root / 'packages' / name / 'PKGBUILD'
         text = pkgbuild.read_text()
         old_sha = re.search(r'^_sha256=(.*)$', text, re.M)[1]
@@ -82,15 +83,21 @@ def update_recipe(root, item, today):
     pkgbuild = directory / 'PKGBUILD'
     before = local_sources(directory)
     previous = full_version(pkgbuild.read_text())
-    if key in SINGLE_ARCHIVE_RECIPES + GIT_RECIPES:
+    if key in SINGLE_ARCHIVE_RECIPES + GIT_RECIPES + ('aurora-stub-tools',):
         recipe_files = (pkgbuild,)
     else:
         recipe_files = sorted(p for p in directory.iterdir() if p.is_file())
     for path in recipe_files:
         text = path.read_text()
         # Comments may cite earlier commits; only assignments and data move.
-        updated = ''.join(line if line.lstrip().startswith('#') else tl.replace_commit(line, item['old'], item['new'])
-                          for line in text.splitlines(keepends=True))
+        # Stage 1 and aurora-installer stay separately pinned.
+        updated = ''.join(
+            line if (line.lstrip().startswith('#')
+                     or (key == 'aura' and line.startswith('_stage1_commit='))
+                     or (key == 'aurora-stub-tools' and line.startswith('_installer_commit=')))
+            else tl.replace_commit(line, item['old'], item['new'])
+            for line in text.splitlines(keepends=True)
+        )
         if updated != text:
             path.write_text(updated)
     text = pkgbuild.read_text()
@@ -111,12 +118,13 @@ def update_recipe(root, item, today):
         text, _, _ = tl.bump_assignment(
             text, 'pkgver', lambda _: f'{upstream}.{stamp}.{item["new"][:11]}')
     elif key == 'kernel-aurora':
-        pin = json.loads((root / 'sources.json').read_text())[key]
+        # The version is the shared build's release: 7.3.0-aurora2 -> 7.3.0.aurora2.
+        payload = item['payload']
+        version, build = payload['payload_release'].split('-aurora')
         old_sha = re.search(r'^_sha256=(.*)$', text, re.M)[1]
-        text = text.replace(old_sha, pin['sha256'])
-        text, old_ver, new_ver = tl.bump_assignment(text, '_auroraver', lambda _: tl.pacman_version(item['version']))
-        if old_ver != new_ver:
-            notes.append(f'kernel version {old_ver} -> {new_ver}: review the configuration fragments')
+        text = text.replace(old_sha, payload['payload_sha256'])
+        text, _, _ = tl.bump_assignment(text, '_auroraver', lambda _: tl.pacman_version(version))
+        text, _, _ = tl.bump_assignment(text, '_aurorarel', lambda _: build)
     elif key in ('fex-emu', 'aurora-steam-native'):
         # <base>.r<upstream commit time>.<commit>: 2610.r202611030240.3f4ee4277f1.
         pin = json.loads((root / 'sources.json').read_text())[key]
@@ -125,6 +133,11 @@ def update_recipe(root, item, today):
         stamp = ''.join(ch for ch in item['new_date'] if ch.isdigit())[:12]
         text, _, _ = tl.bump_assignment(
             text, 'pkgver', lambda value: f'{value.split(".r")[0]}.r{stamp}.{item["new"][:11]}')
+    elif key == 'aurora-stub-tools':
+        digest = tl.load_pins(root)[key]['sha256']
+        text, matches = re.subn(r'^_sha256=[0-9a-f]{64}$', f'_sha256={digest}', text, flags=re.M)
+        if matches != 1:
+            raise ValueError(f'{key}: expected one _sha256 assignment in PKGBUILD')
     elif key in SINGLE_ARCHIVE_RECIPES:
         digest = tl.load_pins(root)[key]['sha256']
         text, matches = re.subn(r"^sha256sums=\('[0-9a-f]{64}'(?=\s|\))",
@@ -172,7 +185,7 @@ def extra_archives():
 
 def ci_inputs(packages):
     if 'mesa-aurora' in packages:
-        packages = sorted(set(packages) | {'mesa-aurora-fex-guest', 'aurora-flatpak-gl'})
+        packages = sorted(set(packages) | {'mesa-aurora-fex-guest', 'aurora-flatpak-gl', 'aurora-flatpak-gl-x86_64'})
     return {'packages.yml': {'packages': ' '.join(packages)}}
 
 

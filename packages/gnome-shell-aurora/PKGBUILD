@@ -1,5 +1,5 @@
-# Arch's gnome-shell 1:51.1-1 recipe (Jan Alexander Steffens, Fabian Bornschein) with one
-# Aurora patch: a built-in panel neither loads nor saves the shell's per-colour-mode brightness
+# Arch's gnome-shell 1:51.2-1 recipe (Jan Alexander Steffens, Fabian Bornschein) with
+# Aurora patches: a built-in panel neither loads nor saves the shell's per-colour-mode brightness
 # level, so it always starts from the system's backlight level (the one aurora-panel-nits shares
 # with the boot loader). Stock GNOME Shell 51 keeps one saved level per colour mode and re-applies
 # it on every login and colour mode switch; a level saved as 0 (for example while a tool held the
@@ -7,9 +7,9 @@
 # and login. The same patch is in fedora-aurora's gnome-shell package. The API documentation stays
 # in ALARM's gnome-shell-docs.
 pkgname=gnome-shell-aurora
-_tag=51.1
-pkgver=51.1.aurora5
-pkgrel=1
+_tag=51.2
+pkgver=51.2.aurora1
+pkgrel=3
 epoch=1
 pkgdesc="Next generation desktop shell, keeping built-in panels at the system brightness level"
 url="https://gitlab.gnome.org/GNOME/gnome-shell"
@@ -90,7 +90,7 @@ source=(
   0005-screencastService-Add-V4L2-H.264-hardware-encoder-pi.patch
   0006-status-Leave-capture-icons-to-the-kernel-s-indicator.patch
 )
-b2sums=('3a73c33e084fa093f49cae9c83e784e29d9f4f5536b43edc389401de89d7d6e193dceb78d77c9f42378bd6d3c839d12fb0b2184244c735ce582f4597faec4704'
+b2sums=('8bf4e0a85fd5257ec3b71c59c1ea50e46023cb2bda93bb5ef684de0958e0ad54769999c09df73fe87fbe6be75642e03ed3b78adf4b2be465c9d6ddbfbe520d58'
         'b3ff7babceb21522cbdc8f2d11b00fe7c83a820250629f79831b42c4802613aa116a0df58038c76d9948c452c27cd47eca7a0172f06800df571c90f8671c0b6c'
         'ecbbb9ce5895cc1caed2ddef39c70b4768d78ea0a929ea932d4149f923f92650973cdaefc2aacc9063f2ccf4ec965b57a9698a286f9a6561e39ce2e579ae4522'
         '7b39ef786d0af34f207c36c078fda5410848a5eceb84509b145184be1dbb994aeb3ffa70cb3de363a8460d59c140aafbdee8f74312cf2971a80cc5d485f1b829'
@@ -98,7 +98,7 @@ b2sums=('3a73c33e084fa093f49cae9c83e784e29d9f4f5536b43edc389401de89d7d6e193dceb7
         '3f036a17a1b1003213bdbca531dd886375de01ec393733ee947db7ca42f3694d92db1237f3f4374f71d53b60c539267d50c0dd312a34027c0dfd7233ee0eafef'
         '8d3b804254c950aef3c40e79fbbaf555a855c36483abb56abf5fbc923e6809b3bc3a48828b5946c74684bc3e54c2b60b1567391fc6eb078acd4bf9508dc775ac'
         '5f6eaf3a040fbc2d8937dfc3e6fc9ba356f69947a024ecb8b288955e2d3ab23867801f3291b5cc1212a5e6a79170688cf40233b86e67813c69d01fd4a624cedc'
-        'c6cf70f0d57de4d238fb245a47fd2ebcfa5a5f71e597cbc0a38578eccf731ee4663b8e0a498645b1c799b0232ef945cdb487832a432edec8af02bda0be73aa99'
+        '8eadd094a23389f1867ccd3859d20ed7c031a7089315e72eaaf724a968dab51c6f316131ef2ba235db939543bdbc48d5c886b85203fd3248433cb983299d9b3c'
         'ae47dbe1312b7294d32f3d9fcd84310d38870f7e641e139df250206c472a668b4a89512e82efce2fe809f5fcbc58c1770fe9a45364503227f04bf0d6daaf42db')
 
 prepare() {

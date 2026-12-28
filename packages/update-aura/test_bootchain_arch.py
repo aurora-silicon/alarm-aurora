@@ -7,6 +7,7 @@ repeat the trial transactions on that layout: arm, commit on the trial boot,
 keep the live image after a fallback, the guard's reboot, the DT ABI guard and
 an aura update on the same kernel after a commit.
 """
+import gzip
 import hashlib
 import importlib.util
 import os
@@ -100,6 +101,37 @@ class ArchLayout(unittest.TestCase):
         self.assertEqual(self.backup.read_bytes(), b'GOOD-STAGE2')
         self.assertEqual(self.target.read_bytes(), payload)
 
+    def test_restored_modules_of_the_replaced_kernel_do_not_choose_the_trees(self):
+        # kernel-modules-hook restores the running kernel's directory before update-aura runs.
+        self.put('/etc/machine-id', b'0123456789abcdef0123456789abcdef\n')
+        for old, new in (('7.3.0-1-90-ARCH', '7.4.0-aurora3'), ('7.4.0-aurora3', '7.3.0-1-90-ARCH')):
+            with self.subTest(old=old, new=new):
+                self.kernel(old, 1, pkgbase='linux-aurora')
+                blob = self.kernel(new, 5, pkgbase='linux-aurora').read_bytes()
+                self.put('/var/lib/pacman/local/linux-aurora-1-1/files',
+                         f'%FILES%\nusr/lib/modules/{new}/vmlinuz\n'.encode())
+                self.apply()
+                self.assertTrue(self.target.read_bytes().startswith(b'AURA' + blob))
+
+    def test_restored_modules_without_trees_do_not_stop_the_update(self):
+        old = self.kernel('7.3.0-1-90-ARCH', pkgbase='linux-aurora')
+        old.unlink()
+        old.parent.rmdir()
+        blob = self.kernel('7.4.0-aurora3', 5, pkgbase='linux-aurora').read_bytes()
+        self.put('/var/lib/pacman/local/linux-aurora-1-1/files',
+                 b'%FILES%\nusr/lib/modules/7.4.0-aurora3/vmlinuz\n')
+        self.apply()
+        self.assertTrue(self.target.read_bytes().startswith(b'AURA' + blob))
+
+    def test_two_kernels_of_one_name_without_an_owner_are_both_checked(self):
+        old = self.kernel('7.3.0-1-90-ARCH', pkgbase='linux-custom')
+        old.unlink()
+        old.parent.rmdir()
+        self.kernel('7.4.0-aurora3', 5, pkgbase='linux-custom')
+        with self.assertRaises(bootchain.Refused):
+            self.apply()
+        self.unchanged()
+
     def test_retained_older_generation_refuses_and_names_pacman(self):
         self.kernel('7.1.0-1-1-ARCH', generation=0, pkgbase='linux-aurora-old')
         self.kernel('7.2.0-1-1-ARCH', generation=1)
@@ -167,6 +199,45 @@ class ArchLayout(unittest.TestCase):
             self.apply()
         self.unchanged()
 
+    def test_every_kernel_without_dtbs_is_named_with_its_fix(self):
+        # hardware-validation#129 F3: lab kernels left in /boot stopped the
+        # run, and the refusal named one of them and no fix.
+        self.kernel('7.3.0-1-1-ARCH', pkgbase='linux-aurora')
+        self.put('/boot/initramfs-linux-aurora.img', b'the packaged kernel initramfs')
+        self.put('/boot/vmlinuz-linux', b'a lab kernel')
+        self.put('/boot/initramfs-linux.img', b'its initramfs')
+        self.put('/boot/initramfs-linux-fallback.img', b'its fallback initramfs')
+        self.put('/boot/vmlinuz-lab-7.2', b'another lab kernel')
+        self.put('/usr/lib/modules/7.4.0-1-1-ARCH/vmlinuz', b'no trees')
+        with self.assertRaises(bootchain.Refused) as refused:
+            self.apply()
+        self.unchanged()
+        message = str(refused.exception).splitlines()
+        self.assertEqual(message[:3], [
+            'kernel 7.4.0-1-1-ARCH has no DTB directory (/usr/lib/modules/7.4.0-1-1-ARCH/dtbs is missing)',
+            'kernel lab-7.2 has no DTB directory (/boot/vmlinuz-lab-7.2: no installed kernel package provides it)',
+            'kernel linux has no DTB directory (/boot/vmlinuz-linux: no installed kernel package provides it)'])
+        # The packaged kernel's own initramfs is never in the command.
+        self.assertIn('`sudo mkdir -p /boot/stray-kernels && sudo mv /boot/vmlinuz-lab-7.2 /boot/vmlinuz-linux '
+                      '/boot/initramfs-linux.img /boot/initramfs-linux-fallback.img /boot/stray-kernels/`, '
+                      'then `sudo grub-mkconfig -o /boot/grub/grub.cfg`', message[4])
+        self.assertEqual(message[5], '  7.4.0-1-1-ARCH: install its device trees in '
+                         '/usr/lib/modules/7.4.0-1-1-ARCH/dtbs/, or remove the kernel '
+                         '(`pacman -Qo /usr/lib/modules/7.4.0-1-1-ARCH/vmlinuz` names its package, '
+                         '`sudo pacman -R <package>` removes it)')
+        self.assertEqual(message[6], 'Then run `sudo update-aura` again. No kernel is removed automatically')
+        self.assertEqual(len(message), 7)
+
+    def test_moving_the_stray_kernel_away_clears_the_refusal(self):
+        self.kernel('7.3.0-1-1-ARCH', pkgbase='linux-aurora')
+        stray = self.put('/boot/vmlinuz-linux', b'a lab kernel')
+        with self.assertRaisesRegex(bootchain.Refused, 'kernel linux has no DTB directory'):
+            self.apply()
+        (self.root / 'boot/stray-kernels').mkdir()
+        stray.rename(self.root / 'boot/stray-kernels/vmlinuz-linux')
+        self.apply()
+        self.assertTrue(self.target.read_bytes().startswith(b'AURA'))
+
     def test_boot_image_of_an_installed_package_is_that_kernel(self):
         self.kernel('7.3.0-1-1-ARCH', pkgbase='linux-aurora')
         self.apply()
@@ -197,6 +268,39 @@ class ArchLayout(unittest.TestCase):
         self.assertEqual(self.target.read_bytes(), b'GOOD-STAGE2')
         self.assertEqual(self.backup.read_bytes(), b'GOOD-STAGE2')
         self.assertFalse(list(self.target.parent.glob('.boot.bin.*')))
+
+    PIN = b'root=UUID=abc apple_sep.os_uuid_hi=0x1122334455667788 apple_sep.os_uuid_lo=0x99aabbccddeeff01\n'
+
+    def test_direct_write_checks_the_sep_identity_mirror(self):
+        self.kernel('7.3.0-1-1-ARCH')
+        with patch.object(arch.ArchUpdate, 'verify_sep_identity_mirror') as guard:
+            self.apply()
+        guard.assert_called_once_with(self.root / 'esp/m1n1/boot.bin')
+
+    def test_direct_write_refuses_a_live_pin_without_sep_diag(self):
+        self.kernel('7.3.0-1-1-ARCH')
+        self.put('/proc/cmdline', self.PIN)
+        with self.assertRaisesRegex(bootchain.Refused, 'no SEP diag/os_identity') as ctx:
+            self.apply()
+        self.assertNotIn('11223344', str(ctx.exception))
+        self.unchanged()
+        self.assertFalse(list(self.target.parent.glob('.boot.bin.*')))
+
+    def test_missing_target_refuses_a_live_pin_without_sep_diag(self):
+        self.kernel('7.3.0-1-1-ARCH')
+        self.target.unlink()
+        self.put('/proc/cmdline', self.PIN)
+        with self.assertRaisesRegex(bootchain.Refused, 'no SEP diag/os_identity'):
+            self.apply()
+        self.assertFalse(self.target.exists())
+        self.assertEqual(self.backup.read_bytes(), b'OLDER-STAGE2')
+
+    def test_direct_write_without_a_pin_still_writes(self):
+        self.kernel('7.3.0-1-1-ARCH')
+        self.put('/proc/cmdline', b'root=UUID=abc apple_sep.os_uuid_hi=0 apple_sep.os_uuid_lo=0\n')
+        self.apply()
+        self.assertEqual(self.backup.read_bytes(), b'GOOD-STAGE2')
+        self.assertNotEqual(self.target.read_bytes(), b'GOOD-STAGE2')
 
     def test_stage2_symlink_is_preserved(self):
         self.kernel('7.3.0-1-1-ARCH')
@@ -297,7 +401,7 @@ class ArchTrial(unittest.TestCase):
         self.marker.write_bytes(b'spent\nm1n1/boot.bin.next\n')
         with patch('builtins.print') as log:
             self.commit()
-        self.assertIn('fell back', log.call_args[0][0])
+        self.assertIn('previous Stage 2 verified on disk', log.call_args[0][0])
         self.assertIn('sudo update-aura --retry', log.call_args[0][0])
         self.assertEqual(self.target.read_bytes(), b'GOOD-STAGE2')
         self.assertEqual(self.candidate.read_bytes(), payload)
@@ -326,6 +430,27 @@ class ArchTrial(unittest.TestCase):
         self.assertEqual(self.target.read_bytes(), payload)
         self.assertFalse(self.marker.exists())
         self.assertFalse(self.candidate.exists())
+
+    def test_retry_refuses_a_live_pin_without_sep_diag(self):
+        self.trial_setup()
+        self.apply()
+        self.marker.write_bytes(b'spent\nm1n1/boot.bin.next\n')
+        with patch('builtins.print'):
+            self.commit()
+        self.put('/proc/cmdline', ArchLayout.PIN)
+        with self.assertRaisesRegex(bootchain.Refused, 'no SEP diag/os_identity'):
+            arch.ArchUpdate(self.root, self.env).retry_trial()
+        self.assertEqual(self.marker.read_bytes(), b'spent\nm1n1/boot.bin.next\n')
+        self.assertEqual(self.target.read_bytes(), b'GOOD-STAGE2')
+
+    def test_arming_refuses_a_live_pin_without_sep_diag(self):
+        self.trial_setup()
+        self.put('/proc/cmdline', ArchLayout.PIN)
+        with self.assertRaisesRegex(bootchain.Refused, 'no SEP diag/os_identity'):
+            self.apply()
+        self.assertFalse(self.marker.exists())
+        self.assertFalse(self.candidate.exists())
+        self.unchanged()
 
     def test_aura_update_on_the_same_kernel_trials_after_a_commit(self):
         self.trial_setup()
@@ -396,10 +521,12 @@ class ArchTrial(unittest.TestCase):
 
     def test_ctxr_trial_and_commit_touch_only_the_ctxr_slot(self):
         self.trial_setup()
+        self.put('/proc/device-tree/chosen/aura,stage1-version', b'1.0.0b23\0')
         self.put('/usr/share/aura/monitor-free', b'')
         self.put('/proc/device-tree/compatible', b'apple,j700\0apple,t8140\0')
         self.kernel(self.RELEASE, board='j700', pkgbase='linux-aurora')
         ctxr = self.put('/esp/m1n1/boot-ctxr.bin', b'GOOD-CTXR')
+        self.loaded(b'GOOD-CTXR')
         candidate = ctxr.with_name('boot-ctxr.bin.next')
         self.apply()
         self.assertEqual(self.marker.read_bytes(), b'armed\nm1n1/boot-ctxr.bin.next\n')
@@ -407,7 +534,18 @@ class ArchTrial(unittest.TestCase):
         payload = candidate.read_bytes()
         self.marker.write_bytes(b'spent\nm1n1/boot-ctxr.bin.next\n')
         self.put('/proc/device-tree/chosen/aurora,trial', b'm1n1/boot-ctxr.bin.next\0')
+        self.put('/proc/sys/kernel/osrelease', f'{self.RELEASE}\n'.encode())
+        self.put('/proc/device-tree/chosen/aurora,boot-security/measurement@1/stage', b'stage2\0')
+        self.put('/proc/device-tree/chosen/aurora,boot-security/measurement@1/component', b'dtb\0')
+        self.put('/proc/device-tree/chosen/aurora,boot-security/measurement@1/sha256',
+                 hashlib.sha256(self.dtb('j700', 1)).digest())
         self.sane()
+        # Stale Stage 1 measurement (old GOOD-CTXR) must refuse before touching ESP.
+        with self.assertRaisesRegex(bootchain.Refused, 'measurement'):
+            self.commit()
+        self.assertEqual(ctxr.read_bytes(), b'GOOD-CTXR')
+        # Matching Stage 1 measurement commits cleanly.
+        self.loaded(payload)
         self.commit()
         self.assertEqual(ctxr.read_bytes(), payload)
         self.assertEqual(self.target.read_bytes(), b'GOOD-STAGE2')
@@ -467,6 +605,30 @@ class ArchTrial(unittest.TestCase):
         self.assertTrue(self.target.read_bytes().startswith(b'AURA##aura_ver##1.0.0b12\0'))
         self.assertEqual(self.backup.read_bytes(), b'GOOD-STAGE2')
 
+
+    def test_uboot_is_ordered_by_source_on_both_paths(self):
+        # ALARM's live 870bd781 (built Dec 15 23:46) and 1a09488a (committed
+        # 13:34, built 16:25): by source 1a09488a is the newer one.
+        live = b'UBOOT\0U-Boot 2026.07-g870bd78147dd (Dec 15 2026 - 23:46:00 +0000)\0'
+        newer = b'UBOOT\0U-Boot 2026.07-aurora-src.20261215133403-g1a09488a581d (Dec 15 2026 - 13:34:03 +0000)\0'
+        older = b'UBOOT\0U-Boot 2026.07-aurora-src.20261213213319-g6b1f3670f231 (Dec 13 2026 - 21:33:19 +0000)\0'
+        for stage1, packaged, armed in (('1.0.0b8', newer, True), ('1.0.0b8', older, False),
+                                        ('1.0.0b3', newer, True), ('1.0.0b3', older, False)):
+            with self.subTest(stage1=stage1, packaged=packaged):
+                self.setUp()
+                self.trial_setup()
+                self.put('/proc/device-tree/chosen/aura,stage1-version', f'{stage1}\0'.encode())
+                tree = bootchain.FDT_MAGIC + (40).to_bytes(4, 'big') + bytes(32)
+                composed = b'AURA' + tree + gzip.compress(live, mtime=0) + b'display=120\n'
+                self.target.write_bytes(composed)
+                self.put('/usr/lib/asahi-boot/u-boot-nodtb.bin', packaged)
+                with patch('builtins.print'):
+                    self.apply()
+                if stage1 == '1.0.0b8':
+                    self.assertEqual(self.marker.exists(), armed)
+                    self.assertEqual(self.target.read_bytes(), composed)
+                else:
+                    self.assertEqual(self.target.read_bytes() != composed, armed)
 
 if __name__ == '__main__':
     unittest.main()

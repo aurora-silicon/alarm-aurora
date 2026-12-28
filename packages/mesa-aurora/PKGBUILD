@@ -1,14 +1,14 @@
 pkgbase=mesa-aurora
 pkgname=('mesa-aurora' 'vulkan-aurora' 'opencl-rusticl-aurora' 'vulkan-lavapipe-aurora')
 epoch=1
-pkgver=27.0.0_devel.202612130948.53d0ae50e04
+pkgver=27.0.0_devel.202612232225.6e98bc6c876
 pkgrel=1
 pkgdesc='Aurora Gallium, Vulkan and VA-API drivers for Apple Silicon and PCIe eGPUs'
 arch=('aarch64')
 groups=('aurora-platform-apple-silicon')
 url='https://github.com/aurora-silicon/mesa'
 license=('MIT')
-_commit=53d0ae50e04548032bc649f8d0fae3baca530808
+_commit=6e98bc6c8765cdc25fcf0a51d140827123203449
 # Matched to the DRM UAPI in aurora-silicon/linux main.
 # Native GL/Honeykrisp link neither LLVM nor SPIRV-Tools; software drivers
 # retain those runtimes in their separate packages. Arch Linux ARM moves both
@@ -23,7 +23,6 @@ makedepends=('git' 'meson' 'ninja' 'python-mako' 'python-yaml' 'python-packaging
              'wayland' 'wayland-protocols' 'vulkan-headers' 'vulkan-icd-loader' 'libdisplay-info'
              'lm_sensors' 'zlib' 'zstd' 'xcb-util-keysyms')
 source=("mesa::git+$url.git#commit=$_commit"
-        0001-radv-amdgpu-pad-page-cpu-page-size.patch
         "syn-2.0.87.tar.gz::https://static.crates.io/crates/syn/2.0.87/download"
         "quote-1.0.35.tar.gz::https://static.crates.io/crates/quote/1.0.35/download"
         "proc-macro2-1.0.86.tar.gz::https://static.crates.io/crates/proc-macro2/1.0.86/download"
@@ -33,7 +32,6 @@ source=("mesa::git+$url.git#commit=$_commit"
 noextract=(syn-2.0.87.tar.gz quote-1.0.35.tar.gz proc-macro2-1.0.86.tar.gz
            unicode-ident-1.0.12.tar.gz paste-1.0.14.tar.gz rustc-hash-2.1.1.tar.gz)
 sha256sums=('SKIP'
-            'ab3635d3d82eff51be6672baeec62c5f870f8f58e5d82fe473ad79ccc3312f03'
             '25aa4ce346d03a6dcd68dd8b4010bcb74e54e62c90c573f394c46eae99aba32d'
             '291ec9ab5efd934aaf503a6466c5d5251535d108ee747472c3977cc5acc868ef'
             '5e719e8df665df0d1c8fbfd238015744736151d4445ec0836b8e628aae103b77'
@@ -55,32 +53,42 @@ _meson() {
     --wrap-mode nodownload -Db_pie=true -Db_ndebug=true -Dpython.bytecompile=1 "$@"
 }
 prepare() {
-  patch -d mesa -Np1 -i "$srcdir/0001-radv-amdgpu-pad-page-cpu-page-size.patch"
   install -d mesa/subprojects/packagecache
   cp -f "$srcdir"/{syn-2.0.87,quote-1.0.35,proc-macro2-1.0.86,unicode-ident-1.0.12,paste-1.0.14,rustc-hash-2.1.1}.tar.gz \
     mesa/subprojects/packagecache/
 }
 build() {
   export MESA_GIT_SHA1_OVERRIDE=$_commit
+  # Mesa moves the AGX sources from src/asahi to src/aurora and prefers the
+  # aurora driver option name; asahi_clc keeps its binary name.
+  local _drv=asahi _clc=src/asahi/clc/asahi_clc
+  if [[ -d mesa/src/aurora/clc ]]; then
+    _drv=aurora
+    _clc=src/aurora/clc/asahi_clc
+  fi
+  local _build_options=("${_options[@]/#-Dgallium-drivers=asahi,/-Dgallium-drivers=${_drv},}")
+  _build_options=("${_build_options[@]/#-Dvulkan-drivers=asahi,/-Dvulkan-drivers=${_drv},}")
   # Rusticl needs LLVM at runtime; native GL/Vulkan use the second tree.
-  local _tools_options=("${_options[@]/#-Dvulkan-drivers=*/-Dvulkan-drivers=asahi,swrast}")
-  _tools_options=("${_tools_options[@]/#-Dgallium-drivers=*/-Dgallium-drivers=asahi,zink,softpipe}")
+  local _tools_options=("${_build_options[@]/#-Dvulkan-drivers=*/-Dvulkan-drivers=${_drv},swrast}")
+  _tools_options=("${_tools_options[@]/#-Dgallium-drivers=*/-Dgallium-drivers=${_drv},zink,softpipe}")
   _tools_options=("${_tools_options[@]/#-Dgallium-va=*/-Dgallium-va=disabled}")
   _tools_options=("${_tools_options[@]/#-Dvulkan-layers=*/-Dvulkan-layers=}")
   _meson mesa tools "${_tools_options[@]}" -Dllvm=enabled -Ddraw-use-llvm=true -Dgallium-rusticl=true -Dbuild-tests=false
   ninja -C tools -j "${OMARCHY_BUILD_JOBS:-10}" \
-    src/compiler/clc/mesa_clc src/compiler/spirv/vtn_bindgen2 src/asahi/clc/asahi_clc \
+    src/compiler/clc/mesa_clc src/compiler/spirv/vtn_bindgen2 "$_clc" \
     src/gallium/targets/rusticl/libRusticlOpenCL.so.1.0.0 \
     src/gallium/targets/lavapipe/libvulkan_lvp.so src/gallium/targets/lavapipe/lvp_icd.aarch64.json
   printf '%s\n' '[binaries]' \
     "mesa_clc = '$srcdir/tools/src/compiler/clc/mesa_clc'" \
     "vtn_bindgen2 = '$srcdir/tools/src/compiler/spirv/vtn_bindgen2'" \
-    "asahi_clc = '$srcdir/tools/src/asahi/clc/asahi_clc'" > tools.ini
+    "asahi_clc = '$srcdir/tools/$_clc'" > tools.ini
 
-  _meson mesa build "${_options[@]}" --native-file tools.ini \
+  _meson mesa build "${_build_options[@]}" --native-file tools.ini \
     -Dgallium-rusticl=false -Dllvm=disabled -Ddraw-use-llvm=false -Dspirv-tools=disabled -Dmesa-clc=system -Dprecomp-compiler=system \
     -Dbuild-tests=true
   meson compile -C build -j "${OMARCHY_BUILD_JOBS:-10}"
+  # Meson leaves files from older installs behind when a driver is renamed.
+  rm -rf -- "${srcdir:?}/mesa-stage" || return 1
   DESTDIR="$srcdir/mesa-stage" meson install -C build --no-rebuild
 }
 check() {
@@ -140,12 +148,13 @@ package_vulkan-aurora() {
   replaces=('vulkan-asahi-aurora')
   install -d "$pkgdir/usr/lib" "$pkgdir/usr/share/vulkan/icd.d"
   # The Borealis driver is libvulkan_aurora.so once Mesa renames it, libvulkan_asahi.so before.
-  local borealis=aurora
+  local borealis=aurora drv icd
   [[ -e $srcdir/mesa-stage/usr/lib/libvulkan_aurora.so ]] || borealis=asahi
   for drv in $borealis radeon intel intel_hasvk nouveau; do
-    install -Dm755 "$srcdir/mesa-stage/usr/lib/libvulkan_${drv}.so" "$pkgdir/usr/lib/libvulkan_${drv}.so"
+    icd="usr/share/vulkan/icd.d/${drv}_icd.$CARCH.json"
+    install -Dm755 "$srcdir/mesa-stage/usr/lib/libvulkan_${drv}.so" "$pkgdir/usr/lib/libvulkan_${drv}.so" || return 1
+    install -Dm644 "$srcdir/mesa-stage/$icd" "$pkgdir/$icd" || return 1
   done
-  cp -a "$srcdir"/mesa-stage/usr/share/vulkan/icd.d/*.json "$pkgdir/usr/share/vulkan/icd.d/" 
 }
 
 # ALARM extra ships opencl-mesa, formerly opencl-rusticl-mesa.

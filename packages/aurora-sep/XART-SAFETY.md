@@ -90,12 +90,20 @@ finger into an existing keybag does not create one.
 | Platform | Bootstrap | Keybag creation under level 1 |
 | --- | --- | --- |
 | M1 (T8103), M1 Pro/Max (T6000/T6001) | cold boot | Guard off by default. Under level 1 it is refused: it rewrites a pre-Linux session record (seen on T6000; T8103 and T6001 untested). |
-| M2 (T8112) | warm attach | No xART writes (J413), so the guard does not affect it. |
-| M2 Pro/Max (T6020/T6021), M3 (T8122) | warm attach | Untested. |
+| M2 (T8112) | warm attach | Differs between Macs: no xART writes on a J413, one rewrite of an existing kind-4 record on a J415. The guard allows that rewrite (see below). |
+| M2 Pro (T6020) | warm attach | Two rewrites of the same existing kind-4 record during keybag setup on a J414s, both allowed. The first enrolment then failed on a third (aurora-silicon/linux#7745). |
+| M2 Max (T6021), M3 (T8122) | warm attach | Untested. |
 | MacBook Neo (T8140) | warm attach | Guard off by default. |
 
-Whether the enclave writes xART records while enrolling a finger has not
-been measured on a guarded Mac; a refused write fails the enrolment closed.
+During a first setup the guard lets the enclave rewrite up to three existing
+kind-4 records, never delete one. The driver first saves each record's
+previous value in `/var/lib/aurora-sep-xart-policy-previous.bin`. The kernel
+log names every rewrite it allowed. Don't write the saved values back by hand:
+that does not reverse the SEP's anti-replay state.
+
+At the end of an enrolment the enclave can rewrite that record again. The
+guard refuses this, and the enrolment is reported as failed
+(aurora-silicon/linux#7745, seen on a J414s).
 
 ### Recovery when the guard refuses
 
@@ -187,12 +195,14 @@ the OS identity, so giving Linux its own identity does not keep this write
 away from records macOS also reads. A driver that refuses to rewrite records
 Linux did not create cannot create a keybag on these Macs.
 
-Warm-attach Macs behave differently. On an M2 (T8112, J413), keybag creation
-made no xART writes at all. On the J700, the macOS-era records stayed
+Warm-attach Macs can do the same. On an M2 (T8112, J413), keybag creation
+made no xART writes at all, but on a J415 with the same chip it rewrote one
+existing kind-4 record, and on an M2 Pro (T6020, J414s) it did so as well. Why
+the J413 differs is not known. On the J700, the macOS-era records stayed
 byte-identical through Linux enrolment.
 
-On a T600x Mac where Linux has created its keybag, treat macOS Touch ID as
-unverified until macOS Touch ID unlock and keychain access have been checked
+On any Mac where creating Linux's keybag rewrote an existing record, treat
+macOS Touch ID as unverified until macOS Touch ID unlock and keychain access have been checked
 there. The other cold-boot SoCs (T8103, T6001, T6002) probably behave the
 same way; that is untested.
 

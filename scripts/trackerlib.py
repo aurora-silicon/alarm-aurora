@@ -63,16 +63,24 @@ def edit_pins_text(text, pins):
             raise ValueError(f'{key}: the tracker only updates existing pins')
         start = text.index(json.dumps(key) + ':')
         open_at = text.index('{', start)
-        close_at = text.index('}', open_at)
+        # A pin can contain nested extra_sources, including a separately
+        # pinned Stage 1 with the same commit and hashes as Stage 2.
+        close_at = json.JSONDecoder().raw_decode(text, open_at)[1] - 1
         block = text[open_at:close_at]
         for field, value in pin.items():
             if original[key].get(field) == value:
                 continue
             if field in original[key]:
-                pattern = re.compile(re.escape(json.dumps(field)) + r'(\s*:\s*)' + re.escape(json.dumps(original[key][field])))
+                name = re.escape(json.dumps(field))
+                # Keep nested component fields out of the top-level match.
+                indent = re.search(r'\n([ \t]+)"', block)
+                if indent and 'extra_sources' in original[key]:
+                    name = '^' + indent[1] + name
+                old = re.escape(json.dumps(original[key][field]))
+                pattern = re.compile('(' + name + r'\s*:\s*)' + old, re.MULTILINE)
                 if len(pattern.findall(block)) != 1:
                     raise ValueError(f'{key}.{field}: not found exactly once in sources.json')
-                block = pattern.sub(lambda m: json.dumps(field) + m[1] + json.dumps(value), block)
+                block = pattern.sub(lambda m: m[1] + json.dumps(value), block)
             else:
                 indent = re.search(r'\n([ \t]+)"', block)[1]
                 block = block.rstrip() + f',\n{indent}{json.dumps(field)}: {json.dumps(value)}\n' + indent[:-2]
@@ -100,7 +108,36 @@ def archive_filename(key, commit, pin=None):
 
 # ---------------------------------------------------------------------- planning
 
-def plan(root, tracking, pins, resolve=lib.branch_tip, compare=lib.compare):
+PAYLOAD_TAG = re.compile(r'refs/tags/(dist-(([0-9]+)\.([0-9]+)\.([0-9]+)(?:-rc([0-9]+))?-aurora([0-9]+)))')
+
+
+def published_kernel(slug, branch=None, api=lib.gh_api):
+    """The newest shared kernel build (linux's kernel-dist.yml), in place of a branch tip."""
+    del branch  # Only commits on main are published.
+    found = []
+    pages = api(f'repos/{slug}/git/matching-refs/tags/dist-', paginate=True)
+    for ref in (ref for page in pages for ref in page):
+        match = PAYLOAD_TAG.fullmatch(ref['ref'])
+        if match:
+            major, minor, patch, rc, build = match.groups()[2:]
+            # A release candidate comes before its release.
+            order = (int(major), int(minor), int(patch), int(rc) if rc else float('inf'), int(build))
+            found.append((order, match[1], match[2], ref['object']['sha']))
+    if not found:
+        return None
+    _, tag, release, sha = max(found)
+    name = f'kernel-dist-{release}.tar.xz'
+    assets = [a for a in api(f'repos/{slug}/releases/tags/{tag}')['assets'] if a['name'] == name]
+    if len(assets) != 1 or not re.fullmatch(r'sha256:[0-9a-f]{64}', assets[0].get('digest') or ''):
+        raise ValueError(f'{slug} {tag} has no {name} with a SHA-256 digest')
+    commit = api(f'repos/{slug}/commits/{sha}')
+    return {'sha': commit['sha'], 'date': commit['commit']['committer']['date'],
+            'subject': commit['commit']['message'].splitlines()[0], 'ref': f'refs/tags/{tag}',
+            'payload': {'payload_release': release, 'payload_url': assets[0]['browser_download_url'],
+                        'payload_sha256': assets[0]['digest'].removeprefix('sha256:')}}
+
+
+def plan(root, tracking, pins, resolve=lib.branch_tip, compare=lib.compare, published=published_kernel):
     """Decide, per tracked source, whether its pin should move."""
     items = []
     for key, entry in sorted(tracking['sources'].items()):
@@ -116,14 +153,23 @@ def plan(root, tracking, pins, resolve=lib.branch_tip, compare=lib.compare):
             # Moving to another repository is a reviewed recipe change.
             items.append({**item, 'status': 'repository-switch-required', 'pinned_repository': pinned_slug})
             continue
-        tip = resolve(entry['repository'], entry['branch'])
+        tip = (published if entry.get('published') else resolve)(entry['repository'], entry['branch'])
+        if tip is None:
+            items.append({**item, 'status': 'no-shared-build'})
+            continue
+        if 'payload' in tip:
+            item['payload'] = tip['payload']
         item.update(new=tip['sha'], new_date=tip['date'], new_subject=tip['subject'])
         if tip['sha'] == pin['commit']:
             items.append({**item, 'status': 'current'})
             continue
-        relation = compare(entry['repository'], pin['commit'], tip['sha'], branch=entry['branch'])
+        relation = compare(entry['repository'], pin['commit'], tip['sha'], branch=tip.get('ref', entry['branch']))
         item['compare'] = relation
-        if relation['status'] == 'ahead':
+        if entry.get('manual_update_reason') and relation['status'] in ('ahead', 'diverged'):
+            # Report the tip without preparing an incomplete recipe change.
+            items.append({**item, 'status': 'manual-update-required',
+                          'reason': entry['manual_update_reason'], 'rewritten': relation['status'] == 'diverged'})
+        elif relation['status'] == 'ahead':
             items.append({**item, 'status': 'update'})
         elif relation['status'] == 'diverged':
             # The branch was rewritten. Propose it, but a person decides.
@@ -176,7 +222,7 @@ def upstream_version(kind, archive):
 def update_pin(pins, key, item, info, *, version=None, nix=False):
     pin = dict(pins[key])
     pin.update(commit=item['new'], source_url=info['source_url'], archive_root=info['archive_root'],
-               sha256=info['sha256'])
+               sha256=info['sha256'], **item.get('payload', {}))
     if version:
         pin['version'] = version
     if nix or 'nix_hash' in pin:
@@ -315,6 +361,9 @@ def merge_decision(items, uapi):
     """Whether CI success alone may merge this proposal, with reasons."""
     reasons = []
     for item in items:
+        if item.get('status') == 'manual-update-required':
+            reasons.append(f'{item["key"]}: {item["reason"]}')
+            continue
         if item.get('status') != 'update':
             continue
         if item['merge'] == 'manual':

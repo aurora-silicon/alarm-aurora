@@ -418,6 +418,16 @@ class PrepareCtxrStage2(unittest.TestCase):
         for chip in EARLIER_CHIPS:
             self.assertFalse(prepare_ctxr.uses_macho([f'apple,{chip}']), chip)
 
+    def test_k_board_stage2_files_get_ctxr_copies(self):
+        k_boards = {'k114s': 't6050', 'k114c': 't6051', 'k116s': 't6050', 'k116c': 't6051'}
+        for board, chip in k_boards.items():
+            (self.m1n1 / f'boot-{board}.bin').write_bytes(board_image(board, chip))
+        written = prepare_ctxr.prepare(self.m1n1, self.m1n1)
+        for board in k_boards:
+            name = f'boot-ctxr-{board}.bin'
+            self.assertIn(name, written)
+            self.assertEqual((self.m1n1 / name).read_bytes(), (self.m1n1 / f'boot-{board}.bin').read_bytes())
+
 
 def git_blob(path):
     data = Path(path).read_bytes()
@@ -425,11 +435,12 @@ def git_blob(path):
 
 
 # fedora-aurora packages/update-aura (aurora-silicon/fedora-aurora#193, #207, #226, #232, #251, #324, #368,
-# #372, #453, #520, #601, #625, #656, #693, #698) as git blob ids: these files are shared with Fedora byte for byte.
+# #372, #453, #520, #601, #625, #656, #693, #698; U-Boot source order: #857 and #862 backported to the #698
+# base, fedora-aurora 170473e4) as git blob ids: these files are shared with Fedora byte for byte.
 FEDORA_BLOBS = {
-    'bootchain.py': '6f60f4de75662d4bfe60e1fc81a41348d7e02720',
-    'test_bootchain.py': 'c0973ec86cc1b4e118f9efa8eab33a53011fb872',
-    'aurora-stage2-commit.service': '6f9de701f9485dc4b869e8b73f4ef35aa67dbeae',
+    'bootchain.py': '78f551b67c7c46182ec9a8385637bd6db56cb892',
+    'test_bootchain.py': '0f38ff2f459d26a7d77e01bfe47a5d3a9d83c4e1',
+    'aurora-stage2-commit.service': '741bacf9ee8eed1f4760542ea932ae4499d6d309',
     'aurora-stage2-guard.service': '693a255c2bedb707e55fb0e7db45ae9d9d87949d',
     'aurora-stage2-guard.timer': '02dfb37c3eb71a9531276a026b25c62ac84ef1cb',
     '90-aurora-stage2.preset': 'e7e350b52d42ea65cae85d97bb1bb5cf778c1608',
@@ -480,8 +491,10 @@ class Recipes(unittest.TestCase):
         self.assertIn('vercmp "$2" 20261023-4', install)
         self.assertRegex(PKGBUILD.read_text(), r'(?m)^pkgname=update-aura$')
         self.assertRegex(PKGBUILD.read_text(), r'(?m)^pkgver=20261023$')
-        self.assertRegex(PKGBUILD.read_text(), r'(?m)^pkgrel=24$')
-        self.assertRegex(PKGBUILD.read_text(), r"(?m)^conflicts=\('asahi-scripts'\)$")
+        self.assertRegex(PKGBUILD.read_text(), r'(?m)^pkgrel=33$')
+        self.assertIn("depends+=('aurora-stub-tools>=0.1.0-1')", PKGBUILD.read_text())
+        self.assertIn("aurora-upgrade-offer.sh", PKGBUILD.read_text())
+        self.assertRegex(PKGBUILD.read_text(), r"(?m)^conflicts=\('asahi-scripts' 'aurora-sep<1-33'\)$")
         self.assertRegex(PKGBUILD.read_text(), r"(?m)^replaces=\('asahi-scripts'\)$")
         pkg = PKGBUILD.read_text()
         for dead in ('/usr/bin/asahi-diagnose', '/usr/bin/asahi-fwupdate',
@@ -512,17 +525,21 @@ class Recipes(unittest.TestCase):
         aura = (ROOT / 'packages/aura/PKGBUILD').read_text()
         self.assertRegex(aura, r"(?m)^  depends=\(.*'aurora-stage2-trial'.*\)$")
         uboot = (ROOT / 'packages/uboot-aurora/PKGBUILD').read_text()
-        self.assertRegex(uboot, r"(?m)^  depends=\('aurora-stage2-trial'\)$")
+        self.assertIn("  depends=('aurora-stage2-trial' 'linux-aurora>=7.3.0.aurora1-71')\n", uboot)
         kernel = (ROOT / 'packages/linux-aurora/PKGBUILD').read_text()
         self.assertRegex(kernel, r'(?m)^  depends=\(.* aurora-stage2-trial .*\)$')
 
+    def test_aura_requires_uboot_with_mtp_live_handoff(self):
+        aura = (ROOT / 'packages/aura/PKGBUILD').read_text()
+        self.assertRegex(aura, r"(?m)^  depends=\(.*'uboot-aurora>=2026\.07\.aurora15'.*\)$")
+
     def test_the_kernel_ships_its_dt_abi_generation(self):
         kernel = (ROOT / 'packages/linux-aurora/PKGBUILD').read_text()
-        self.assertRegex(kernel.split('sha256sums=', 1)[0], r'(?m)^\s+dtb-abi\)$')
+        self.assertRegex(kernel.split('sha256sums=', 1)[0], r'(?m)^\s+required-config .* dtb-abi\)$')
         self.assertIn(hashlib.sha256((ROOT / 'packages/linux-aurora/dtb-abi').read_bytes()).hexdigest(), kernel)
         install = '  install -m644 "$srcdir/dtb-abi" "$modulesdir/dtb-abi"\n'
         self.assertIn(install, kernel)
-        self.assertLess(kernel.index('local modulesdir="$pkgdir/usr/lib/modules/$kernver"'), kernel.index(install))
+        self.assertLess(kernel.index('local modulesdir="$pkgdir/usr/lib/modules/$_release"'), kernel.index(install))
         self.assertRegex((ROOT / 'packages/linux-aurora/dtb-abi').read_text(), r'\A(0|[1-9][0-9]*)\n\Z')
 
     def flag(self, recipe, name):
@@ -548,7 +565,7 @@ class Recipes(unittest.TestCase):
         ctxr_execmem = self.flag('linux-aurora', '_ctxr_execmem')
         if monitor_free:
             self.assertEqual(ctxr_execmem, 1, 'aura without the monitor needs CONFIG_ARM64_CTXR_EXECMEM=y')
-        config = (ROOT / 'packages/linux-aurora/config').read_text().splitlines()
+        config = (ROOT / 'packages/linux-aurora/required-config').read_text().splitlines()
         self.assertIn('CONFIG_ARM64_CTXR_EXECMEM=y', config)
 
     def test_the_flags_become_the_requirement_and_its_provider(self):
@@ -568,8 +585,7 @@ class Recipes(unittest.TestCase):
                                ('CONFIG_ARM64_CTXR_EXECMEM=y', 0, False), ('', 1, False)):
             with self.subTest(line=line, flag=flag), tempfile.TemporaryDirectory() as temporary:
                 root = Path(temporary)
-                (root / 'build/base').mkdir(parents=True)
-                (root / 'build/base/.config').write_text(line + '\n')
+                (root / 'config').write_text(line + '\n')
                 result = subprocess.run(['bash', '-c', f'_ctxr_execmem={flag}; f() {{\n{check}\n}}; f'],
                                         cwd=root, capture_output=True, text=True)
                 self.assertEqual(result.returncode == 0, ok, result.stderr)
@@ -661,6 +677,18 @@ class Recipes(unittest.TestCase):
             tag, short = eval_tag()
             self.assertEqual(tag, f'1.0.0b18-2-g{short}')
             self.assertEqual(bootchain.bootchain.aura_release(tag, aura=True), (1, 0, 0, 0, 18, 0, 2))
+
+            git('tag', 'v1.0.0b18.2', 'HEAD~1')
+            git('tag', 'v1.0.0b18.3-rc1')
+            tag, short = eval_tag()
+            self.assertEqual(tag, f'1.0.0b18.2-1-g{short}')
+            git('tag', 'v1.0.0b18.3')
+            tag, _ = eval_tag()
+            self.assertEqual(tag, '1.0.0b18.3')
+            self.assertTrue(bootchain.bootchain.aura_is_older(
+                '1.0.0b18.2', tag, running_aura=True))
+            git('tag', 'v1.0.0b18.10')
+            self.assertEqual(eval_tag()[0], '1.0.0b18.10')
 
             (repo / 'VERSION').write_text('1.0.0b19\n')
             git('add', 'VERSION')

@@ -1,0 +1,15 @@
+[Unit]
+Description=Repair clobbered usrmerge symlinks (/lib -> usr/lib) before switch_root
+DefaultDependencies=no
+ConditionPathExists=/etc/initrd-release
+Requires=sysroot.mount
+After=sysroot.mount
+# initrd.target wants this unit, but DefaultDependencies=no drops the implicit
+# After= a target adds to its wants. Order it before initrd.target and
+# initrd-cleanup.service, or initrd-cleanup isolates initrd-switch-root.target
+# while the guard still runs and SIGTERMs it (seen on fast NVMe, j413/j473).
+Before=initrd.target initrd-cleanup.service initrd-switch-root.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/libexec/aurora/aurora-lib-guard /sysroot

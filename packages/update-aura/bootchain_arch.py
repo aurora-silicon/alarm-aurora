@@ -44,11 +44,22 @@ class ArchUpdate(bootchain.Update):
         modules = {p.parent.name: p for p in self.path('/usr/lib/modules').glob('*/vmlinuz')}
         for version in modules:
             self.validate_version(version)
-        pkgbases = set()
+        named = {}
         for version in modules:
             pkgbase = self.path(f'/usr/lib/modules/{version}/pkgbase')
             if pkgbase.is_file():
-                pkgbases.add(pkgbase.read_text().strip())
+                named.setdefault(pkgbase.read_text().strip(), []).append(version)
+        pkgbases = set(named)
+        # One /boot/vmlinuz-<pkgbase> can hold only one kernel: the installed
+        # package's. kernel-modules-hook (in Omarchy's default set) puts the
+        # running kernel's modules back during the update; that copy no longer
+        # boots, so its trees must not reach Stage 2.
+        if any(len(versions) > 1 for versions in named.values()):
+            owned = self.packaged_kernels()
+            for versions in named.values():
+                if owned.intersection(versions):
+                    for version in set(versions) - owned:
+                        del modules[version]
         images = dict(modules)
         # GRUB boots every /boot/vmlinuz-<pkgbase> mkinitcpio left there. One
         # whose package is gone has no provable device trees, so it is checked
@@ -64,6 +75,16 @@ class ArchUpdate(bootchain.Update):
             images.pop(self.version, None)
         return images
 
+    def packaged_kernels(self):
+        """Kernel releases whose vmlinuz an installed package owns, from pacman's local database."""
+        owned = set()
+        for files in self.path('/var/lib/pacman/local').glob('*/files'):
+            for line in files.read_text(errors='replace').splitlines():
+                match = re.fullmatch(r'usr/lib/modules/([^/]+)/vmlinuz', line)
+                if match:
+                    owned.add(match[1])
+        return owned
+
     def dtb_dir(self, version):
         self.validate_version(version)
         path = self.path(f'/usr/lib/modules/{version}/dtbs')
@@ -71,7 +92,60 @@ class ArchUpdate(bootchain.Update):
             return path
         raise Refused(f'kernel {version} has no DTB directory')
 
+    def kernels_without_dtbs(self, images):
+        """Bootable kernels with no device trees to check Stage 2 against."""
+        return sorted(version for version, image in images.items()
+                      if image.is_file() and not self.path(f'/usr/lib/modules/{version}/dtbs').is_dir())
+
+    def without_dtbs_message(self, missing, images):
+        """Name every kernel without device trees and how to clear it.
+
+        A /boot/vmlinuz-<name> whose package is gone stays bootable (GRUB
+        lists every /boot/vmlinuz-*), so it is refused rather than skipped.
+        """
+        def shown(path):
+            return f'/{path.relative_to(self.root)}'
+        boot = self.path('/boot')
+        lines = []
+        stray, modules = [], []
+        for version in missing:
+            image = images[version]
+            if image.parent == boot:
+                stray.append(version)
+                lines.append(f'kernel {version} has no DTB directory ({shown(image)}: no installed '
+                             'kernel package provides it)')
+            else:
+                modules.append(version)
+                lines.append(f'kernel {version} has no DTB directory (/usr/lib/modules/{version}/dtbs '
+                             'is missing)')
+        lines.append("GRUB can boot each of these, so update-aura must check the new Stage 2's device "
+                     'trees against them. Stage 2 is kept. To fix it:')
+        if stray:
+            files = []
+            for name in stray:
+                files.append(f'/boot/vmlinuz-{name}')
+                # Exact names: a glob would also catch linux-aurora's for a stray linux.
+                files += [shown(boot / f'initramfs-{name}{suffix}.img') for suffix in ('', '-fallback')
+                          if (boot / f'initramfs-{name}{suffix}.img').is_file()]
+            lines.append('  a /boot/vmlinuz-* that no installed package provides is left over from a '
+                         'removed or hand-installed kernel: move it and its initramfs to a directory neither '
+                         'GRUB nor update-aura reads, '
+                         f'`sudo mkdir -p /boot/stray-kernels && sudo mv {" ".join(files)} '
+                         '/boot/stray-kernels/`, then `sudo grub-mkconfig -o /boot/grub/grub.cfg`')
+        for version in modules:
+            vmlinuz = f'/usr/lib/modules/{version}/vmlinuz'
+            lines.append(f'  {version}: install its device trees in /usr/lib/modules/{version}/dtbs/, '
+                         f'or remove the kernel (`pacman -Qo {vmlinuz}` names its package, '
+                         '`sudo pacman -R <package>` removes it)')
+        lines.append('Then run `sudo update-aura` again. No kernel is removed automatically')
+        return '\n'.join(lines)
+
     def plan(self):
+        # Name every kernel without device trees at once, rather than the first.
+        images = self.kernel_images()
+        missing = self.kernels_without_dtbs(images)
+        if missing:
+            raise Refused(self.without_dtbs_message(missing, images))
         try:
             return super().plan()
         except Refused as error:
@@ -106,6 +180,9 @@ class ArchUpdate(bootchain.Update):
         elif previous != payload and (hold := self.stage2_hold(target, payload)):
             self.keep(selected, target, hold)
         elif previous != payload:
+            # The same SEP identity check bootchain.Update.apply() makes before
+            # a direct write (stage_trial() makes it for the trial path).
+            self.verify_sep_identity_mirror(target)
             # Finish and sync the candidate before changing even the backup.
             fd, name = tempfile.mkstemp(prefix=f'.{target.name}.', dir=target.parent)
             staged = Path(name)

@@ -121,6 +121,7 @@ case "${1:-}" in
               rename_into "$SAVED" "$SLOT"; rm -f "$SAVED" ;;
   esac
   clear_bootnext
+  "$LIB/aurora-limine-update" --forget-previous || log "the previous kernel's modules stay in /usr/lib/modules"
   rm -f "$ESP/limine.conf"
   find -P "$DIR" "$ESP/EFI/limine" -depth -delete 2>/dev/null || true
   clean_esp; systemctl_ disable "$UNIT"

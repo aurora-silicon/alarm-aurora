@@ -8,8 +8,8 @@ pkgname=(
   udisks2-lvm2
   udisks2-docs
 )
-pkgver=2.11.2
-pkgrel=1
+pkgver=2.12.1
+pkgrel=1.1
 pkgdesc="Daemon, tools and libraries to access and manipulate disks, storage devices and technologies"
 arch=(aarch64)
 url="https://www.freedesktop.org/wiki/Software/udisks/"
@@ -43,12 +43,9 @@ makedepends=(
   systemd-libs
   util-linux-libs
 )
-source=($pkgbase::git+https://github.com/storaged-project/udisks#tag=udisks-$pkgver
-        0001-size-nvme-drives-from-their-namespaces.patch)
-sha512sums=('862aa3b2365c9772126da84ffa4680d8ceac4b536850629078941b38093c0f7f5b77d8215441745b8e85de5fad239656a90702cab9287e8dd2a06a171ddb540c'
-            'f62cd396a02303c683b08f62d7711f79aa9a0555c8eeebea174e8770b62342f1982a35f2bd2c77d3bf65a4b499790d70daa8e3483e3a3e01674920531b1834fe')
-b2sums=('09b5d0ee35fbc2ee62cfbffb3f0fea91866208f6638654144a3e75e90ca4d470fbca455e78e82609950bfae07847ee2db4c39cb08a79ee67fab4392eb004b4ee'
-        '7865c53348c5f3e9aa47f3bd45d66dff81784573bb4bdb084788d16e73404187bcf6b13fe2d27323f81dbfec1d964e167aedfe66ccdc3d0687c6b928c5bc1e17')
+source=($pkgbase::git+https://github.com/storaged-project/udisks#tag=udisks-$pkgver)
+sha512sums=('3b6c960d91cb4096cfd1a370102d8f90baafd5ec612d7da96e341d9d3ec10ae7f46fb0c00e05c5b22c10d7453ccd222cc64ad31fe83782c717462ff7a4958d8c')
+b2sums=('2d4a8d24a4c102731458ea2cebfbba70413c423988744bad68508ecbce971d8c78b4abaacfbce003333295e84a114c6efd0f2287574e252607479b6567dd428a')
 
 _pick() {
   local p="$1" f d; shift
@@ -62,8 +59,6 @@ _pick() {
 
 prepare() {
   cd $pkgbase
-  # Drive.Size for NVMe controllers without TNVMCAP (Apple silicon SSDs)
-  patch -p1 < ../0001-size-nvme-drives-from-their-namespaces.patch
   NOCONFIGURE=1 ./autogen.sh
 }
 
