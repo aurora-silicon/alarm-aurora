@@ -504,3 +504,22 @@ class ProtonSources(unittest.TestCase):
         for name, digest in actual.items():
             if '::' not in name:
                 self.assertEqual(hashlib.sha256((directory / name).read_bytes()).hexdigest(), digest, name)
+
+    def test_recipe_enables_wayland_and_replaces_winewayland_so(self):
+        directory = ROOT / 'packages/aurora-proton'
+        build_ntdll = (directory / 'build-ntdll.sh').read_text()
+        self.assertIn('--with-wayland', build_ntdll)
+        self.assertNotIn('--without-wayland', build_ntdll)
+        self.assertIn("'HAVE_LIBWAYLAND_EGL 1'", build_ntdll)
+        self.assertIn("'HAVE_XKBCOMMON_XKBCOMMON_COMPOSE_H 1'", build_ntdll)
+        self.assertIn('dlls/winewayland.drv/winewayland.so', build_ntdll)
+        pkgbuild = (directory / 'PKGBUILD').read_text()
+        depends = subprocess.check_output(
+            ['bash', '-c', 'source "$1"; echo "${depends[*]}"', 'fixture', str(directory / 'PKGBUILD')],
+            text=True,
+        ).split()
+        for dep in ('wayland', 'libxkbcommon'):
+            self.assertIn(dep, depends)
+        self.assertIn('wine-wayland-direct-scanout.patch', pkgbuild)
+        self.assertIn('"files/lib/wine/aarch64-unix/winewayland.so"', pkgbuild)
+        self.assertGreaterEqual(pkgbuild.count('aarch64-unix/winewayland.so"'), 3)
