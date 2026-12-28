@@ -157,7 +157,7 @@ sha256sums=('f5aab060c861f0961b747585da631d7bd781052d5096335af2afbec535daad2b'
             '781f859f34c34cdfa544b8855db6e124b5ea00c326b985b30a038df5a53febeb'
             '126cfa2249007a1a6c8347b0f885d80706518af15fdb260898773f1dc3e830bb'
             'abed693f0e7b012f156de87e2c3bd6b0dbe6b91276c8eba1c6c9a6b3a632a433'
-            '29f2268c7bed4e704bb9ba3f69ae64df0cd27ac8e3d9bda977c50d1a64f9668e')
+            'a9a737faeada1ab33a244423dda9a84ef1a0dc7630909ae9ecb6095280aa7f0f')
 prepare() {
   cd $_pkgname-$_tag
   patch -Np1 -i ../610e4f3b0fa4c97838f28c981321e8ec2068aef2.patch
