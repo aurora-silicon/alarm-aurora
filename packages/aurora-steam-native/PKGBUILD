@@ -4,14 +4,14 @@
 pkgbase=aurora-steam-native
 pkgname=(aurora-steam-native steam)
 epoch=1
-pkgver=0.r202612262001.46c1b9a2f3a
+pkgver=0.r202612280651.eaf4f131f11
 pkgrel=1
 pkgdesc="Valve's native ARM64 Steam client in a 4 KiB page process tree"
 arch=('aarch64')
 url='https://github.com/aurora-silicon/aurora-steam-native'
 license=('MIT')
-_commit=46c1b9a2f3a37ae19d53c7c15f39f1222eccf335
-_sha256=e5f47048deba86084a33c0b05775386b0c9c97741b38dd700642474a396d935e
+_commit=eaf4f131f1136bfe6a88bf2791b24a9bcdd80203
+_sha256=88457505f2b55a9bf0c5808633b6873ee06f53287fb3fefc9babc2fba9c89783
 _lib=/usr/lib/aurora-steam-native
 _proton=/usr/share/aurora-proton/current
 makedepends=('ffmpeg' 'libva' 'pkgconf')
@@ -19,7 +19,7 @@ checkdepends=('mesa' 'python' 'desktop-file-utils')
 source=("aurora-steam-native-$_commit.tar.gz::https://codeload.github.com/aurora-silicon/aurora-steam-native/tar.gz/$_commit"
         steam steam.desktop prepare-proton proton-env aurora-play native-proton.patch test-play.py test-installer.py)
 sha256sums=("$_sha256"
-            '31c09ecbf11a2a45ce7a128fbe1888f9d887a475e47f8b5e278093b193671bf2'
+            '8eccf19cedab5464ec22f8eea95edd22e5a8473f58b9787e7747ca089aeee38a'
             '1e2f858be0c8d365131cd1fc7072df68f3a1a8b990a2ba479aa82b1f8e692b6b'
             'e915ae6a222da5161933dda695abc6871a301c6199656579c6e68869af5251ca'
             '7699c37b4441565398ce2ed8e296c7628354d2d25097a347fe1582ed6a67e4b0'
@@ -113,8 +113,10 @@ package_steam() {
   # `steam` registers each process Steam tracks for a game with GameMode
   # (an inotify watcher on the client's gameprocess_log.txt, busctl from
   # systemd); aurora-gamemode brings gamemoded and Aurora's settings.
+  # aurora-cpu-topology gives Cyberpunk 2077 ten of the slower cores, so
+  # GameMode must not move it to the six fastest: only ours leaves it there.
   # AURORA_STEAM_GAMEMODE=0 turns it off.
-  depends=("aurora-steam-native=$epoch:$pkgver-$pkgrel" 'aurora-gamemode' 'python' 'systemd')
+  depends=("aurora-steam-native=$epoch:$pkgver-$pkgrel" 'aurora-gamemode' 'gamemode-aurora-core-detection' 'python' 'systemd')
   install -Dm755 "$srcdir/steam.aurora" "$pkgdir/usr/bin/steam"
   install -Dm644 "$srcdir/steam.desktop" "$pkgdir/usr/share/applications/steam.desktop"
 }
