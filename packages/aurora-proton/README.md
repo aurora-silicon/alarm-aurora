@@ -66,8 +66,20 @@ Preparation is serialized between Steam and Play. Download and extraction
 progress appears on stderr and in a desktop notification when available. If
 preparation fails, Steam and Play can still start without Aurora Proton.
 Failed downloads/extractions never publish a partial tool, and the next launch
-can retry. Older revisions and personal `user_settings.py` are retained for
-clean rollback; unmanaged targets are not replaced.
+can retry.
+
+Copies belonging to removed package revisions are deleted by a launch only when
+no other Steam or Play session is running: each launcher takes a shared use
+lease (`flock` on `.use.lease` in the tool directory) before preparation and
+keeps it through `exec` for the whole session, and pruning needs it
+exclusively. A copy is also kept while any process of the user has its working
+directory, executable or a mapped file in it, names it in its command line (an
+interpreter running its `proton` script) or in its environment
+(`STEAM_EXTRA_COMPAT_TOOLS_PATHS`). Paths are compared literally. Running
+`prepare-proton.py` directly never prunes. If the lease cannot be taken, the
+launchers start without the tool. A pruned copy's `user_settings.py` moves to
+the current copy if that has none. Unmanaged directories are never replaced or
+removed.
 
 Nonempty `STEAM_EXTRA_COMPAT_TOOLS_PATHS` takes precedence.
 `AURORA_STEAM_PROTON=0` disables default download/preparation and path injection
@@ -151,7 +163,7 @@ dxil-spirv and dxbc-spirv (MIT). It also ships modified DXVK (Zlib) with
 libdisplay-info and dxbc-spirv (MIT).
 Its complete corresponding source is published next to the package as the
 release asset
-[`aurora-proton-11.9-19-source.tar`](https://github.com/aurora-silicon/alarm-aurora/releases/download/source-cache/aurora-proton-11.9-19-source.tar):
+[`aurora-proton-11.9-26-source.tar`](https://github.com/aurora-silicon/alarm-aurora/releases/download/source-cache/aurora-proton-11.9-26-source.tar):
 this recipe with every file it uses (`build-ntdll.sh`, `build-fex-wine.sh`,
 `verify-proton.py`, `arm64x.py`, `prepare-proton.py`, `wine-sve-guard.patch`,
 `wine-pulse-cap-8ch.patch`, the vendored `e813ca57` reversal) and the exact upstream inputs (Valve Wine 981e2f0b,

@@ -5,7 +5,7 @@ pkgbase=aurora-steam-native
 pkgname=(aurora-steam-native steam)
 epoch=1
 pkgver=0.r202612202008.048670c2edc
-pkgrel=2
+pkgrel=3
 pkgdesc="Valve's native ARM64 Steam client in a 4 KiB page process tree"
 arch=('aarch64')
 url='https://github.com/aurora-silicon/aurora-steam-native'
@@ -21,8 +21,8 @@ source=("aurora-steam-native-$_commit.tar.gz::https://codeload.github.com/aurora
 sha256sums=("$_sha256"
             '31c09ecbf11a2a45ce7a128fbe1888f9d887a475e47f8b5e278093b193671bf2'
             '1e2f858be0c8d365131cd1fc7072df68f3a1a8b990a2ba479aa82b1f8e692b6b'
-            'e915ae6a222da5161933dda695abc6871a301c6199656579c6e68869af5251ca'
-            '7699c37b4441565398ce2ed8e296c7628354d2d25097a347fe1582ed6a67e4b0'
+            'f78879ec5c3ff266e42647d333fadc8dc2e295660b627309652bd19b8c72fe60'
+            'a9a46008932a9e620c61de339b3e46e967c326163606543946c18aa9da2d8a8d'
             '059c9a77ceda77ff330377f64e0354b836ef7f4df011a06bec49cde15868ca50'
             '6fa7e66b15fa27ad16c70d46316dd73ff7a388d77671c08026d9f70f2ba7c7eb'
             '218a7274b4c71b03e95c8c95af20cd29a26833292489f7322fef1d775f7c7f89'
@@ -69,9 +69,10 @@ check() {
 package_aurora-steam-native() {
   # Valve's runtime bundles libibus and lsof for x86 only; the ARM64 client
   # takes them from the host (steamwebhelper links libibus-1.0.so.5, the
-  # client runs lsof for its web UI transport).
+  # client runs lsof for its web UI transport). util-linux provides flock(1)
+  # for the Aurora Proton use lease.
   depends=('aurora-userpages' 'python' 'gtk2' 'openal' 'fex-emu' 'libibus' 'lsof'
-           'python-gobject' 'gtk4' 'libadwaita' 'ffmpeg' 'libva')
+           'python-gobject' 'gtk4' 'libadwaita' 'ffmpeg' 'libva' 'util-linux')
   optdepends=('mesa-aurora-fex-guest: Aurora Mesa for x86 titles run by FEX'
               'vulkan-aurora: Vulkan for Steam and native titles'
               'aurora-proton: native ARM64 GE-Proton for Steam and Play, prepared on first launch (~620 MiB download)'
@@ -111,7 +112,9 @@ package_steam() {
   # (an inotify watcher on the client's gameprocess_log.txt, busctl from
   # systemd); aurora-gamemode brings gamemoded and Aurora's settings.
   # AURORA_STEAM_GAMEMODE=0 turns it off.
-  depends=("aurora-steam-native=$epoch:$pkgver-$pkgrel" 'aurora-gamemode' 'python' 'systemd')
+  # Windows games need Aurora Proton, and pacman does not install optional
+  # dependencies: without it Steam falls back to Valve's Proton.
+  depends=("aurora-steam-native=$epoch:$pkgver-$pkgrel" 'aurora-gamemode' 'aurora-proton' 'python' 'systemd')
   install -Dm755 "$srcdir/steam.aurora" "$pkgdir/usr/bin/steam"
   install -Dm644 "$srcdir/steam.desktop" "$pkgdir/usr/share/applications/steam.desktop"
 }

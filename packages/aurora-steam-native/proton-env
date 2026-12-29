@@ -1,13 +1,27 @@
 # SPDX-License-Identifier: MIT
 # Sourced by both public launchers, with their installed lib directory set.
 # aurora-proton is optional: without it the launchers start as before.
-if [[ ${AURORA_STEAM_PROTON:-1} != 0 && -z ${STEAM_EXTRA_COMPAT_TOOLS_PATHS:-} ]]; then
-  proton_status=0
-  proton_tools=$("$lib/prepare-proton") || proton_status=$?
+if [[ ${AURORA_STEAM_PROTON:-1} != 0 && -z ${STEAM_EXTRA_COMPAT_TOOLS_PATHS:-} ]] &&
+   "$lib/prepare-proton" --installed; then
+  # A shared use lease on the per-user tool directory, taken before
+  # preparation and kept through exec for the whole Steam or Play session.
+  # prepare-proton removes copies of uninstalled revisions only when no
+  # other session holds it. Without the lease the tool is not used.
+  proton_root=${XDG_DATA_HOME:-$HOME/.local/share}/aurora-proton
+  proton_status=1
+  if mkdir -p -m 700 -- "$proton_root" 2>/dev/null &&
+     { exec {aurora_proton_lease}>>"$proton_root/.use.lease"; } 2>/dev/null; then
+    if command -v flock >/dev/null && flock -s "$aurora_proton_lease"; then
+      proton_status=0
+      proton_tools=$(AURORA_PROTON_LEASE_FD=$aurora_proton_lease "$lib/prepare-proton") || proton_status=$?
+    else
+      exec {aurora_proton_lease}>&-
+    fi
+  fi
   if (( proton_status == 0 )); then
     export STEAM_EXTRA_COMPAT_TOOLS_PATHS="$proton_tools"
   elif (( proton_status != 3 )); then
     printf '%s\n' 'Aurora Proton preparation failed. Continuing without Aurora Proton.' >&2
   fi
-  unset proton_tools proton_status
+  unset proton_tools proton_status proton_root
 fi

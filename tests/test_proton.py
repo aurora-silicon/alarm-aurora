@@ -9,6 +9,7 @@ import shlex
 import shutil
 import subprocess
 import tempfile
+import time
 import unittest
 import sys
 import tarfile
@@ -180,6 +181,108 @@ class ProtonPreparation(unittest.TestCase):
         self.assertEqual((old / 'user_settings.py').read_text(), 'personal settings')
         self.assertFalse((new / 'user_settings.py').exists())
 
+    def upgrade_and_remove_old_revision(self):
+        old = Path(self.run_prepare().stdout.strip())
+        newer = self.revision('Aurora-Proton11-9-2.alarm')
+        self.current.unlink()
+        self.current.symlink_to(newer)
+        shutil.rmtree(self.source)  # the pacman upgrade removed the old revision
+        return old
+
+    def launch(self):
+        result = self.run_environment()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertNotIn('failed', result.stderr)
+        return Path(result.stdout)
+
+    def test_launcher_prunes_copy_of_removed_revision_and_moves_settings(self):
+        old = self.upgrade_and_remove_old_revision()
+        (old / 'user_settings.py').write_text('personal settings')
+        unmanaged = self.home / 'data/aurora-proton/my-own-tool'
+        unmanaged.mkdir()
+        new = self.launch()
+        self.assertFalse(old.exists())
+        self.assertEqual((new / 'user_settings.py').read_text(), 'personal settings')
+        self.assertTrue(unmanaged.is_dir())
+
+    def test_launcher_without_a_use_lease_exports_no_tool(self):
+        lease = self.home / 'data/aurora-proton/.use.lease'
+        lease.mkdir(parents=True)  # cannot be opened as the lease file
+        result = self.run_environment()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout, 'absent')
+        self.assertIn('Continuing without Aurora Proton.', result.stderr)
+        self.assertEqual(sorted(p.name for p in lease.parent.iterdir()), ['.use.lease'])
+
+    def test_launcher_without_flock_exports_no_tool(self):
+        bin = self.root / 'no-flock-bin'
+        bin.mkdir()
+        for tool in ('bash', 'readlink', 'mkdir', 'python3', 'mv', 'cat'):
+            (bin / tool).symlink_to(shutil.which(tool))
+        result = self.run_environment(PATH=str(bin))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout, 'absent')
+        self.assertIn('Continuing without Aurora Proton.', result.stderr)
+        self.assertFalse((self.home / 'data/aurora-proton' / self.source.name).exists())
+
+    def test_direct_preparation_without_a_lease_never_prunes(self):
+        old = self.upgrade_and_remove_old_revision()
+        self.assertEqual(self.run_prepare().returncode, 0)
+        self.assertTrue(old.is_dir())
+
+    def assert_kept_while(self, old, command, **options):
+        busy = subprocess.Popen(command, stdout=subprocess.DEVNULL, **options)
+        self.addCleanup(busy.kill)
+        time.sleep(0.3)
+        self.launch()
+        self.assertTrue(old.is_dir())
+        busy.kill()
+        busy.wait()
+        self.launch()
+        self.assertFalse(old.exists())
+
+    def test_copy_is_kept_while_another_session_holds_the_use_lease(self):
+        # A Steam session started by the launcher holds the shared lease from
+        # before preparation until it exits, even when it never touches the copy.
+        old = self.upgrade_and_remove_old_revision()
+        lease = self.home / 'data/aurora-proton/.use.lease'
+        self.assert_kept_while(old, ['flock', '-s', '-o', str(lease), 'sleep', '30'], cwd=self.root)
+
+    def test_copy_is_kept_while_a_process_works_inside_it(self):
+        old = self.upgrade_and_remove_old_revision()
+        self.assert_kept_while(old, ['sleep', '30'], cwd=old)
+
+    def test_paths_with_colon_and_equals_are_compared_literally(self):
+        self.env['XDG_DATA_HOME'] = str(self.home / 'da:ta=x')
+        old = self.upgrade_and_remove_old_revision()
+        self.assertIn(':', str(old))
+        self.assert_kept_while(old, ['sleep', '30'], cwd=old)
+
+    def test_copy_is_kept_while_an_interpreter_runs_its_script(self):
+        old = self.upgrade_and_remove_old_revision()
+        (old / 'proton').write_text('import time\ntime.sleep(30)\n')
+        self.assert_kept_while(old, [sys.executable, str(old / 'proton')], cwd=self.root)
+
+    def test_copy_is_kept_while_steam_has_it_in_its_tool_path(self):
+        old = self.upgrade_and_remove_old_revision()
+        env = {**os.environ, 'STEAM_EXTRA_COMPAT_TOOLS_PATHS': f'/elsewhere:{old}'}
+        self.assert_kept_while(old, ['sleep', '30'], cwd=self.root, env=env)
+
+    def test_unreadable_proc_entry_does_not_skip_the_others(self):
+        old = self.root / 'old copy'
+        old.mkdir()
+        env = {**os.environ, 'STEAM_EXTRA_COMPAT_TOOLS_PATHS': str(old)}
+        busy = subprocess.Popen(['sleep', '30'], cwd=self.root, env=env)
+        self.addCleanup(busy.kill)
+        time.sleep(0.2)
+        real = os.readlink
+        def readlink(path, *args, **kwargs):
+            if str(path).endswith(('/exe', '/cwd')):
+                raise PermissionError(path)
+            return real(path, *args, **kwargs)
+        with mock.patch.object(bootstrap.os, 'readlink', side_effect=readlink):
+            self.assertTrue(bootstrap.in_use(old))
+
     def test_unmanaged_existing_target_is_not_overwritten(self):
         target = self.home / 'data/aurora-proton' / self.source.name
         target.mkdir(parents=True)
@@ -224,6 +327,12 @@ class ProtonPreparation(unittest.TestCase):
         depends = rows[rows.index('depends=('):rows.index('optdepends=(')]
         self.assertNotIn('aurora-proton', depends)
         self.assertIn("'aurora-proton: ", rows[rows.index('optdepends=('):])
+
+    def test_the_steam_package_installs_aurora_proton(self):
+        depends = subprocess.check_output(
+            ['bash', '-c', 'source "$1"; install() { :; }; package_steam; printf "%s\\n" "${depends[@]}"', 'fixture',
+             str(ROOT / 'packages/aurora-steam-native/PKGBUILD')], text=True, env={**os.environ, 'srcdir': '', 'pkgdir': ''})
+        self.assertIn('aurora-proton', depends.splitlines())
 
     def test_empty_custom_paths_prepare_the_default(self):
         result = self.run_environment(STEAM_EXTRA_COMPAT_TOOLS_PATHS='')

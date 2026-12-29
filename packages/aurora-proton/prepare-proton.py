@@ -16,8 +16,6 @@ import tarfile
 import tempfile
 import urllib.request
 
-NTDLL_TARGET = 'files/lib/wine/aarch64-unix/ntdll.so'
-
 
 def digest(path):
     with Path(path).open('rb') as source:
@@ -115,6 +113,9 @@ def managed_target(target, source):
     raise FileExistsError(f'refusing to overwrite existing compatibility tool: {target}')
 
 
+NTDLL_TARGET = 'files/lib/wine/aarch64-unix/ntdll.so'
+
+
 def safe_relpath(value, label):
     if not isinstance(value, str) or not value or value.startswith('/'):
         raise ValueError(f'invalid {label} path in packaged Proton manifest')
@@ -145,7 +146,7 @@ def parse_replacements(manifest):
     return entries
 
 
-def prepare(source, data, cache, offline=None):
+def prepare(source, data, cache, offline=None, lease=None):
     source = Path(source).resolve(strict=True)
     manifest = json.loads((source / 'manifest.json').read_text())
     if (manifest.get('schema') not in (1, 2)
@@ -163,6 +164,7 @@ def prepare(source, data, cache, offline=None):
     target = root / source.name
     with installation_lock(root):
         if managed_target(target, source):
+            prune(root, target, lease)
             return target
         verified_files = []
         for target_rel, source_rel, expected_sha in replacements:
@@ -207,7 +209,123 @@ def prepare(source, data, cache, offline=None):
                 raise FileExistsError(f'compatibility-tool target appeared during installation: {target}')
             if not managed_target(target, source):
                 raise ValueError('Proton installation did not publish a complete tool')
-            return target
+        prune(root, target, lease)
+        return target
+
+
+def in_use(path):
+    """True if a running process of this user uses path.
+
+    Covers a working directory or executable inside it, a mapped file inside
+    it, a command-line argument naming it (an interpreter running its proton
+    script) and an environment variable naming it (Steam and its children
+    inherit STEAM_EXTRA_COMPAT_TOOLS_PATHS). Each entry is read on its own,
+    so one unreadable entry does not skip the others.
+    """
+    name = os.fsencode(path)
+    prefix = name + b'/'
+
+    def names(value):
+        return value == name or value.startswith(prefix)
+
+    for process in Path('/proc').iterdir():
+        if not process.name.isdigit() or int(process.name) == os.getpid():
+            continue
+        for link in ('cwd', 'exe'):
+            try:
+                if names(os.fsencode(os.readlink(process / link))):
+                    return True
+            except OSError:
+                pass
+        try:
+            if any(names(argument) for argument in (process / 'cmdline').read_bytes().split(b'\0')):
+                return True
+        except OSError:
+            pass
+        try:
+            for entry in (process / 'environ').read_bytes().split(b'\0'):
+                value = entry.partition(b'=')[2]
+                if names(value) or any(names(item) for item in value.split(b':')):
+                    return True
+        except OSError:
+            pass
+        try:
+            if prefix in (process / 'maps').read_bytes():
+                return True
+        except OSError:
+            pass
+    return False
+
+
+@contextlib.contextmanager
+def exclusive_use(lease):
+    """Hold the use lease exclusively, or yield False if a launcher holds it.
+
+    proton-env takes the lease shared before it prepares a tool and keeps
+    it, through exec, for as long as the Steam or Play session runs. The
+    caller passes that descriptor in AURORA_PROTON_LEASE_FD; converting it
+    to exclusive succeeds only when no other session holds it.
+    """
+    try:
+        fcntl.flock(lease, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        fcntl.flock(lease, fcntl.LOCK_SH)
+        yield False
+        return
+    try:
+        yield True
+    finally:
+        fcntl.flock(lease, fcntl.LOCK_SH)
+
+
+def prune(root, target, lease=None):
+    """Remove managed copies of package revisions that are no longer installed.
+
+    Each copy is about 2 GiB. Pruning runs only under the caller's use lease
+    held exclusively, so no Steam or Play session started through the
+    launchers is running, and a copy is removed only when its marker names a
+    packaged revision that no longer exists and no process uses it. Its
+    personal user_settings.py moves to the current copy unless that has one.
+    Unmanaged directories are never touched.
+    """
+    if lease is None:
+        return
+    try:
+        expected = (root / '.use.lease').lstat()
+    except OSError:
+        return
+    actual = os.fstat(lease)
+    if (actual.st_dev, actual.st_ino) != (expected.st_dev, expected.st_ino):
+        return
+    with exclusive_use(lease) as alone:
+        if not alone:
+            return
+        for old in root.iterdir():
+            if old == target or old.name.startswith('.') or old.is_symlink() or not old.is_dir():
+                continue
+            marker = old / '.aurora-proton-source'
+            if marker.is_symlink() or not marker.is_file():
+                continue
+            packaged = Path(marker.read_text().strip())
+            if not packaged.is_absolute() or packaged.exists() or in_use(old):
+                continue
+            settings = old / 'user_settings.py'
+            if (settings.is_file() and not settings.is_symlink()
+                    and not (target / 'user_settings.py').exists()):
+                shutil.copy2(settings, target / 'user_settings.py')
+            shutil.rmtree(old)
+
+
+def lease_descriptor():
+    value = os.environ.get('AURORA_PROTON_LEASE_FD', '')
+    if not value.isdigit():
+        return None
+    descriptor = int(value)
+    try:
+        metadata = os.fstat(descriptor)
+    except OSError:
+        return None
+    return descriptor if stat.S_ISREG(metadata.st_mode) and metadata.st_uid == os.getuid() else None
 
 
 def main():
@@ -218,7 +336,7 @@ def main():
     try:
         target = prepare(arguments.source, os.environ.get('XDG_DATA_HOME') or home / '.local/share',
                          os.environ.get('XDG_CACHE_HOME') or home / '.cache',
-                         os.environ.get('AURORA_PROTON_ARCHIVE'))
+                         os.environ.get('AURORA_PROTON_ARCHIVE'), lease_descriptor())
     except (OSError, ValueError, tarfile.TarError, subprocess.CalledProcessError) as error:
         parser.exit(1, f'aurora-proton: {error}\n')
     print(target)

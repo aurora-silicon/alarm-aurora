@@ -2,6 +2,8 @@
 # SPDX-License-Identifier: MIT
 # Prepare the pinned GE tool once; never overwrite personal tool settings.
 # Exit status 3: aurora-proton is not installed (it is optional).
+# --installed only reports that (0 or 3).
 set -euo pipefail
 source=$(readlink -e -- @PROTON@) || exit 3
+[[ ${1:-} != --installed ]] || exit 0
 exec python3 "$source/prepare-proton.py" "$source"
