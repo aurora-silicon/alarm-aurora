@@ -2,14 +2,14 @@
 pkgname=mesa-aurora-fex-guest
 epoch=1
 pkgver=27.0.0_devel.202612232225.6e98bc6c876
-pkgrel=1
+pkgrel=2
 pkgdesc='Aurora Mesa x86_64 and i686 graphics layer for the FEX guest'
 arch=('any')
 url='https://github.com/aurora-silicon/mesa'
 license=('MIT')
 _commit=6e98bc6c8765cdc25fcf0a51d140827123203449
 _sha256=ec9a2bc0710804da536c70943a8fe9f2ae51141d8f02acce2f97473a0aae4601
-makedepends=('meson' 'ninja' 'gcc-libs' 'gcc' 'lib32-gcc-libs' 'lib32-glibc' 'clang' 'llvm' 'libclc'
+makedepends=('meson' 'ninja' 'gcc' 'lib32-gcc-libs' 'lib32-glibc' 'clang' 'llvm' 'libclc'
              'spirv-llvm-translator' 'spirv-tools' 'glslang' 'rust' 'rust-bindgen' 'cbindgen'
              'python-mako' 'python-yaml' 'python-packaging' 'python-ply' 'python-pycparser'
              'wayland-protocols' 'libdrm' 'lib32-libdrm' 'libelf' 'lib32-libelf' 'wayland' 'lib32-wayland'

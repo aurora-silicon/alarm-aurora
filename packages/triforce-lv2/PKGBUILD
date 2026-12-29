@@ -1,6 +1,6 @@
 pkgname=triforce-lv2
 pkgver=0.3.2
-pkgrel=2
+pkgrel=3
 pkgdesc='Microphone-array beamformer used by Apple Silicon audio profiles'
 arch=('aarch64')
 license=('GPL-2.0-or-later')
@@ -10,7 +10,7 @@ _commit=c5e9cacb88e6d2bae476e5c2394ce022793c6d5c
 # repository gained this text later.
 _wmidi_license=5c71cff5b127b7343e7aadb3c02c8880b4d2c389
 makedepends=('rust' 'cargo' 'make')
-depends=('glibc' 'gcc-libs')
+depends=('glibc' 'libgcc')
 source=("triforce-$_commit.tar.gz::https://codeload.github.com/chadmed/triforce/tar.gz/$_commit"
         "wmidi-LICENSE-$_wmidi_license::https://raw.githubusercontent.com/RustAudio/wmidi/$_wmidi_license/LICENSE")
 sha256sums=('03c7ffbb2873d779394c02d5eaeeabc334b23e549ced85af1d90e1fa74652eeb'

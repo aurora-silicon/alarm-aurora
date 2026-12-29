@@ -6,13 +6,13 @@
 # host that compares every latency port the speaker graphs use with the delay of an impulse.
 pkgname=lsp-plugins-lv2
 pkgver=1.2.37
-pkgrel=1.1
+pkgrel=1.2
 pkgdesc='Collection of open-source plugins - LV2 (loud_comp latency fix)'
 arch=('aarch64')
 groups=('lv2-plugins')
 url='https://lsp-plug.in'
 license=('LGPL-3.0-or-later')
-depends=('cairo' 'fontconfig' 'freetype2' 'glibc' 'libglvnd' 'libsndfile' 'gcc-libs' 'libx11' 'libxrandr' 'lv2-host')
+depends=('cairo' 'fontconfig' 'freetype2' 'glibc' 'libglvnd' 'libsndfile' 'libstdc++' 'libx11' 'libxrandr' 'lv2-host')
 makedepends=('gcc' 'make' 'php' 'lv2' 'libsndfile' 'cairo' 'libglvnd' 'libx11' 'libxrandr' 'freetype2' 'fontconfig' 'lilv')
 source=("https://github.com/lsp-plugins/lsp-plugins/releases/download/$pkgver/lsp-plugins-src-$pkgver.tar.gz"
         1000-loud_comp-report-the-latency-of-the-FFT-size-in-use.patch

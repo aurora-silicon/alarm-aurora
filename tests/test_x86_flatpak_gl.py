@@ -68,10 +68,10 @@ class FexBundleTests(unittest.TestCase):
         self.assertIn('{}Server{}.lock', patch)
         self.assertIn('{}{}.FEXServer.Socket', patch)
         readme = (FEX / 'README.aurora').read_text()
-        for token in ('glibc', 'gcc-libs', 'libfmt', 'libxxhash', '.flatpak-', 'Server.flatpak-'):
+        for token in ('glibc', 'libgcc', 'libstdc++', 'libfmt', 'libxxhash', '.flatpak-', 'Server.flatpak-'):
             self.assertIn(token, readme)
         updates = (ROOT / 'docs/updates.md').read_text()
-        for token in ('fex-emu', 'glibc', 'gcc-libs', 'libfmt', 'libxxhash'):
+        for token in ('fex-emu', 'glibc', 'libgcc', 'libstdc++', 'libfmt', 'libxxhash'):
             self.assertIn(token, updates)
 
 
