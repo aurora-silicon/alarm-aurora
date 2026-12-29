@@ -1,14 +1,15 @@
 pkgname=aurora-neo-platform-config
 pkgver=0.1.0
-pkgrel=6
-pkgdesc='Driver-scoped Aurora Neo NetworkManager configuration'
+pkgrel=7
+pkgdesc='Aurora Neo NetworkManager configuration and choice of the Wi-Fi driver'
 arch=('any')
 license=('MIT')
 url='https://github.com/aurora-silicon/aurora-neo-platform-config'
-_commit=0d06d3a87be80cb14cc17cf531d2b1cfafb4c671
+_commit=132d238d6835064e15c4959862ef4273ea43552a
 makedepends=('make')
+checkdepends=('python')
 source=("$pkgname-$_commit.tar.gz::https://codeload.github.com/aurora-silicon/aurora-neo-platform-config/tar.gz/$_commit")
-sha256sums=('15d12970016b93d9538e940461ef3b7977cb6c3bef8c848467976407eefb1418')
+sha256sums=('52416ed98dca4bb396141875def344d0356dc79005e5c13804eb22e6921bdfea')
 check() { cd "$pkgname-$_commit"; sh tests/run.sh; }
 package() {
   cd "$pkgname-$_commit"
