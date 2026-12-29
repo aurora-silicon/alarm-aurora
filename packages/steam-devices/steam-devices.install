@@ -1,0 +1,9 @@
+post_install() {
+  # Steam Input makes its virtual gamepads through /dev/uinput. Until the module
+  # loads that is a static node, whose permissions udev sets only when it
+  # starts. Load it now: systemd's udev hook runs after this and applies the
+  # new rule, so controllers work before the next boot.
+  if [ -S /run/udev/control ] && ! systemd-detect-virt -q --chroot; then
+    modprobe -q uinput || :
+  fi
+}
