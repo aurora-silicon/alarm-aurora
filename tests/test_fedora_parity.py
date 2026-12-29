@@ -85,7 +85,7 @@ class ParityTests(unittest.TestCase):
         packages = ROOT / 'packages'
         with tempfile.TemporaryDirectory() as tmp:
             stage = Path(tmp) / 'pkg'
-            subprocess.run(['bash', '-ec', 'source PKGBUILD; pkgdir=$1; package',
+            subprocess.run(['bash', '-ec', 'source ./PKGBUILD; pkgdir=$1; package',
                             'bash', str(stage)], cwd=packages / 'aurora-system-fixes', check=True)
             self.assertTrue((stage / 'usr/lib/udev/rules.d/64-aurora-trackpad-clicks.rules').is_file())
             # Simulate the pinned Neo source release without fetching it.
@@ -355,7 +355,7 @@ esac
         self.assertIn('ATTR{bdi/strict_limit}="1"', text)
         with tempfile.TemporaryDirectory() as tmp:
             stage = Path(tmp) / 'pkg'
-            subprocess.run(['bash', '-ec', 'source PKGBUILD; pkgdir=$1; package',
+            subprocess.run(['bash', '-ec', 'source ./PKGBUILD; pkgdir=$1; package',
                             'bash', str(stage)], cwd=directory, check=True)
             self.assertTrue((stage / 'usr/lib/udev/rules.d/65-aurora-usb-bdi-strict-limit.rules').is_file())
 
