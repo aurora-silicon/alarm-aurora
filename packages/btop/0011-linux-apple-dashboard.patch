@@ -1,0 +1,364 @@
+diff --git a/src/btop_config.cpp b/src/btop_config.cpp
+index 3f0b0b0..7345c75 100644
+--- a/src/btop_config.cpp
++++ b/src/btop_config.cpp
+@@ -160,6 +160,7 @@ namespace Config {
+ 		{"cpu_graph_lower", 	"#* Sets the CPU stat shown in lower half of the CPU graph, \"total\" is always available.\n"
+ 								"#* Select from a list of detected attributes from the options menu."},
+ 	#ifdef GPU_SUPPORT
++		{"apple_dashboard", "#* Pair CPU and Apple GPU graphs with policy clocks and SMC readings."},
+ 		{"show_gpu_info",		"#* If gpu info should be shown in the cpu box. Available values = \"Auto\", \"On\" and \"Off\"."},
+ 	#endif
+ 		{"cpu_invert_lower", 	"#* Toggles if the lower CPU graph should be inverted."},
+@@ -335,6 +336,9 @@ namespace Config {
+ 		{"show_cpu_watts", true},
+ 		{"check_temp", true},
+ 		{"show_coretemp", true},
++	#ifdef GPU_SUPPORT
++		{"apple_dashboard", false},
++	#endif
+ 		{"show_cpu_freq", true},
+ 		{"background_update", true},
+ 		{"mem_graphs", true},
+diff --git a/src/btop_draw.cpp b/src/btop_draw.cpp
+index 7ac75b9..5c6a8e7 100644
+--- a/src/btop_draw.cpp
++++ b/src/btop_draw.cpp
+@@ -568,6 +568,38 @@ namespace Cpu {
+ 	vector<Draw::Graph> gpu_temp_graphs;
+ 	vector<Draw::Graph> gpu_mem_graphs;
+ 
++#ifdef GPU_SUPPORT
++	static bool apple_dashboard(const vector<Gpu::gpu_info>& devices) {
++		if (not Config::getB("apple_dashboard") or Config::getB("cpu_single_graph") or Gpu::shown
++			or not is_in(Config::getS("cpu_graph_upper"), "Auto", "total")
++			or not is_in(Config::getS("cpu_graph_lower"), "Auto", "gpu-average")) return false;
++		return not devices.empty() and devices.front().apple_agx
++			and devices.front().supported_functions.gpu_utilization
++			and rng::count_if(devices, [](const auto& device) { return not device.ane; }) == 1;
++	}
++
++	static string apple_details(const Gpu::gpu_info& gpu, int columns) {
++		const auto fg = Theme::c("main_fg");
++		string memory, heat;
++		if (gpu.mem_total > 0 and gpu.mem_used >= 0 and gpu.supported_functions.mem_used)
++			memory = "Mem " + floating_humanizer(gpu.mem_used, true) + "/" + floating_humanizer(gpu.mem_total, true);
++		if (Config::getB("check_temp") and gpu.supported_functions.temp_info and not gpu.temp.empty()) {
++			const auto [val, unit] = celsius_to(gpu.temp.back(), Config::getS("temp_scale"));
++			heat = to_string(val) + unit;
++		}
++		if (ulen(memory) + ulen(heat) + 2 > static_cast<size_t>(columns)) heat.clear();
++		if (ulen(memory) > static_cast<size_t>(columns)) memory.clear();
++		const int space = columns - ulen(memory) - ulen(heat);
++		string row = fg + memory;
++		if (not memory.empty() and space >= 8) {
++			const auto percent = clamp(round(100.0 * gpu.mem_used / gpu.mem_total), 0.0, 100.0);
++			row += " " + Draw::Meter{space - 2, "cpu"}(static_cast<int>(percent)) + " ";
++		}
++		else row += string(space, ' ');
++		return row + fg + heat;
++	}
++#endif
++
+     string draw(
+ 		const cpu_info& cpu,
+ #if defined(GPU_SUPPORT)
+@@ -587,7 +619,10 @@ namespace Cpu {
+ 		const auto& show_gpu_info = Config::getS("show_gpu_info");
+ 		const bool gpu_always = show_gpu_info == "On";
+ 		const bool gpu_auto = show_gpu_info == "Auto";
+-		const bool show_gpu = (gpus.size() > 0 and (gpu_always or (gpu_auto and Gpu::shown < Gpu::count)));
++		const bool dashboard = apple_dashboard(gpus);
++		const bool show_gpu = not dashboard and (gpus.size() > 0 and (gpu_always or (gpu_auto and Gpu::shown < Gpu::count)));
++#else
++		constexpr bool dashboard = false;
+ #endif // GPU_SUPPORT
+ 		auto graph_up_field = Config::getS("cpu_graph_upper");
+ 		if (graph_up_field == "Auto" or not v_contains(Cpu::available_fields, graph_up_field))
+@@ -600,6 +635,8 @@ namespace Cpu {
+ 			graph_lo_field = graph_up_field;
+ 		#endif
+ 		}
++		if (dashboard) graph_lo_field = "gpu-average";
++		const int detail_rows = dashboard ? (height >= 10 ? 2 : 1) : 0;
+ 		auto tty_mode = Config::getB("tty_mode");
+ 		auto& graph_symbol = (tty_mode ? "tty" : Config::getS("graph_symbol_cpu"));
+ 		auto& graph_bg = Symbols::graph_symbols.at((graph_symbol == "default" ? Config::getS("graph_symbol") + "_up" : graph_symbol + "_up")).at(6);
+@@ -621,7 +658,8 @@ namespace Cpu {
+ 		if (redraw) {
+ 			mid_line = (not single_graph and graph_up_field != graph_lo_field);
+ 			graph_up_height = (single_graph ? height - 2 : ceil((double)(height - 2) / 2) - (mid_line and height % 2 != 0));
+-			graph_low_height = height - 2 - graph_up_height - mid_line;
++			if (dashboard) graph_up_height = (height - 3 - detail_rows) / 2;
++			graph_low_height = height - 2 - graph_up_height - mid_line - detail_rows;
+ 			const int button_y = cpu_bottom ? y + height - 1 : y;
+ 			const bool is_proc_focused = (Config::getB("follow_process") and Config::getI("followed_pid") == Config::getI("detailed_pid")) or Config::getI("proc_selected") > 0;
+ 			const bool is_proc_focused_and_in_tree = is_proc_focused and Config::getB("proc_tree");
+@@ -698,7 +736,7 @@ namespace Cpu {
+ 
+             init_graphs(graphs_upper, graph_up_height, graph_up_width, graph_up_field, false);
+             if (not single_graph)
+-            	init_graphs(graphs_lower, graph_low_height, graph_low_width, graph_lo_field, Config::getB("cpu_invert_lower"));
++				init_graphs(graphs_lower, graph_low_height, graph_low_width, graph_lo_field, not dashboard and Config::getB("cpu_invert_lower"));
+ 
+ 			#ifdef GPU_SUPPORT
+ 			if (show_gpu and b_columns > 1) {
+@@ -746,7 +784,7 @@ namespace Cpu {
+ 
+ 			cpu_meter = Draw::Meter{cpu_meter_width, "cpu"};
+ 
+-			if (mid_line) {
++			if (mid_line and not dashboard) {
+ 				out += Mv::to(y + graph_up_height + 1, x) + Fx::ub + Theme::c("cpu_box") + Symbols::div_left + Theme::c("div_line")
+ 					+ Symbols::h_line * (width - b_width - 2) + Symbols::div_right
+ 					+ Mv::to(y + graph_up_height + 1, x + ((width - b_width) / 2) - ((graph_up_field.size() + graph_lo_field.size()) / 2) - 4)
+@@ -866,6 +904,30 @@ namespace Cpu {
+ 				draw_graphs(graphs_lower, graph_low_height, graph_low_width, graph_lo_field);
+ 			}
+ 
++			#ifdef GPU_SUPPORT
++			if (dashboard) {
++				const auto& gpu = gpus.front();
++				const auto& usage = gpu.gpu_percent.at("gpu-totals");
++				const string value = gpu.gpu_utilization_valid and not usage.empty()
++					? to_string(usage.back()) + "%" : "N/A";
++				const string label = " CPU ▲  ▼ GPU " + value + " ";
++				const int pad = max(0, graph_low_width - static_cast<int>(ulen(label)));
++				out += Mv::to(y + graph_up_height + 1, x + 1) + Theme::c("div_line")
++					+ Symbols::h_line * (pad / 2) + Theme::c("title") + uresize(label, graph_low_width)
++					+ Theme::c("div_line") + Symbols::h_line * (pad - pad / 2);
++				out += Mv::to(y + height - 1 - detail_rows, x + 1) + apple_details(gpu, graph_low_width);
++				if (detail_rows == 2) {
++					auto power = gpu.smc_power;
++					while (static_cast<int>(power.size()) > graph_low_width) {
++						const auto split = power.rfind("  ");
++						power.resize(split == string::npos ? 0 : split);
++					}
++					out += Mv::to(y + height - 2, x + 1) + Theme::c("main_fg")
++						+ ljust(power, graph_low_width);
++				}
++			}
++		#endif
++
+ 			//? Uptime
+ 			if (Config::getB("show_uptime")) {
+ 				string upstr = sec_to_dhms(system_uptime());
+@@ -873,7 +935,7 @@ namespace Cpu {
+ 					upstr.resize(upstr.size() - 3);
+ 					upstr = trans(upstr);
+ 				}
+-				out += Mv::to(y + (single_graph or not Config::getB("cpu_invert_lower") ? 1 : height - 2), x + 2)
++				out += Mv::to(y + (dashboard or single_graph or not Config::getB("cpu_invert_lower") ? 1 : height - 2), x + 2)
+ 					+ Theme::c("graph_text") + "up" + Mv::r(1) + upstr;
+ 			}
+ 
+@@ -884,6 +946,16 @@ namespace Cpu {
+ 		#endif
+ 
+ 			//? Cpu clock and cpu meter
++			#ifdef GPU_SUPPORT
++			if (dashboard and Config::getB("show_cpu_freq") and not gpus.front().policy_clocks.empty()
++				and static_cast<int>(gpus.front().policy_clocks.size()) <= b_width - 4) {
++				const auto& clocks = gpus.front().policy_clocks;
++				out += Mv::to(b_y, b_x + 1) + Theme::c("div_line") + Symbols::title_left
++					+ Theme::c("title") + clocks + Theme::c("div_line") + Symbols::title_right
++					+ Symbols::h_line * (b_width - 4 - clocks.size());
++			}
++			else
++		#endif
+ 			if (Config::getB("show_cpu_freq") and not cpuHz.empty())
+ 				out += Mv::to(b_y, b_x + b_width - (freq_range ? 20 : 10)) + Fx::ub + Theme::c("div_line")
+ 					+ Symbols::h_line * ((freq_range ? 17 : 7) - cpuHz.size())
+@@ -2388,6 +2460,7 @@ namespace Draw {
+ 				Config::getS("show_gpu_info") == "On" ? Gpu::count
+ 				: Config::getS("show_gpu_info") == "Auto" ? Gpu::count - Gpu::shown
+ 				: 0;
++			if (apple_dashboard(Gpu::gpus)) gpus_extra_height = 0;
+ 			// and the DRAM traffic row below them
+ 			gpus_extra_height += Mem::has_bandwidth;
+ 		#else
+diff --git a/src/btop_menu.cpp b/src/btop_menu.cpp
+index 4588660..da35ed8 100644
+--- a/src/btop_menu.cpp
++++ b/src/btop_menu.cpp
+@@ -479,7 +479,13 @@ namespace Menu {
+ 					"",
+ 					"True or False."},
+ 		#ifdef GPU_SUPPORT
+-			{"show_gpu_info",
++			{"apple_dashboard",
++					"Pair CPU and Apple GPU usage graphs.",
++					"Use Auto or gpu-average below total.",
++					"Shows GPU memory, SMC power and fans",
++					"when available. Show CPU freq enables",
++					"per-policy clocks when space permits."},
++		{"show_gpu_info",
+ 					"Show gpu info in cpu box.",
+ 					"",
+ 					"Toggles gpu stats in cpu box and the",
+diff --git a/src/btop_shared.hpp b/src/btop_shared.hpp
+index 7ee22f5..33de4c4 100644
+--- a/src/btop_shared.hpp
++++ b/src/btop_shared.hpp
+@@ -182,6 +182,8 @@ namespace Gpu {
+ 		bool gpu_clock_valid = true; // Otherwise the clock reads "idle" at 0% load.
+ 		bool gpu_clock_gated = false; // Instantaneous state can differ from interval load.
+ 		bool mem_is_shared = false;
++		bool apple_agx = false;
++		string policy_clocks, smc_power;
+ 		bool mem_total_is_limit = false;
+ 		deque<long long> mem_utilization_percent = {0}; // TODO: properly handle GPUs that can't report some stats
+ 		long long mem_clock_speed = 0; // MHz
+diff --git a/src/linux/agx_stats.hpp b/src/linux/agx_stats.hpp
+index d9bf2d5..1a4fbdf 100644
+--- a/src/linux/agx_stats.hpp
++++ b/src/linux/agx_stats.hpp
+@@ -28,6 +28,7 @@ tab-size = 4
+ #include <fstream>
+ #include <limits>
+ #include <optional>
++#include <sstream>
+ #include <thread>
+ #include <string>
+ #include <string_view>
+@@ -369,6 +370,91 @@ namespace Gpu::Agx {
+ 		return "Apple GPU";
+ 	}
+ 
++	// Discover once. The numeric part of a policy name is its first CPU,
++	// not a cluster type. Keep the kernel's membership list for the label.
++	struct DashboardSensors {
++		struct Policy {
++			unsigned first;
++			std::string label;
++			std::filesystem::path frequency;
++		};
++		std::vector<Policy> policies;
++		std::filesystem::path system, ac;
++		std::vector<std::filesystem::path> fans;
++
++		static auto discover(const std::filesystem::path& sys = "/sys") -> DashboardSensors {
++			DashboardSensors sensors;
++			std::error_code ec;
++			const auto cpufreq = sys / "devices/system/cpu/cpufreq";
++			for (std::filesystem::directory_iterator it(cpufreq, ec), end; not ec and it != end; it.increment(ec)) {
++				const auto& dir = it->path();
++				if (not dir.filename().string().starts_with("policy")) continue;
++				std::istringstream input(slurp_file(dir / "related_cpus").value_or(""));
++				unsigned first;
++				if (not (input >> first)) continue;
++				unsigned last = first;
++				bool contiguous = true;
++				for (unsigned cpu; input >> cpu; last = cpu)
++					if (cpu != last + 1) contiguous = false;
++				if (not input.eof()) continue;
++				auto label = fmt::format("C{}", first);
++				if (not contiguous) label = dir.filename().string();
++				else if (first != last) label += fmt::format("-{}", last);
++				sensors.policies.push_back({first, label, dir / "scaling_cur_freq"});
++			}
++			std::ranges::sort(sensors.policies, {}, &Policy::first);
++			for (std::filesystem::directory_iterator it(sys / "class/hwmon", ec), end; not ec and it != end; it.increment(ec)) {
++				const auto& dir = it->path();
++				if (trim_ws(slurp_file(dir / "name").value_or("")) != "macsmc_hwmon") continue;
++				for (std::filesystem::directory_iterator file(dir, ec); not ec and file != end; file.increment(ec)) {
++					const auto name = file->path().filename().string();
++					if (name.starts_with("fan") and name.ends_with("_input")) sensors.fans.push_back(file->path());
++					if (not name.starts_with("power") or not name.ends_with("_label")) continue;
++					const auto raw = slurp_file(file->path()).value_or("");
++					const auto input = dir / (name.substr(0, name.size() - 6) + "_input");
++					if (trim_ws(raw) == "Total System Power") sensors.system = input;
++					if (trim_ws(raw) == "AC Input Power") sensors.ac = input;
++				}
++				break;
++			}
++			std::ranges::sort(sensors.fans);
++			return sensors;
++		}
++
++		auto clocks() const -> std::string {
++			std::string text;
++			for (const auto& policy : policies) {
++				const auto khz = parse_u64(slurp_file(policy.frequency).value_or(""));
++				if (not text.empty()) text += "  ";
++				text += policy.label + " " + (khz ? std::to_string(*khz / 1000) : "--");
++			}
++			if (not text.empty()) text += " MHz";
++			return text;
++		}
++
++		auto power() const -> std::string {
++			std::string text;
++			auto watts = [&](const auto& path, const char* label) {
++				if (path.empty()) return;
++				if (const auto uw = parse_u64(slurp_file(path).value_or("")))
++					text += fmt::format("{}{} {:.1f} W", text.empty() ? "" : "  ", label, *uw / 1e6);
++			};
++			watts(system, "Sys");
++			watts(ac, "AC");
++			if (not fans.empty()) {
++				if (not text.empty()) text += "  ";
++				text += "Fan ";
++				for (const auto& fan : fans) {
++					const auto rpm = parse_u64(slurp_file(fan).value_or(""));
++					if (&fan != &fans.front()) text += "/";
++					text += rpm ? std::to_string(*rpm) : "--";
++				}
++				text += " rpm";
++			}
++			return text;
++		}
++	};
++
+ 	//? Discovers and reads Apple macsmc_hwmon GPU die temperatures (maximum across GPU sensors,
+ 	//? falling back to a curated SoC die proxy or last valid reading while GPU diodes are power-gated).
+ 	struct HwmonTempSensors {
+diff --git a/src/linux/btop_collect.cpp b/src/linux/btop_collect.cpp
+index 9a2fc72..9dcfa4a 100644
+--- a/src/linux/btop_collect.cpp
++++ b/src/linux/btop_collect.cpp
+@@ -2485,6 +2485,13 @@ namespace Gpu {
+ 					for (size_t j = 0; j < Gpu::redraw.size(); ++j) Gpu::redraw[j] = true;
+ 					Cpu::redraw = true;
+ 				}
++				auto& gpu = gpus_slice[i];
++				gpu.apple_agx = true;
++				if (Config::getB("apple_dashboard")) {
++					static const auto sensors = DashboardSensors::discover();
++					gpu.policy_clocks = Config::getB("show_cpu_freq") ? sensors.clocks() : "";
++					gpu.smc_power = sensors.power();
++				}
+ 				gpus_slice[i].mem_is_shared = true;
+ 				gpus_slice[i].mem_total_is_limit = true;
+ 			}
+diff --git a/tests/agx_gpu.cpp b/tests/agx_gpu.cpp
+index 5bc71ba..4634be2 100644
+--- a/tests/agx_gpu.cpp
++++ b/tests/agx_gpu.cpp
+@@ -593,4 +593,26 @@ TEST(agx_gpu, pmp_busy_time_only_when_native_utilization_is_unsupported) {
+ 	EXPECT_TRUE(Gpu::Agx::find_pmp_status(tmp.path).empty());
+ 	EXPECT_FALSE(Gpu::Agx::pmp_sample(ok + "gpu_busy_ms=18446744073709551615").has_utilization());
+ }
++
++TEST(agx_gpu, dashboard_discovers_policies_and_macsmc) {
++	TempDir tmp;
++	const std::string root = "devices/system/cpu/cpufreq/";
++	tmp.write(root + "policy10/related_cpus", "10 11\n");
++	tmp.write(root + "policy2/related_cpus", "2 3\n");
++	tmp.write(root + "policy2/scaling_cur_freq", "2345000\n");
++	tmp.write("class/hwmon/hwmon0/name", "other");
++	tmp.write("class/hwmon/hwmon0/fan1_input", "42");
++	const std::string hw = "class/hwmon/hwmon7/";
++	tmp.write(hw + "name", "macsmc_hwmon\n");
++	tmp.write(hw + "power2_label", "Total System Power");
++	tmp.write(hw + "power2_input", "12500000");
++	tmp.write(hw + "power3_label", "AC Input Power");
++	tmp.write(hw + "power3_input", "14000000");
++	tmp.write(hw + "fan1_input", "1500");
++	const auto sensors = Gpu::Agx::DashboardSensors::discover(tmp.path);
++	EXPECT_EQ(sensors.clocks(), "C2-3 2345  C10-11 -- MHz");
++	EXPECT_EQ(sensors.power(), "Sys 12.5 W  AC 14.0 W  Fan 1500 rpm");
++	tmp.write(root + "policy10/scaling_cur_freq", "800000");
++	EXPECT_EQ(sensors.clocks(), "C2-3 2345  C10-11 800 MHz");
++}
+ #endif
