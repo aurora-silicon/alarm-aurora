@@ -26,12 +26,16 @@ class HotplugPeripheralTests(unittest.TestCase):
 
     def test_arch_images_include_hotplug_firmware_and_userspace(self):
         build_image = (ROOT / "scripts/build-image").read_text()
+        self.assertNotIn("ntfs-3g", build_image)
         for pkg in ("linux-firmware-marvell", "linux-firmware-qlogic", "usb_modeswitch",
-                    "modemmanager", "exfatprogs", "ntfs-3g", "f2fs-tools", "xfsprogs",
+                    "modemmanager", "exfatprogs", "ntfsprogs", "f2fs-tools", "xfsprogs",
                     "udftools", "pcsclite", "ccid", "libwacom", "cups", "ipp-usb",
                     "sane", "sane-airscan"):
             with self.subTest(pkg=pkg):
                 self.assertIn(pkg, build_image)
+        for unit in ("ModemManager.service", "pcscd.socket", "cups.socket"):
+            with self.subTest(unit=unit):
+                self.assertIn(unit, build_image)
 
 
 if __name__ == "__main__":

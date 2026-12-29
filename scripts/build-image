@@ -111,7 +111,7 @@ p.write_text(edgelib.add_sections(p.read_text(), sys.argv[3], sys.argv[4] or Non
 PY
 packages=(base sudo bash python btrfs-progs dosfstools cryptsetup networkmanager-aurora bluez bluez-utils wireless-regdb linux-firmware
   linux-firmware-marvell linux-firmware-qlogic
-  usb_modeswitch modemmanager exfatprogs ntfs-3g f2fs-tools xfsprogs udftools pcsclite ccid libwacom
+  usb_modeswitch modemmanager exfatprogs ntfsprogs f2fs-tools xfsprogs udftools pcsclite ccid libwacom
   asahi-alarm-keyring aurora-keyring linux-aurora aurora-userpages aurora-boot aurora-firstboot aurora-sep libfprint-aurora aurora-firmware aura uboot-aurora
   avd-fw libva-v4l2-request-avd upower-aurora mesa-aurora vulkan-aurora mesa-aurora-fex-guest aurora-flatpak-gl aurora-system-fixes aurora-logos
   aurora-audio alsa-utils-aurora alsa-ucm-conf-aurora aurora-bless aurora-nvram aurora-btsync aurora-wifisync aurora-panel-nits aurora-camera-denoise aurora-kbd-light aurora-wifi-firmware lzfse aurora-fido aurora-sep-sk aurora-sep-luks tiny-dfr pipewire-pulse pipewire-alsa openssh bolt)
@@ -235,7 +235,7 @@ rm -f "$mountroot/etc/brlapi.key"
 # An install's first boot applies every preset (enable-only, as Arch builds
 # systemd). Apply them here, so the image already has what they enable.
 chroot "$mountroot" systemctl preset-all --preset-mode=enable-only
-chroot "$mountroot" systemctl enable NetworkManager.service bluetooth.service aurora-peripherals.service aurora-alarm-keyring.service aurora-fex-mesa.service
+chroot "$mountroot" systemctl enable NetworkManager.service bluetooth.service ModemManager.service pcscd.socket aurora-peripherals.service aurora-alarm-keyring.service aurora-fex-mesa.service
 # asahi-scripts' generic first-boot rewrites fstab to its @/@home layout and
 # randomizes the ESP ID. Aurora seals both filesystem layout and EFI identity.
 chroot "$mountroot" systemctl mask first-boot.service
@@ -256,8 +256,8 @@ case $profile in
   # Plasma Login Manager, as on Fedora 44: its greeter runs on KWin Wayland,
   # so it is drawn at the display's scale. Arch's SDDM greeter runs on Xorg at
   # 96 DPI and came up at 1x on HiDPI panels.
-  arch-kde) chroot "$mountroot" systemctl enable plasmalogin.service plasma-setup.service; chroot "$mountroot" systemctl set-default graphical.target;;
-  arch-gnome) chroot "$mountroot" systemctl enable gdm; chroot "$mountroot" systemctl set-default graphical.target;;
+  arch-kde) chroot "$mountroot" systemctl enable plasmalogin.service plasma-setup.service cups.socket; chroot "$mountroot" systemctl set-default graphical.target;;
+  arch-gnome) chroot "$mountroot" systemctl enable gdm cups.socket; chroot "$mountroot" systemctl set-default graphical.target;;
   *) chroot "$mountroot" systemctl set-default multi-user.target;;
 esac
 if [[ $profile == arch-kde ]]; then
