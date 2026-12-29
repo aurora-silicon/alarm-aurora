@@ -34,6 +34,15 @@ class GameModePackageTests(unittest.TestCase):
         steam = (PACKAGES / 'aurora-steam-native/PKGBUILD').read_text().split('\npackage_steam() {', 1)[1]
         self.assertIn(f"'{CAPABILITY}'", re.search(r'(?m)^  depends=\(.*\)$', steam)[0])
 
+    def test_gamemode_refuses_launchers_from_before_the_ten_cpu_set(self):
+        conflict, = values('gamemode', '"${conflicts[@]}"')
+        first = re.fullmatch(r'aurora-steam-native<1:0\.r(\d{12})\.[0-9a-f]{11}', conflict)
+        self.assertTrue(first, conflict)
+        # The launcher in this tree must be installable with it.
+        epoch, version = values('aurora-steam-native', '"$epoch" "$pkgver"')
+        self.assertEqual(epoch, '1')
+        self.assertGreaterEqual(re.match(r'0\.r(\d{12})\.', version)[1], first[1])
+
 
 if __name__ == '__main__':
     unittest.main()
