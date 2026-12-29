@@ -21,10 +21,10 @@ index 3f0b0b0..7345c75 100644
  		{"background_update", true},
  		{"mem_graphs", true},
 diff --git a/src/btop_draw.cpp b/src/btop_draw.cpp
-index 7ac75b9..5c6a8e7 100644
+index 7ac75b9..3e47071 100644
 --- a/src/btop_draw.cpp
 +++ b/src/btop_draw.cpp
-@@ -568,6 +568,38 @@ namespace Cpu {
+@@ -568,6 +568,39 @@ namespace Cpu {
  	vector<Draw::Graph> gpu_temp_graphs;
  	vector<Draw::Graph> gpu_mem_graphs;
  
@@ -39,6 +39,7 @@ index 7ac75b9..5c6a8e7 100644
 +	}
 +
 +	static string apple_details(const Gpu::gpu_info& gpu, int columns) {
++		if (columns <= 0) return {};
 +		const auto fg = Theme::c("main_fg");
 +		string memory, heat;
 +		if (gpu.mem_total > 0 and gpu.mem_used >= 0 and gpu.supported_functions.mem_used)
@@ -63,7 +64,7 @@ index 7ac75b9..5c6a8e7 100644
      string draw(
  		const cpu_info& cpu,
  #if defined(GPU_SUPPORT)
-@@ -587,7 +619,10 @@ namespace Cpu {
+@@ -587,7 +620,10 @@ namespace Cpu {
  		const auto& show_gpu_info = Config::getS("show_gpu_info");
  		const bool gpu_always = show_gpu_info == "On";
  		const bool gpu_auto = show_gpu_info == "Auto";
@@ -75,7 +76,7 @@ index 7ac75b9..5c6a8e7 100644
  #endif // GPU_SUPPORT
  		auto graph_up_field = Config::getS("cpu_graph_upper");
  		if (graph_up_field == "Auto" or not v_contains(Cpu::available_fields, graph_up_field))
-@@ -600,6 +635,8 @@ namespace Cpu {
+@@ -600,6 +636,8 @@ namespace Cpu {
  			graph_lo_field = graph_up_field;
  		#endif
  		}
@@ -84,7 +85,7 @@ index 7ac75b9..5c6a8e7 100644
  		auto tty_mode = Config::getB("tty_mode");
  		auto& graph_symbol = (tty_mode ? "tty" : Config::getS("graph_symbol_cpu"));
  		auto& graph_bg = Symbols::graph_symbols.at((graph_symbol == "default" ? Config::getS("graph_symbol") + "_up" : graph_symbol + "_up")).at(6);
-@@ -621,7 +658,8 @@ namespace Cpu {
+@@ -621,7 +659,8 @@ namespace Cpu {
  		if (redraw) {
  			mid_line = (not single_graph and graph_up_field != graph_lo_field);
  			graph_up_height = (single_graph ? height - 2 : ceil((double)(height - 2) / 2) - (mid_line and height % 2 != 0));
@@ -94,7 +95,7 @@ index 7ac75b9..5c6a8e7 100644
  			const int button_y = cpu_bottom ? y + height - 1 : y;
  			const bool is_proc_focused = (Config::getB("follow_process") and Config::getI("followed_pid") == Config::getI("detailed_pid")) or Config::getI("proc_selected") > 0;
  			const bool is_proc_focused_and_in_tree = is_proc_focused and Config::getB("proc_tree");
-@@ -698,7 +736,7 @@ namespace Cpu {
+@@ -698,7 +737,7 @@ namespace Cpu {
  
              init_graphs(graphs_upper, graph_up_height, graph_up_width, graph_up_field, false);
              if (not single_graph)
@@ -103,7 +104,7 @@ index 7ac75b9..5c6a8e7 100644
  
  			#ifdef GPU_SUPPORT
  			if (show_gpu and b_columns > 1) {
-@@ -746,7 +784,7 @@ namespace Cpu {
+@@ -746,7 +785,7 @@ namespace Cpu {
  
  			cpu_meter = Draw::Meter{cpu_meter_width, "cpu"};
  
@@ -112,7 +113,7 @@ index 7ac75b9..5c6a8e7 100644
  				out += Mv::to(y + graph_up_height + 1, x) + Fx::ub + Theme::c("cpu_box") + Symbols::div_left + Theme::c("div_line")
  					+ Symbols::h_line * (width - b_width - 2) + Symbols::div_right
  					+ Mv::to(y + graph_up_height + 1, x + ((width - b_width) / 2) - ((graph_up_field.size() + graph_lo_field.size()) / 2) - 4)
-@@ -866,6 +904,30 @@ namespace Cpu {
+@@ -866,6 +905,30 @@ namespace Cpu {
  				draw_graphs(graphs_lower, graph_low_height, graph_low_width, graph_lo_field);
  			}
  
@@ -130,7 +131,7 @@ index 7ac75b9..5c6a8e7 100644
 +				out += Mv::to(y + height - 1 - detail_rows, x + 1) + apple_details(gpu, graph_low_width);
 +				if (detail_rows == 2) {
 +					auto power = gpu.smc_power;
-+					while (static_cast<int>(power.size()) > graph_low_width) {
++					while (not power.empty() and static_cast<int>(power.size()) > graph_low_width) {
 +						const auto split = power.rfind("  ");
 +						power.resize(split == string::npos ? 0 : split);
 +					}
@@ -143,7 +144,7 @@ index 7ac75b9..5c6a8e7 100644
  			//? Uptime
  			if (Config::getB("show_uptime")) {
  				string upstr = sec_to_dhms(system_uptime());
-@@ -873,7 +935,7 @@ namespace Cpu {
+@@ -873,7 +936,7 @@ namespace Cpu {
  					upstr.resize(upstr.size() - 3);
  					upstr = trans(upstr);
  				}
@@ -152,7 +153,7 @@ index 7ac75b9..5c6a8e7 100644
  					+ Theme::c("graph_text") + "up" + Mv::r(1) + upstr;
  			}
  
-@@ -884,6 +946,16 @@ namespace Cpu {
+@@ -884,6 +947,16 @@ namespace Cpu {
  		#endif
  
  			//? Cpu clock and cpu meter
@@ -160,7 +161,7 @@ index 7ac75b9..5c6a8e7 100644
 +			if (dashboard and Config::getB("show_cpu_freq") and not gpus.front().policy_clocks.empty()
 +				and static_cast<int>(gpus.front().policy_clocks.size()) <= b_width - 4) {
 +				const auto& clocks = gpus.front().policy_clocks;
-+				out += Mv::to(b_y, b_x + 1) + Theme::c("div_line") + Symbols::title_left
++				out += Mv::to(b_y, b_x + 1) + Fx::ub + Theme::c("div_line") + Symbols::title_left
 +					+ Theme::c("title") + clocks + Theme::c("div_line") + Symbols::title_right
 +					+ Symbols::h_line * (b_width - 4 - clocks.size());
 +			}
@@ -169,7 +170,7 @@ index 7ac75b9..5c6a8e7 100644
  			if (Config::getB("show_cpu_freq") and not cpuHz.empty())
  				out += Mv::to(b_y, b_x + b_width - (freq_range ? 20 : 10)) + Fx::ub + Theme::c("div_line")
  					+ Symbols::h_line * ((freq_range ? 17 : 7) - cpuHz.size())
-@@ -2388,6 +2460,7 @@ namespace Draw {
+@@ -2388,6 +2461,7 @@ namespace Draw {
  				Config::getS("show_gpu_info") == "On" ? Gpu::count
  				: Config::getS("show_gpu_info") == "Auto" ? Gpu::count - Gpu::shown
  				: 0;
@@ -210,7 +211,7 @@ index 7ee22f5..33de4c4 100644
  		deque<long long> mem_utilization_percent = {0}; // TODO: properly handle GPUs that can't report some stats
  		long long mem_clock_speed = 0; // MHz
 diff --git a/src/linux/agx_stats.hpp b/src/linux/agx_stats.hpp
-index d9bf2d5..1a4fbdf 100644
+index d9bf2d5..3a0867a 100644
 --- a/src/linux/agx_stats.hpp
 +++ b/src/linux/agx_stats.hpp
 @@ -28,6 +28,7 @@ tab-size = 4
@@ -221,7 +222,7 @@ index d9bf2d5..1a4fbdf 100644
  #include <thread>
  #include <string>
  #include <string_view>
-@@ -369,6 +370,91 @@ namespace Gpu::Agx {
+@@ -369,6 +370,93 @@ namespace Gpu::Agx {
  		return "Apple GPU";
  	}
  
@@ -281,7 +282,9 @@ index d9bf2d5..1a4fbdf 100644
 +			for (const auto& policy : policies) {
 +				const auto khz = parse_u64(slurp_file(policy.frequency).value_or(""));
 +				if (not text.empty()) text += "  ";
-+				text += policy.label + " " + (khz ? std::to_string(*khz / 1000) : "--");
++				// Keep the border layout stable across frequency changes and missing samples.
++				const std::string mhz = khz and *khz / 1000 <= 9999 ? std::to_string(*khz / 1000) : "--";
++				text += policy.label + std::string(5 - mhz.size(), ' ') + mhz;
 +			}
 +			if (not text.empty()) text += " MHz";
 +			return text;
@@ -332,7 +335,7 @@ index 9a2fc72..9dcfa4a 100644
  				gpus_slice[i].mem_total_is_limit = true;
  			}
 diff --git a/tests/agx_gpu.cpp b/tests/agx_gpu.cpp
-index 5bc71ba..4634be2 100644
+index 5bc71ba..f0fdd04 100644
 --- a/tests/agx_gpu.cpp
 +++ b/tests/agx_gpu.cpp
 @@ -593,4 +593,26 @@ TEST(agx_gpu, pmp_busy_time_only_when_native_utilization_is_unsupported) {
@@ -356,9 +359,9 @@ index 5bc71ba..4634be2 100644
 +	tmp.write(hw + "power3_input", "14000000");
 +	tmp.write(hw + "fan1_input", "1500");
 +	const auto sensors = Gpu::Agx::DashboardSensors::discover(tmp.path);
-+	EXPECT_EQ(sensors.clocks(), "C2-3 2345  C10-11 -- MHz");
++	EXPECT_EQ(sensors.clocks(), "C2-3 2345  C10-11   -- MHz");
 +	EXPECT_EQ(sensors.power(), "Sys 12.5 W  AC 14.0 W  Fan 1500 rpm");
 +	tmp.write(root + "policy10/scaling_cur_freq", "800000");
-+	EXPECT_EQ(sensors.clocks(), "C2-3 2345  C10-11 800 MHz");
++	EXPECT_EQ(sensors.clocks(), "C2-3 2345  C10-11  800 MHz");
 +}
  #endif
