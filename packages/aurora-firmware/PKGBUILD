@@ -1,6 +1,6 @@
 pkgname=aurora-firmware
 pkgver=20261018
-pkgrel=23
+pkgrel=24
 pkgdesc='Aurora target-device firmware and peripheral admission'
 arch=('any')
 license=('MIT')
@@ -9,8 +9,8 @@ url='https://github.com/aurora-silicon/alarm-aurora'
 # aurora-fwextract (which depends on aurora-scripts and conflicts with update-aura).
 conflicts=('asahi-fwextract' 'aurora-fwextract')
 replaces=('asahi-fwextract' 'aurora-fwextract')
-source=('aurora-firmware-order.conf' 'aurora-peripheral-firmware.sh' 'aurora-peripherals.service' '90-aurora-peripherals.preset' 'aurora-vendor.install' 'load-vendor-firmware' 'aurora-vendor-firmware.service' 'aurora-vendor-firmware-extract.service' 'aurora-emergency-input.service' 'aurora-firmware.hook')
-sha256sums=('d58309604f3c3bac248346ebe49db7f417e32d8e44186be4c6cdc3ac9cee9827' '260a8eef0f522d3b2fa0fa9fc3a93ab556393b1399d9c88c41939e5382c4f6b6' 'ddd817f8c70ec4efc4ea62cc5957cb065a11d9c2156f0d31e4113dd6a9f0708f' '39a5034afd1d2cd03475bb1cd46c56c6695e5c315cd027319f2d29017e854db6' '75ce90820b47d29815def300a00d105398c38312386d63de460c482956894187' 'f92d97f6f6c54591951b67a2fb3e922bf99e0d7de3fe14721290448ed11ce263' '7a718a376328d3a59501eaa7becba272a549faaa68774e32dc14ff15b7859564' '21ce1636cd66cc17a19d72b365bc7e8a2c8962181b4f46eb63aae93d9c41ca22' '84649478c17288714f5f8721b2f1261d4279b5e7d3ff2c84a1d96caae46d2b26' '49f854eaebfd59e8e7d3e16122c561dfee6a2fdd968d71873489506cd4e866a6')
+source=('aurora-firmware-order.conf' 'aurora-peripheral-firmware.sh' 'aurora-peripherals.service' '90-aurora-peripherals.preset' 'aurora-vendor.install' 'load-vendor-firmware' 'aurora-vendor-firmware.service' 'aurora-vendor-firmware-stage.service' 'aurora-vendor-firmware-extract.service' 'aurora-early-input.service' 'aurora-emergency-input.service' 'aurora-firmware.hook')
+sha256sums=('d58309604f3c3bac248346ebe49db7f417e32d8e44186be4c6cdc3ac9cee9827' 'c035f81280fd1dd3e4320b393b0e45775a7d720d45b061758f918ce55be3d0f3' 'ddd817f8c70ec4efc4ea62cc5957cb065a11d9c2156f0d31e4113dd6a9f0708f' '39a5034afd1d2cd03475bb1cd46c56c6695e5c315cd027319f2d29017e854db6' 'c8b562ae7652217ebb9f226fddcac7fb75e58c4f031cba7ce65ed9ea4db08575' '5516dbea8db9ad4fd7e83b88d4f4be774a01d1e9267b4604046c02860967fba5' '7a718a376328d3a59501eaa7becba272a549faaa68774e32dc14ff15b7859564' 'ca33ca37c7516b56f1d16828352485509c485e40f43f05978c6c742c6d2ea1ea' '18c1e4cdb2ab92cc8db1b0697dd9b6e9a84851d517afcf2566c63301e6a7a853' '623176cf6bbab89d96270e8c14835735c80e5d948130eafc77009ef2311266fd' '84649478c17288714f5f8721b2f1261d4279b5e7d3ff2c84a1d96caae46d2b26' 'f307ddf89b1053a9887d730354ade49f2c407ce72c0faaccb4ea9bba3672858f')
 package() {
   depends=('bash' 'update-aura' 'kmod' 'wireless-regdb' 'cpio' 'util-linux')
   install -Dm644 aurora-firmware-order.conf "$pkgdir/usr/lib/modprobe.d/aurora-firmware-order.conf"
@@ -20,9 +20,12 @@ package() {
   install -Dm644 aurora-vendor.install "$pkgdir/usr/lib/initcpio/install/aurora-vendor"
   install -Dm755 load-vendor-firmware "$pkgdir/usr/libexec/aurora/load-vendor-firmware"
   install -Dm644 aurora-vendor-firmware.service "$pkgdir/usr/lib/aurora/initrd/aurora-vendor-firmware.service"
+  install -Dm644 aurora-vendor-firmware-stage.service "$pkgdir/usr/lib/aurora/initrd/aurora-vendor-firmware-stage.service"
   install -Dm644 aurora-vendor-firmware-extract.service "$pkgdir/usr/lib/systemd/system/aurora-vendor-firmware-extract.service"
   install -dm755 "$pkgdir/usr/lib/systemd/system/sysinit.target.wants"
   ln -s ../aurora-vendor-firmware-extract.service "$pkgdir/usr/lib/systemd/system/sysinit.target.wants/aurora-vendor-firmware-extract.service"
+  install -Dm644 aurora-early-input.service "$pkgdir/usr/lib/systemd/system/aurora-early-input.service"
+  ln -s ../aurora-early-input.service "$pkgdir/usr/lib/systemd/system/sysinit.target.wants/aurora-early-input.service"
   install -Dm644 aurora-emergency-input.service "$pkgdir/usr/lib/systemd/system/aurora-emergency-input.service"
   install -dm755 "$pkgdir/usr/lib/systemd/system/emergency.target.wants"
   ln -s ../aurora-emergency-input.service "$pkgdir/usr/lib/systemd/system/emergency.target.wants/aurora-emergency-input.service"

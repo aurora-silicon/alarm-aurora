@@ -38,10 +38,13 @@ aurora_early_kms_is_plaintext() {
   read -r -a words < "$cmdline_file" 2>/dev/null || return 1
   for word in "${words[@]}"; do
     case $word in
-      rd.luks=0|rd.luks=no|rd.luks=false|rd.luks=off) ;;
-      rd.luks|rd.luks=*|rd.luks.*|cryptdevice=*|aurora.firstboot=*) return 1 ;;
-      rd.shell|rd.shell=*|rd.break|rd.break=*|emergency|rescue|single|1|s|S) return 1 ;;
-      systemd.unit=emergency.target|systemd.unit=rescue.target) return 1 ;;
+      rd.luks=0|rd.luks=no|rd.luks=false|rd.luks=off|luks=0|luks=no|luks=false|luks=off) ;;
+      rd.luks|rd.luks=*|rd.luks.*|luks|luks=*|luks.*|cryptdevice=*|aurora.firstboot=*) return 1 ;;
+      rd.shell|rd.shell=*|rd.break|rd.break=*|rd.emergency|rd.rescue) return 1 ;;
+      emergency|rescue|single|1|s|S|-s|-b) return 1 ;;
+      rd.systemd.unit=*|systemd.unit=*emergency*|systemd.unit=*rescue*) return 1 ;;
+      rd.systemd.break*|systemd.break*) return 1 ;;
+      rd.systemd.debug[-_]shell*|systemd.debug[-_]shell*) return 1 ;;
       init=/bin/*sh|init=/usr/bin/*sh) return 1 ;;
       root=*) root_spec=${word#root=} ;;
     esac

@@ -21,14 +21,15 @@ disk as any handed-off ESP, and calls aurora_refuse_shared_ids (which
 mounts nothing) so duplicate/cloned ESP, Boot, or Root partitions on the
 same disk are still refused fail-closed before exiting 0 without
 mounting the ESP or ext4 /boot. Any missing stamp, mismatch, fresh
-image, or LUKS root falls through to the existing full path unchanged.
+image, or LUKS root falls through to the existing full path, which first
+stops a vendor firmware extraction that still holds the ESP.
 
 Signed-off-by: Erik Bourget <erik@ebourget.net>
 ---
 diff -ruN a/libexec/aurora-initrd-root b/libexec/aurora-initrd-root
---- a/libexec/aurora-initrd-root	2026-12-24 06:41:56.000000000 -0500
-+++ b/libexec/aurora-initrd-root	2026-12-25 00:13:56.505180894 -0500
-@@ -990,7 +990,105 @@
+--- a/libexec/aurora-initrd-root
++++ b/libexec/aurora-initrd-root
+@@ -990,7 +990,118 @@
  }
  # END Aurora per-install IDs
  
@@ -67,8 +68,14 @@ diff -ruN a/libexec/aurora-initrd-root b/libexec/aurora-initrd-root
 +  read -r -a words < "$cmdline_file" || return 1
 +  for word in "${words[@]}"; do
 +    case $word in
-+      rd.luks=0|rd.luks=no|rd.luks=false|rd.luks=off) ;;
-+      rd.luks|rd.luks=*|rd.luks.*|cryptdevice=*|aurora.firstboot=*) return 1 ;;
++      rd.luks=0|rd.luks=no|rd.luks=false|rd.luks=off|luks=0|luks=no|luks=false|luks=off) ;;
++      rd.luks|rd.luks=*|rd.luks.*|luks|luks=*|luks.*|cryptdevice=*|aurora.firstboot=*) return 1 ;;
++      rd.shell|rd.shell=*|rd.break|rd.break=*|rd.emergency|rd.rescue) return 1 ;;
++      emergency|rescue|single|1|s|S|-s|-b) return 1 ;;
++      rd.systemd.unit=*|systemd.unit=*emergency*|systemd.unit=*rescue*) return 1 ;;
++      rd.systemd.break*|systemd.break*) return 1 ;;
++      rd.systemd.debug[-_]shell*|systemd.debug[-_]shell*) return 1 ;;
++      init=/bin/*sh|init=/usr/bin/*sh) return 1 ;;
 +      root="UUID=$AURORA_ROOT_UUID") root_matched=1 ;;
 +      root=*) return 1 ;;
 +    esac
@@ -131,12 +138,19 @@ diff -ruN a/libexec/aurora-initrd-root b/libexec/aurora-initrd-root
 +  if aurora_plaintext_fast_path; then
 +    return 0
 +  fi
++  # aurora-firmware may be extracting from a read-only mount of the ESP, which
++  # the kernel refuses to mount read-write beside it. The fast path mounts
++  # nothing; from here on this unit needs the ESP, so end that first. The real
++  # root extracts what is missing.
++  if [[ -e ${AURORA_FIRMWARE_STAGE_FLAG:-/run/aurora-firmware/.initrd-stage} ]]; then
++    systemctl stop aurora-vendor-firmware-stage.service || true
++  fi
    if aurora_esp_handoff; then
      aurora_install_ids
      aurora_refuse_shared_ids "$(lsblk -ndo PKNAME "$ESP_DEVICE")" "$ESP_UUID"
 diff -ruN a/mkinitcpio/aurora-root b/mkinitcpio/aurora-root
---- a/mkinitcpio/aurora-root	2026-12-24 06:41:56.000000000 -0500
-+++ b/mkinitcpio/aurora-root	2026-12-25 00:13:56.505210700 -0500
+--- a/mkinitcpio/aurora-root
++++ b/mkinitcpio/aurora-root
 @@ -29,6 +29,58 @@
    add_module vfat
    add_module ext4

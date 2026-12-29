@@ -58,7 +58,7 @@ if [ -d "$xhci_module" ] && [ ! -e "$xhci_module/initstate" ] &&
   done
 fi
 
-# Early real-root input and emergency-shell admission: load only USB xHCI and
+# Early real-root input (aurora-early-input.service) and emergency-shell admission: load only USB xHCI and
 # built-in DockChannel keyboard/trackpad drivers, without waiting on AOP or
 # Wi-Fi/Bluetooth (admitted later by aurora-peripherals.service).
 if [ "${AURORA_ADMIT_INPUT_ONLY:-0}" = 1 ]; then

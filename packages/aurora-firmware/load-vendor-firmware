@@ -19,8 +19,16 @@ read_esp_uuid() {
 admission=${AURORA_PERIPHERAL_ADMISSION:-/usr/libexec/aurora/peripheral-firmware}
 destination=${AURORA_FIRMWARE_DESTINATION:-/run/aurora-firmware}
 search_path=${AURORA_FIRMWARE_SEARCH_PATH:-/sys/module/firmware_class/parameters/path}
+# initrd:  before the disk unlock prompt; extract and admit, or defer both
+# stage:   initrd, beside the plaintext root's mount; extract only
+# extract: real root, before the coldplug, if the initrd left nothing; extract only
+# input:   keyboard and USB drivers only
+# runtime: real root, after local-fs.target; admit everything
 mode=${1:-initrd}
 status=0
+esp_timed_out=0
+deferred_root_uuid=''
+stage_flag=$destination/.initrd-stage
 # A signed boot binds the archive: the UKI's command line, which its
 # signature covers, carries aurora.vendorfw=sha256:<digest>, or
 # aurora.vendorfw=none when no archive was trusted (aurora-secboot uki build).
@@ -110,10 +118,14 @@ declined_stamp_matches_uuid() {
 
 # On an unencrypted plaintext root, nothing in the initrd requires vendorfw
 # or blacklisted peripherals (NVMe, btrfs, simpledrm, and Plymouth need none
-# of them). Real-root aurora-vendor-firmware-extract.service unpacks vendorfw
-# before real-root udev coldplug, and aurora-peripherals.service admits
-# peripherals in parallel with userspace startup.
-# Return 0 if the initrd can safely skip extraction and peripheral admission.
+# of them). The real root's udev coldplug does need vendorfw: brcmfmac,
+# hci_bcm4377, apple_z2 and others autoload there and request their files once,
+# while probing. So vendorfw is unpacked before that coldplug, by
+# aurora-vendor-firmware-stage.service beside the root's mount or else by the
+# real root's aurora-vendor-firmware-extract.service, and the held-back drivers
+# are admitted in parallel with userspace startup (aurora-early-input.service,
+# aurora-peripherals.service).
+# Return 0 if nothing before the root's mount has to wait for either.
 can_defer_initrd_handoff() {
   local initrd_release=${AURORA_INITRD_RELEASE:-/etc/initrd-release}
   local firstboot_marker=${AURORA_INITRD_FIRSTBOOT:-/etc/aurora/initrd-firstboot}
@@ -126,11 +138,13 @@ can_defer_initrd_handoff() {
 
   for word in "${words[@]}"; do
     case $word in
-      rd.luks=0|rd.luks=no|rd.luks=false|rd.luks=off) ;;
-      rd.luks|rd.luks=*|rd.luks.*|cryptdevice=*) return 1 ;;
-      rd.shell|rd.shell=*|rd.break|rd.break=*|emergency|rescue|single|1|s|S) return 1 ;;
-      systemd.unit=emergency.target|systemd.unit=rescue.target) return 1 ;;
-      aurora.firstboot=*) return 1 ;;
+      rd.luks=0|rd.luks=no|rd.luks=false|rd.luks=off|luks=0|luks=no|luks=false|luks=off) ;;
+      rd.luks|rd.luks=*|rd.luks.*|luks|luks=*|luks.*|cryptdevice=*|aurora.firstboot=*) return 1 ;;
+      rd.shell|rd.shell=*|rd.break|rd.break=*|rd.emergency|rd.rescue) return 1 ;;
+      emergency|rescue|single|1|s|S|-s|-b) return 1 ;;
+      rd.systemd.unit=*|systemd.unit=*emergency*|systemd.unit=*rescue*) return 1 ;;
+      rd.systemd.break*|systemd.break*) return 1 ;;
+      rd.systemd.debug[-_]shell*|systemd.debug[-_]shell*) return 1 ;;
       init=/bin/*sh|init=/usr/bin/*sh) return 1 ;;
       root=*) root_spec=${word#root=} ;;
     esac
@@ -139,7 +153,7 @@ can_defer_initrd_handoff() {
   [[ -n $root_spec ]] || return 1
   case $root_spec in
     fstab|/dev/mapper/*|/dev/dm-*) return 1 ;;
-    UUID=*) root_uuid=${root_spec#UUID=}; root_dev=$dev_root/disk/by-uuid/$root_uuid ;;
+    UUID=*) root_uuid=${root_spec#UUID=}; deferred_root_uuid=$root_uuid; root_dev=$dev_root/disk/by-uuid/$root_uuid ;;
     PARTUUID=*) root_dev=$dev_root/disk/by-partuuid/${root_spec#PARTUUID=} ;;
     LABEL=*) root_dev=$dev_root/disk/by-label/${root_spec#LABEL=} ;;
     PARTLABEL=*) root_dev=$dev_root/disk/by-partlabel/${root_spec#PARTLABEL=} ;;
@@ -165,7 +179,9 @@ can_defer_initrd_handoff() {
 
   if (( have_esp_prop )) && [[ -n $resolved_uuid ]]; then
     esp_dev=$dev_root/disk/by-partuuid/$resolved_uuid
-    dev_exists "$esp_dev" || udevadm wait --timeout=60 "$esp_dev" 2>/dev/null || true
+    # One 60 s wait per run: a second wait on the same missing ESP would
+    # double the delay before the keyboard is admitted for a disk unlock prompt.
+    dev_exists "$esp_dev" || udevadm wait --timeout=60 "$esp_dev" 2>/dev/null || esp_timed_out=1
     aurora_root=$dev_root/disk/by-partlabel/AURORA_ROOT
     for i in 1 2 3 4 5 6 7 8 9 10 11 12; do
       if dev_exists "$root_dev"; then
@@ -182,6 +198,17 @@ can_defer_initrd_handoff() {
   return 1
 }
 
+# The stage unit mounts the ESP while aurora-initrd-root runs, and that unit's
+# full path may mount it read-write, which the kernel refuses beside a read-only
+# mount. Stage only where the plaintext fast path, which mounts nothing, is
+# expected, or where the unit is not in this initramfs. If the fast path
+# declines after all, aurora-initrd-root stops the stage unit first.
+can_stage_beside_root() {
+  (( have_esp_prop )) && [[ -n $resolved_uuid ]] || return 1
+  [[ -e ${AURORA_IMAGE_LAYOUT:-/etc/aurora/image-layout} ]] || return 0
+  [[ -n $deferred_root_uuid ]] && declined_stamp_matches_uuid "$deferred_root_uuid"
+}
+
 if [[ $mode == input ]]; then
   export AURORA_FIRMWARE_ROOT="$destination/vendorfw"
   export AURORA_ADMIT_BLUETOOTH=0
@@ -190,16 +217,26 @@ if [[ $mode == input ]]; then
 fi
 
 if [[ $mode == initrd ]] && can_defer_initrd_handoff; then
-  echo '<6>Aurora: plaintext root detected; deferring vendor firmware and peripheral admission to real root' >&2
+  if can_stage_beside_root && mkdir -p "$destination" && : > "$stage_flag"; then
+    echo '<6>Aurora: plaintext root detected; deferring peripheral admission to real root and extracting vendor firmware beside the root mount' >&2
+  else
+    echo '<6>Aurora: plaintext root detected; deferring vendor firmware and peripheral admission to real root' >&2
+  fi
   exit 0
 fi
 
 if (( have_esp_prop )); then
   # Admission must run even if the handoff fails: the keyboard driver does
   # not autoload, so admission is what loads it.
+  # On a stop or timeout systemd signals this shell too: let the subshell
+  # release the ESP before leaving.
+  trap 'exit 143' TERM
+  trap 'exit 130' INT
   set +e
   (
     set -e
+    trap 'exit 143' TERM
+    trap 'exit 130' INT
     [[ -n $resolved_uuid ]] || exit 1
     uuid=$resolved_uuid
     device=$dev_root/disk/by-partuuid/$uuid
@@ -209,10 +246,11 @@ if (( have_esp_prop )); then
       rm -rf -- "$stale"
     done
     if [[ ! -s $destination/vendorfw/.vendorfw.manifest ]]; then
-      if [[ $mode == extract ]]; then
-        # Runs before real-root systemd-udev-trigger.service, where udev's
-        # initrd database was cleaned up; resolve via sysfs/blkid instead of
-        # blocking on udevadm wait.
+      if [[ $mode == extract || $mode == stage ]]; then
+        # extract runs before real-root systemd-udev-trigger.service, where
+        # udev's initrd database was cleaned up, and stage once the root's
+        # partition exists, so the ESP's does too, with or without its link.
+        # Resolve via sysfs/blkid instead of blocking on udevadm wait.
         if ! dev_exists "$device"; then
           candidate=$(resolve_partuuid_sysfs "$uuid" || true)
           if [[ -n $candidate ]] && dev_exists "$candidate"; then
@@ -223,13 +261,16 @@ if (( have_esp_prop )); then
             if [[ -n $candidate ]] && dev_exists "$candidate"; then
               device=$candidate
             else
-              echo '<4>Aurora: ESP device not yet present before udev trigger; deferring vendor firmware extraction to aurora-peripherals.service' >&2
+              echo '<4>Aurora: ESP device not yet present; deferring vendor firmware extraction' >&2
               exit 0
             fi
           fi
         fi
       else
-        dev_exists "$device" || udevadm wait --timeout=60 "$device"
+        dev_exists "$device" || {
+          (( ! esp_timed_out )) || exit 1
+          udevadm wait --timeout=60 "$device"
+        }
       fi
       # The real root mounts the ESP read-write, and the kernel refuses a
       # second, read-only mount of it, so a retry there reads it in place.
@@ -237,12 +278,17 @@ if (( have_esp_prop )); then
       mounted=
       copy=$destination/.vendorfw.cpio
       stage=$destination/vendorfw.tmp.$$
-      trap 'rm -rf -- "$stage" "$copy"; if [[ -n $mounted ]]; then umount /run/aurora-esp; fi' EXIT
+      trap 'trap "" TERM INT; rm -rf -- "$stage" "$copy"; if [[ -n $mounted ]]; then umount /run/aurora-esp; fi' EXIT
       if [[ -z $esp ]]; then
         esp=/run/aurora-esp
         mkdir -p "$esp"
-        mount -t vfat -o ro "$device" "$esp"
+        # Set first: a signal can end mount after the ESP is mounted.
         mounted=1
+        mount -t vfat -o ro "$device" "$esp" || {
+          rc=$?
+          (( rc > 128 )) || mounted=
+          exit "$rc"
+        }
       fi
       archive=$esp/vendorfw/firmware.cpio
       if [[ ! -s $archive ]]; then
@@ -272,13 +318,18 @@ if (( have_esp_prop )); then
       mkdir -p "$stage"
       (
         cd "$stage"
-        cpio --quiet --extract --unconditional --no-absolute-filenames < "$archive"
+        # cpio reads 512 bytes at a time by default; the archive is 70-105 MiB.
+        cpio --quiet --extract --unconditional --no-absolute-filenames --io-size=131072 < "$archive"
       )
-      [[ -d $stage/vendorfw ]] || exit 1
+      [[ -d $stage/vendorfw && ! -L $stage/vendorfw ]] || exit 1
       if [[ ! -s $stage/vendorfw/.vendorfw.manifest ]]; then
         printf 'extracted\n' > "$stage/vendorfw/.vendorfw.manifest"
       fi
       rm -rf -- "$destination/vendorfw"
+      # Write search_path before publishing the manifest so a stop right after
+      # mv cannot leave a manifest that skips real-root extraction without the
+      # firmware search path set.
+      printf '%s' "$destination/vendorfw" > "$search_path"
       mv -- "$stage/vendorfw" "$destination/vendorfw"
       rm -rf -- "$stage"
     fi
@@ -287,6 +338,7 @@ if (( have_esp_prop )); then
   )
   status=$?
   set -e
+  trap - TERM INT
   if (( status )) && [[ $mode == runtime ]]; then
     echo 'Aurora: vendor firmware handoff failed; admitting peripherals without it' >&2
   elif (( status )); then
@@ -296,12 +348,16 @@ if (( have_esp_prop )); then
     status=0
   fi
 fi
+# Probing the keyboard and the USB controllers takes up to a second on some
+# Macs. The coldplug and the pivot must not wait for that, so
+# aurora-early-input.service does it in parallel.
+if [[ $mode == extract || $mode == stage ]]; then
+  exit "$status"
+fi
 export AURORA_FIRMWARE_ROOT="$destination/vendorfw"
 export AURORA_ADMIT_BLUETOOTH=0
 export AURORA_ADMIT_INPUT_ONLY=0
-if [[ $mode == extract ]]; then
-  export AURORA_ADMIT_INPUT_ONLY=1
-elif [[ $mode == runtime ]]; then
+if [[ $mode == runtime ]]; then
   export AURORA_ADMIT_BLUETOOTH=1
 fi
 "$admission"

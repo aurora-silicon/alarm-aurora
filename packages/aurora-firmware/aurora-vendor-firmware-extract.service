@@ -1,5 +1,5 @@
 [Unit]
-Description=Extract this Mac's vendor firmware and admit early input before coldplug
+Description=Extract this Mac's vendor firmware before coldplug if the initrd did not
 DefaultDependencies=no
 ConditionPathExists=/sys/firmware/devicetree/base/compatible
 ConditionPathExists=!/run/aurora-firmware/vendorfw/.vendorfw.manifest

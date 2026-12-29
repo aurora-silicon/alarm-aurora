@@ -229,6 +229,29 @@ class InitrdRootFastPathTests(unittest.TestCase):
                 self.assertIn('FULL_PATH', res.stdout, f'{name}: {res.stdout}')
                 self.assertNotIn('FAST_PATH', res.stdout, f'{name}: {res.stdout}')
 
+    def test_full_path_ends_the_vendor_firmware_extraction_first(self):
+        # The full path may mount the ESP read-write, which the kernel refuses
+        # beside the extraction's read-only mount. The fast path mounts nothing.
+        added = extract_added_section(PATCH.read_text(), 'libexec/aurora-initrd-root')
+        body = added[added.index('# END Aurora plaintext root fast path'):]
+        for fast, flag, expected in ((True, True, ['fast']),
+                                     (False, True, ['fast', 'stop aurora-vendor-firmware-stage.service', 'esp']),
+                                     (False, False, ['fast', 'esp'])):
+            with self.subTest(fast=fast, flag=flag), tempfile.TemporaryDirectory() as tmp:
+                if flag:
+                    (Path(tmp) / 'flag').touch()
+                harness = ('set -euo pipefail\n'
+                           f'aurora_plaintext_fast_path() {{ echo fast; return {0 if fast else 1}; }}\n'
+                           # A unit this initramfs lacks must not fail the root.
+                           'systemctl() { echo "$*"; return 5; }\n'
+                           'aurora_root_main() {\n'
+                           + body[body.index('  if aurora_plaintext_fast_path'):] +
+                           '  echo esp\n}\naurora_root_main\n')
+                res = subprocess.run(['bash', '-c', harness], capture_output=True, text=True,
+                                     env=dict(os.environ, AURORA_FIRMWARE_STAGE_FLAG=f'{tmp}/flag'))
+                self.assertEqual(res.returncode, 0, res.stderr)
+                self.assertEqual(res.stdout.splitlines(), expected)
+
     def run_mkinitcpio_stamp(self, root: Path, *, phase: str | None = 'declined',
                              pending: bool = False, ids_changed: bool = False,
                              crypttab: str | None = None, fstype: str = 'btrfs',

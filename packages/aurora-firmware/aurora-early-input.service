@@ -1,0 +1,14 @@
+[Unit]
+Description=Load keyboard and USB input drivers beside the coldplug
+DefaultDependencies=no
+ConditionPathExists=/sys/firmware/devicetree/base/compatible
+# The trackpad and the ASMedia USB controller read vendor firmware once, while
+# probing. Nothing in the boot waits for this unit but aurora-peripherals.service:
+# a passphrase prompt for another disk waits for its answer, not for the keyboard.
+After=aurora-vendor-firmware-extract.service
+Before=aurora-peripherals.service shutdown.target
+Conflicts=shutdown.target
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/libexec/aurora/load-vendor-firmware input

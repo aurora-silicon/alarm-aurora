@@ -1,0 +1,16 @@
+[Unit]
+Description=Extract this Mac's vendor firmware beside the plaintext root mount
+DefaultDependencies=no
+# aurora-vendor-firmware.service leaves this flag when it defers its work.
+ConditionPathExists=/run/aurora-firmware/.initrd-stage
+After=systemd-udevd.service aurora-vendor-firmware.service
+# Not before aurora-initrd-root.service or sysroot.mount: the root is mounted
+# meanwhile. The pivot waits, so the real root's coldplug finds the firmware and
+# its fstab can mount the ESP.
+Before=initrd-cleanup.service
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/libexec/aurora/load-vendor-firmware stage
+# aurora-initrd-root stops this unit if it needs the ESP itself.
+SuccessExitStatus=143 SIGTERM

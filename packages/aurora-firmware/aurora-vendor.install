@@ -1,6 +1,6 @@
 #!/bin/bash
 build() {
-  local binary
+  local binary fb_state=${AURORA_FIRSTBOOT_STATE:-/var/lib/aurora/firstboot}
   add_module aop
   # Wi-Fi and Bluetooth drivers (mt7932-fullmac, mt7932_bt_pcie, cfg80211,
   # bluetooth) are not needed to unlock the root disk and are admitted after
@@ -18,11 +18,13 @@ build() {
   add_file /usr/libexec/aurora/load-vendor-firmware
   add_file /usr/lib/aurora/initrd/aurora-vendor-firmware.service /usr/lib/systemd/system/aurora-vendor-firmware.service
   add_symlink /usr/lib/systemd/system/initrd.target.wants/aurora-vendor-firmware.service ../aurora-vendor-firmware.service
+  add_file /usr/lib/aurora/initrd/aurora-vendor-firmware-stage.service /usr/lib/systemd/system/aurora-vendor-firmware-stage.service
+  add_symlink /usr/lib/systemd/system/initrd.target.wants/aurora-vendor-firmware-stage.service ../aurora-vendor-firmware-stage.service
   add_file /usr/lib/systemd/system/aurora-emergency-input.service
   add_symlink /usr/lib/systemd/system/emergency.target.wants/aurora-emergency-input.service ../aurora-emergency-input.service
   # Mark fresh first-boot images so initrd vendor firmware and peripheral
-  # admission stay enabled on boot 1 before firstboot completes.
-  if [[ -n ${BUILDROOT:-} && -e ${AURORA_FIRSTBOOT_PENDING:-/var/lib/aurora/firstboot/pending} ]]; then
+  # admission stay enabled until firstboot and its ID change have completed.
+  if [[ -n ${BUILDROOT:-} && ( -e $fb_state/pending || -e $fb_state/ids-changed ) ]]; then
     mkdir -p "$BUILDROOT/etc/aurora"
     : > "$BUILDROOT/etc/aurora/initrd-firstboot"
   fi

@@ -19,7 +19,7 @@ hook="$src/packages/aurora-firmware/aurora-vendor.install"
 # Disposable CI container only: Namespace kernels lack Landlock for pacman's alpm sandbox.
 sed -i '/^\[options\]/a DisableSandbox' /etc/pacman.conf
 pacman -Syu --noconfirm --needed mkinitcpio linux cpio > /dev/null
-for binary in bash mount umount mkdir tr cpio grep modprobe udevadm cp mv rm sha256sum; do
+for binary in bash mount umount mkdir tr cpio grep find modprobe udevadm blkid sleep cp mv rm sha256sum; do
   command -v "$binary" > /dev/null || { echo "fixture missing $binary" >&2; exit 2; }
 done
 
@@ -36,6 +36,7 @@ for path in /usr/lib/firmware/regulatory.db \
   /usr/libexec/aurora/peripheral-firmware \
   /usr/libexec/aurora/load-vendor-firmware \
   /usr/lib/aurora/initrd/aurora-vendor-firmware.service \
+  /usr/lib/aurora/initrd/aurora-vendor-firmware-stage.service \
   /usr/lib/systemd/system/aurora-emergency-input.service; do
   install -Dm644 /dev/null "$path"
 done
@@ -100,6 +101,7 @@ if pack absent; then
   has_exact absent "$mod_base/aop$ext" || { echo "FAIL absent: aop missing"; case_fail=1; }
   has_exact absent "$mod_base/dockchannel_hid$ext" || { echo "FAIL absent: dockchannel_hid missing"; case_fail=1; }
   has_exact absent "usr/lib/systemd/system/aurora-vendor-firmware.service" || { echo "FAIL absent: unit missing"; case_fail=1; }
+  has_exact absent "usr/lib/systemd/system/aurora-vendor-firmware-stage.service" || { echo "FAIL absent: stage unit missing"; case_fail=1; }
   if has_any absent "mt7932_fullmac"; then echo "FAIL absent: unexpected mt7932_fullmac"; case_fail=1; fi
   if has_any absent "mt7932_bt_pcie"; then echo "FAIL absent: unexpected mt7932_bt_pcie"; case_fail=1; fi
   if has_any absent "regulatory.db"; then echo "FAIL absent: unexpected regulatory.db"; case_fail=1; fi
