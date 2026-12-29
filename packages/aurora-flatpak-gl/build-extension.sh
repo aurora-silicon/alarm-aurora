@@ -19,8 +19,8 @@ here=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 work=${3:-$PWD/gl-aurora-$branch}
 commit=${AURORA_MESA_COMMIT:?exact Mesa commit is required}
 sha256=${AURORA_MESA_SHA256:?Mesa archive SHA256 is required}
-libva_commit=${AURORA_LIBVA_COMMIT:-50a08c741eb22a7cc155b65d0c06b017fa70e506}
-libva_sha256=${AURORA_LIBVA_SHA256:-e401c3716c5068dfc616ec54580fd1186829e38ab27d851db22df093070d9378}
+libva_commit=${AURORA_LIBVA_COMMIT:-1d581c33788dffe764c3c9f3f56d456311822e77}
+libva_sha256=${AURORA_LIBVA_SHA256:-319a97415eddf21e2de355fb2293f24bbd0d2d7eb4d6810ce8c8c2fbd8310525}
 [[ $branch == 25.08 || $branch == 26.08 ]]
 [[ $commit =~ ^[0-9a-f]{40}$ && $sha256 =~ ^[0-9a-f]{64}$ ]]
 [[ $libva_commit =~ ^[0-9a-f]{40}$ && $libva_sha256 =~ ^[0-9a-f]{64}$ ]]
