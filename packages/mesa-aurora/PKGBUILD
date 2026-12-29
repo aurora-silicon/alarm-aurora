@@ -2,7 +2,7 @@ pkgbase=mesa-aurora
 pkgname=('mesa-aurora' 'vulkan-aurora' 'opencl-rusticl-aurora' 'vulkan-lavapipe-aurora')
 epoch=1
 pkgver=27.0.0_devel.202612232225.6e98bc6c876
-pkgrel=1
+pkgrel=2
 pkgdesc='Aurora Gallium, Vulkan and VA-API drivers for Apple Silicon and PCIe eGPUs'
 arch=('aarch64')
 groups=('aurora-platform-apple-silicon')
@@ -124,7 +124,7 @@ check() {
 
 package_mesa-aurora() {
   pkgdesc='Aurora OpenGL, PCIe eGPU Gallium, and VA-API drivers'
-  depends=('expat' 'glibc' 'gcc-libs' 'libdrm' 'libelf' 'libglvnd' 'libx11' 'libxcb' 'libxext'
+  depends=('expat' 'glibc' 'libgcc' 'libstdc++' 'libdrm' 'libelf' 'libglvnd' 'libx11' 'libxcb' 'libxext'
            'libxshmfence' 'libxxf86vm' 'lm_sensors' 'wayland' 'zlib' 'zstd')
   provides=("mesa=$epoch:$pkgver" 'mesa-libgl' 'opengl-driver' 'libgbm.so' 'libva-mesa-driver'
             "vulkan-mesa-implicit-layers=$epoch:$pkgver" "vulkan-mesa-device-select=$epoch:$pkgver")
@@ -138,7 +138,7 @@ package_mesa-aurora() {
 }
 package_vulkan-aurora() {
   pkgdesc='Aurora Borealis and PCIe eGPU (RADV, ANV, Hasvk, NVK) Vulkan drivers'
-  depends=('expat' 'glibc' 'gcc-libs' 'libdrm' 'libdisplay-info' 'libx11' 'libxcb'
+  depends=('expat' 'glibc' 'libgcc' 'libstdc++' 'libdrm' 'libdisplay-info' 'libx11' 'libxcb'
            'libxshmfence' 'systemd-libs' 'vulkan-icd-loader' 'wayland'
            'xcb-util-keysyms' 'zlib' 'zstd')
   provides=("vulkan-asahi=$epoch:$pkgver" "vulkan-asahi-aurora=$epoch:$pkgver"
@@ -164,7 +164,7 @@ package_vulkan-aurora() {
 package_opencl-rusticl-aurora() {
   pkgdesc='Aurora Mesa Rusticl OpenCL driver'
   depends=("mesa-aurora=$epoch:$pkgver-$pkgrel" 'ocl-icd' 'libclc' 'llvm-libs'
-           'clang' 'spirv-tools' 'spirv-llvm-translator' 'gcc-libs' 'libdrm'
+           'clang' 'spirv-tools' 'spirv-llvm-translator' 'libgcc' 'libstdc++' 'libdrm'
            'libglvnd' 'libx11' 'libxcb' 'libxshmfence' 'wayland' 'zlib' 'zstd')
   provides=("opencl-rusticl=$epoch:$pkgver" "opencl-mesa=$epoch:$pkgver" "opencl-rusticl-mesa=$epoch:$pkgver" 'opencl-driver')
   conflicts=('opencl-rusticl' 'opencl-mesa' 'opencl-rusticl-mesa' 'opencl-clover-mesa')
@@ -181,7 +181,7 @@ package_opencl-rusticl-aurora() {
 # Software Vulkan retains LLVM separately from native GL/Honeykrisp.
 package_vulkan-lavapipe-aurora() {
   pkgdesc='Aurora Mesa lavapipe software Vulkan driver'
-  depends=('expat' 'glibc' 'gcc-libs' 'llvm-libs' 'spirv-tools' 'libdisplay-info'
+  depends=('expat' 'glibc' 'libgcc' 'libstdc++' 'llvm-libs' 'spirv-tools' 'libdisplay-info'
            'libdrm' 'libx11' 'libxcb' 'libxshmfence' 'systemd-libs' 'wayland'
            'xcb-util-keysyms' 'zlib' 'zstd' 'vulkan-icd-loader' 'vulkan-mesa-implicit-layers')
   provides=("vulkan-swrast=$epoch:$pkgver" 'vulkan-driver' 'libvulkan_lvp.so')

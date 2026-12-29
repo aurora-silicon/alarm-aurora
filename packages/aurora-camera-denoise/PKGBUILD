@@ -1,7 +1,7 @@
 pkgbase=aurora-camera-denoise
 pkgname=(aurora-camera-denoise aurora-camera-denoise-framing)
 pkgver=0.1.0
-pkgrel=18
+pkgrel=19
 pkgdesc='PipeWire filter that denoises the built-in camera on Apple silicon laptops, like macOS'
 arch=('aarch64')
 url='https://github.com/aurora-silicon/camera-denoise'
@@ -54,7 +54,7 @@ package_aurora-camera-denoise-framing() {
   # In the platform group so default installs frame like macOS; the plugin
   # only runs on Macs whose boards.conf supports framing, while an app asks.
   groups=('aurora-platform-apple-silicon')
-  depends=("aurora-camera-denoise=$pkgver-$pkgrel" 'gcc-libs' 'opencv')
+  depends=("aurora-camera-denoise=$pkgver-$pkgrel" 'libgcc' 'libstdc++' 'opencv')
   local src="camera-denoise-$_commit"
   install -Dm755 build/libaurora-camera-framing.so "$pkgdir/usr/lib/aurora-camera-denoise/libaurora-camera-framing.so"
   install -Dm644 "$src/data/framing/face_detection_yunet_2023mar.onnx" \

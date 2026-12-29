@@ -3,7 +3,7 @@
 pkgbase=fex-emu
 pkgname=(fex-emu fex-emu-steam)
 pkgver=2610.r202612240314.aa9bc3c5009
-pkgrel=1
+pkgrel=2
 pkgdesc='Fast usermode x86 and x86-64 emulator for ARM64 (Aurora build)'
 arch=('aarch64')
 url='https://github.com/aurora-silicon/fex'
@@ -50,7 +50,7 @@ sha256sums=("$_sha256"
             'aa68d77ef88475db710bf647017f5ccb13ceec6f55f3defa37e995b043eb990b'
             'e0099a9035521b29523915fae2e5f1b38229df896191e4a046f7b0d55a45c7d2'
             '34e71c085636fbc1726482996d92719d0a16e6a6097970ecf2990a27b3821162'
-            'fb5233cb08432041f999ca8ffa825aef953f848cb1f5bdc7448b2c17d3b20471'
+            'f56be6d9e04e8e64cbcaa8668fd5bed95b14ce3bf977201187c0bfa57a103177'
             '95d9d6dd1c9540ee57c489151854cf76cfe69342fd46a2424c1caf89c1a78846'
             'a7e4ef3a29aef94678eaf243f7182d0c894ad3c8a67b750fea70c310ecfbc54f'
             '3da12bc8f79013a8df8fc11cd1bd41cd3288a7962940ee2477ed74b3fdcfad29'
@@ -256,7 +256,7 @@ package_fex-emu() {
   # mounts with erofsfuse. pacman installs no optional dependencies, so both
   # are required for FEXBash to work after `pacman -S fex-emu`.
   # aurora-fex-rootfs mounts and checks the provider's bind (util-linux).
-  depends=('glibc' 'gcc-libs' 'fmt' 'xxhash' 'squashfuse' 'squashfs-tools' 'erofs-utils'
+  depends=('glibc' 'libgcc' 'libstdc++' 'fmt' 'xxhash' 'squashfuse' 'squashfs-tools' 'erofs-utils'
            'erofsfuse' 'fex-emu-rootfs-arch' 'util-linux')
   install=fex-emu.install
   backup=('usr/share/fex-emu/Config.json')
@@ -309,7 +309,7 @@ package_fex-emu() {
 
 package_fex-emu-steam() {
   pkgdesc='FEX as a Steam compatibility tool, "FEX (Aurora)" (Aurora build)'
-  depends=('glibc' 'gcc-libs')
+  depends=('glibc' 'libgcc' 'libstdc++')
   local tool="$pkgdir/usr/share/steam/compatibilitytools.d/fex-aurora"
   DESTDIR="$tool" cmake --install steam-build
   # Real files inside the compat tool (not symlinks outside $tool) so

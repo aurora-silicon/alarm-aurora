@@ -125,12 +125,12 @@ tree at the same path, so x86_64 Flatpak apps, and the ldconfig step Flatpak
 runs before them, start under FEX in their sandbox too.
 
 The bundle snapshots `glibc` (`ld-linux-aarch64.so.1`, `libc`, `libm`),
-`gcc-libs` (`libstdc++`, `libgcc_s`), `fmt` (`libfmt`), `xxhash`
+`libgcc` (`libgcc_s`), `libstdc++`, `fmt` (`libfmt`), `xxhash`
 (`libxxhash`), and the other shared libraries FEX links from the build root
 into `/usr/lib/x86_64-linux-gnu/GL/aurora/fex`. Every host x86 program and
 x86_64 Flatpak app runs on that snapshot until `fex-emu` is rebuilt, including
-after a security update to `glibc`, `gcc-libs`, `fmt`, or `xxhash`; rebuild
-`fex-emu` when those packages move.
+after a security update to `glibc`, `libgcc`, `libstdc++`, `fmt`, or `xxhash`;
+rebuild `fex-emu` when those packages move.
 
 Inside a Flatpak sandbox (`/.flatpak-info` present), FEX parses `[Instance]`
 `instance-id` and isolates both the default per-UID FEXServer socket

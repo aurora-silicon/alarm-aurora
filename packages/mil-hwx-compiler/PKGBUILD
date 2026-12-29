@@ -1,13 +1,13 @@
 pkgname=mil-hwx-compiler
 pkgver=0.3.6
-pkgrel=1
+pkgrel=2
 pkgdesc='Open MIL to ANE HWX and ANEC compiler'
 arch=('aarch64')
 url='https://github.com/joshuaswarren/mil-hwx-compiler'
 license=('MIT' 'LGPL-2.1-or-later')
 _commit=736d15505c88232af8bbc165017e72ad9df75f41
 # GNUstep Base enables curl and GMP when building in the signed ALARM root.
-depends=('glibc' 'gcc-libs' 'libffi' 'libxml2' 'icu' 'zlib' 'zstd' 'curl' 'gmp')
+depends=('glibc' 'libatomic' 'libgcc' 'libstdc++' 'libffi' 'libxml2' 'icu' 'zlib' 'zstd' 'curl' 'gmp')
 makedepends=('clang' 'lld' 'cmake' 'ninja' 'make' 'pkgconf' 'robin-map' 'openssl' 'python' 'patchelf' 'which')
 checkdepends=('git')
 source=("$pkgname-$_commit.tar.gz::https://codeload.github.com/joshuaswarren/mil-hwx-compiler/tar.gz/$_commit"

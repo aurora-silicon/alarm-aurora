@@ -1,7 +1,7 @@
 pkgbase=aurora-bless
 pkgname=('aurora-bless' 'aurora-nvram' 'aurora-btsync' 'aurora-panel-nits' 'aurora-wifisync')
 pkgver=0.4.4.aurora7
-pkgrel=10
+pkgrel=11
 pkgdesc='Aurora Apple Silicon startup-volume selector with Neo NVRAM support'
 arch=('aarch64')
 groups=('aurora-platform-apple-silicon')
@@ -31,7 +31,7 @@ package_aurora-bless() {
 }
 package_aurora-nvram() {
   pkgdesc='Read and write Apple Silicon NVRAM variables (replaces asahi-nvram)'
-  depends=('gcc-libs' 'glibc')
+  depends=('libgcc' 'glibc')
   provides=("asahi-nvram=$pkgver")
   conflicts=('asahi-nvram')
   replaces=('asahi-nvram')
@@ -43,7 +43,7 @@ package_aurora-nvram() {
 }
 package_aurora-btsync() {
   pkgdesc='Use the Bluetooth pairings made in macOS on Linux (replaces asahi-btsync)'
-  depends=('bluez' 'dbus' 'systemd' 'gcc-libs' 'glibc')
+  depends=('bluez' 'dbus' 'systemd' 'libgcc' 'glibc')
   provides=("asahi-btsync=$pkgver")
   conflicts=('asahi-btsync')
   replaces=('asahi-btsync')
@@ -61,7 +61,7 @@ package_aurora-btsync() {
 }
 package_aurora-wifisync() {
   pkgdesc='Join the Wi-Fi networks saved in macOS on Linux (NetworkManager)'
-  depends=('dbus' 'systemd' 'gcc-libs' 'glibc')
+  depends=('dbus' 'systemd' 'libgcc' 'glibc')
   optdepends=('networkmanager: the profiles are NetworkManager keyfiles')
   install -Dm755 "$(_bin aurora-wifisync)" "$pkgdir/usr/bin/aurora-wifisync"
   install -Dm644 aurora-bless/aurora-wifisync/etc/systemd/system/aurora-wifisync.service "$pkgdir/usr/lib/systemd/system/aurora-wifisync.service"
