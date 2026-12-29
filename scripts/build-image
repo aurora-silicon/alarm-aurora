@@ -256,8 +256,8 @@ case $profile in
   # Plasma Login Manager, as on Fedora 44: its greeter runs on KWin Wayland,
   # so it is drawn at the display's scale. Arch's SDDM greeter runs on Xorg at
   # 96 DPI and came up at 1x on HiDPI panels.
-  arch-kde) chroot "$mountroot" systemctl enable plasmalogin.service plasma-setup.service cups.socket; chroot "$mountroot" systemctl set-default graphical.target;;
-  arch-gnome) chroot "$mountroot" systemctl enable gdm cups.socket; chroot "$mountroot" systemctl set-default graphical.target;;
+  arch-kde) chroot "$mountroot" systemctl enable plasmalogin.service plasma-setup.service; chroot "$mountroot" systemctl enable cups.socket; chroot "$mountroot" systemctl set-default graphical.target;;
+  arch-gnome) chroot "$mountroot" systemctl enable gdm; chroot "$mountroot" systemctl enable cups.socket; chroot "$mountroot" systemctl set-default graphical.target;;
   *) chroot "$mountroot" systemctl set-default multi-user.target;;
 esac
 if [[ $profile == arch-kde ]]; then
