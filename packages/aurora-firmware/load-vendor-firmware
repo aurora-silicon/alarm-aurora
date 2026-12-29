@@ -322,6 +322,7 @@ if (( have_esp_prop )); then
         cpio --quiet --extract --unconditional --no-absolute-filenames --io-size=131072 < "$archive"
       )
       [[ -d $stage/vendorfw && ! -L $stage/vendorfw ]] || exit 1
+      [[ ! -L $stage/vendorfw/.vendorfw.manifest ]] || exit 1
       if [[ ! -s $stage/vendorfw/.vendorfw.manifest ]]; then
         printf 'extracted\n' > "$stage/vendorfw/.vendorfw.manifest"
       fi

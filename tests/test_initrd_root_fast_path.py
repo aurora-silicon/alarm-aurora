@@ -48,12 +48,19 @@ class InitrdRootFastPathTests(unittest.TestCase):
                       is_luks: bool = False, root_target: str | None = None,
                       root_disk: str = 'nvme0n1', esp_prop_val: str | None = ESP_PARTUUID,
                       esp_present: bool = True, esp_disk: str = 'nvme0n1',
-                      esp_uuid: str = ESP_UUID, shared_ids_fail: bool = False):
+                      esp_uuid: str = ESP_UUID, shared_ids_fail: bool = False,
+                      shared_ids_return_fail: bool = False):
         added = extract_added_section(PATCH.read_text(), 'libexec/aurora-initrd-root')
-        # Keep only the aurora_plaintext_fast_path function definition.
+        # Keep the aurora_plaintext_fast_path function definition and the
+        # aurora_root_main() fast-path `if ...; then ... fi` block so
+        # aurora_refuse_shared_ids runs in the exact errexit context as boot.
         fn_start = added.index('aurora_plaintext_fast_path() {')
         fn_end = added.index('# END Aurora plaintext root fast path')
         fn_body = added[fn_start:fn_end]
+        main_section = added[fn_end:]
+        if_start = main_section.index('  if aurora_plaintext_fast_path; then')
+        if_end = main_section.index('\n  fi\n', if_start) + len('\n  fi\n')
+        fast_branch = main_section[if_start:if_end].replace('    return 0\n', '    echo FAST_PATH\n    exit 0\n')
 
         dev = root / 'dev'
         (dev / 'disk/by-uuid').mkdir(parents=True, exist_ok=True)
@@ -104,10 +111,16 @@ class InitrdRootFastPathTests(unittest.TestCase):
             (tools / name).write_text(f'#!/bin/bash\n{body}\n')
             (tools / name).chmod(0o755)
 
+        if shared_ids_return_fail:
+            shared_ids_action = '  echo "SHARED_IDS_REFUSED" >&2; return 1\n'
+        elif shared_ids_fail:
+            shared_ids_action = '  echo "SHARED_IDS_REFUSED" >&2; exit 1\n'
+        else:
+            shared_ids_action = '  return 0\n'
         shared_ids_fn = (
             'aurora_refuse_shared_ids() {\n'
             '  echo "refuse_shared_ids:$1:${2:-}" >> "$TEST_CALLS"\n'
-            + ('  echo "SHARED_IDS_REFUSED" >&2; exit 1\n' if shared_ids_fail else '  return 0\n') +
+            + shared_ids_action +
             '}\n'
         )
         harness = (
@@ -117,12 +130,9 @@ class InitrdRootFastPathTests(unittest.TestCase):
             'omarchy_mac_encrypt_say() { printf "aurora-root: %s\\n" "$*"; }\n'
             f'omarchy_mac_encrypt_fstype() {{ {"printf crypto_LUKS\\\\n" if is_luks else f"printf {fstype}\\\\n"}; }}\n'
             f'omarchy_mac_encrypt_partuuid() {{ printf "%s\\n" "{live_partuuid}"; }}\n'
-            + shared_ids_fn + fn_body +
-            '\nif aurora_plaintext_fast_path; then\n'
-            '  echo FAST_PATH\n'
-            'else\n'
-            '  echo FULL_PATH\n'
-            'fi\n'
+            + shared_ids_fn + fn_body + '\n'
+            + fast_branch +
+            'echo FULL_PATH\n'
         )
         env = dict(
             os.environ,
@@ -175,6 +185,21 @@ class InitrdRootFastPathTests(unittest.TestCase):
                 f'root=UUID={ROOT_UUID} rw',
                 stamp_text=stamp,
                 shared_ids_fail=True,
+            )
+            self.assertNotEqual(res.returncode, 0)
+            self.assertIn('SHARED_IDS_REFUSED', res.stderr)
+            self.assertNotIn('FAST_PATH', res.stdout)
+            self.assertNotIn('FULL_PATH', res.stdout)
+            self.assertEqual(calls, [f'refuse_shared_ids:nvme0n1:{ESP_UUID}'])
+
+        # Non-exit return 1 must also fail closed (set -e is active in the `then`
+        # body, not suppressed by `if aurora_plaintext_fast_path`).
+        with tempfile.TemporaryDirectory() as tmp:
+            res, calls = self.run_fast_path(
+                Path(tmp),
+                f'root=UUID={ROOT_UUID} rw',
+                stamp_text=stamp,
+                shared_ids_return_fail=True,
             )
             self.assertNotEqual(res.returncode, 0)
             self.assertIn('SHARED_IDS_REFUSED', res.stderr)
@@ -241,6 +266,12 @@ class InitrdRootFastPathTests(unittest.TestCase):
                 if flag:
                     (Path(tmp) / 'flag').touch()
                 harness = ('set -euo pipefail\n'
+                           f'AURORA_ROOT_UUID="{ROOT_UUID}"\n'
+                           'AURORA_FAST_ROOT_DISK=nvme0n1\n'
+                           f'AURORA_FAST_ESP_UUID="{ESP_UUID}"\n'
+                           f'AURORA_FAST_STAMP_PARTUUID="{ROOT_PARTUUID}"\n'
+                           'aurora_refuse_shared_ids() { return 0; }\n'
+                           'omarchy_mac_encrypt_say() { :; }\n'
                            f'aurora_plaintext_fast_path() {{ echo fast; return {0 if fast else 1}; }}\n'
                            # A unit this initramfs lacks must not fail the root.
                            'systemctl() { echo "$*"; return 5; }\n'

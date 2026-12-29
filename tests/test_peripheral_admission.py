@@ -1117,6 +1117,22 @@ class PeripheralAdmissionTests(unittest.TestCase):
             self.assertFalse((root / 'search-path').exists())
             self.assertEqual(calls, [])
 
+        # 3. A dangling symlink at vendorfw/.vendorfw.manifest inside an archive
+        #    is refused without creating or overwriting the symlink target.
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            escape_target = root / 'escaped-manifest-target'
+            cpio_body = (
+                'mkdir -p vendorfw\n'
+                f'ln -s "{escape_target}" vendorfw/.vendorfw.manifest\n'
+            )
+            res, calls = self.initrd_defer_run(root, 'root=UUID=x', mode='extract', cpio_body=cpio_body)
+            self.assertEqual(res.returncode, 0, res.stderr)
+            self.assertIn(b'vendor firmware handoff failed', res.stderr)
+            self.assertFalse(escape_target.exists(), 'symlink target must never be written')
+            self.assertFalse((root / 'destination/vendorfw').exists())
+            self.assertFalse((root / 'search-path').exists())
+
 
 if __name__ == '__main__':
     unittest.main()

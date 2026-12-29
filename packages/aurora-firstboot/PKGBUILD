@@ -11,7 +11,7 @@ _commit=94ff350e9f6370fc8ecc8263f1b17cd84c3f77af
 source=("$pkgbase-$_commit.tar.gz::https://codeload.github.com/aurora-silicon/aurora-platform/tar.gz/$_commit"
         '0001-aurora-initrd-root-fast-path-plaintext.patch')
 sha256sums=('13a9bf807c215b35675a1444269b73904896a67f7dfde0a5daf87b2100badc53'
-            '1b17091d139092bbc765615aca1e512523756c7259c95282d7ed1b1aab60eef9')
+            'f82777176e29dc7039b03b18b7c479159f95b1cb753ed60541d05aa4ab809be1')
 prepare() {
   patch -d "aurora-platform-$_commit" -Np1 < "$srcdir/0001-aurora-initrd-root-fast-path-plaintext.patch"
 }

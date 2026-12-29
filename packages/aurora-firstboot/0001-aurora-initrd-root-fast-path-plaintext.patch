@@ -29,7 +29,7 @@ Signed-off-by: Erik Bourget <erik@ebourget.net>
 diff -ruN a/libexec/aurora-initrd-root b/libexec/aurora-initrd-root
 --- a/libexec/aurora-initrd-root
 +++ b/libexec/aurora-initrd-root
-@@ -990,7 +990,118 @@
+@@ -990,7 +990,120 @@
  }
  # END Aurora per-install IDs
  
@@ -127,15 +127,17 @@ diff -ruN a/libexec/aurora-initrd-root b/libexec/aurora-initrd-root
 +    [[ $esp_uuid =~ ^[A-Fa-f0-9]{4}-[A-Fa-f0-9]{4}$ ]] || return 1
 +  fi
 +
-+  aurora_refuse_shared_ids "$root_disk" "$esp_uuid"
-+
-+  omarchy_mac_encrypt_say "finalized plaintext root $AURORA_ROOT_UUID ($stamp_partuuid); skipping ESP and Boot inspection"
++  AURORA_FAST_ROOT_DISK=$root_disk
++  AURORA_FAST_ESP_UUID=$esp_uuid
++  AURORA_FAST_STAMP_PARTUUID=$stamp_partuuid
 +  return 0
 +}
 +# END Aurora plaintext root fast path
 +
  aurora_root_main() {
 +  if aurora_plaintext_fast_path; then
++    aurora_refuse_shared_ids "$AURORA_FAST_ROOT_DISK" "$AURORA_FAST_ESP_UUID"
++    omarchy_mac_encrypt_say "finalized plaintext root $AURORA_ROOT_UUID ($AURORA_FAST_STAMP_PARTUUID); skipping ESP and Boot inspection"
 +    return 0
 +  fi
 +  # aurora-firmware may be extracting from a read-only mount of the ESP, which
