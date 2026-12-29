@@ -6,7 +6,7 @@ arch=('any')
 groups=('aurora-platform-apple-silicon')
 url='https://github.com/aurora-silicon/speakerguardd/tree/v2/packaging/upgrade'
 license=('MIT')
-_commit=32d9a1aabbd14c1783d538d5717bd8836b742e5e
+_commit=aada1a356c8713039c4bc4c3754197a8c4ef53c5
 makedepends=('git' 'make' 'python' 'python-cryptography')
 depends=('python' 'python-cryptography' 'util-linux' 'alsa-utils' 'systemd')
 # The switch needs speakerguardd v2, the only speaker stack; aurora-audio
