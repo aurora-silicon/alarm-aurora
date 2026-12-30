@@ -1,5 +1,21 @@
 # AVD firmware changelog
 
+## 2026-12-31: f51f487e
+
+Update the pinned MIT-licensed firmware to
+`f51f487e97bf4af47eb609c5ef9a379b6104664b`:
+
+- avd-fw#14: after a decode error the open queue completes the damaged frame
+  first and gives it status 3, so a driver that knows this status (linux#9194)
+  can tell it from the other frames in flight. An older driver resets the
+  queue as it does for status 2.
+- avd-fw#15: a picture that was finished before the decode error is completed
+  as good instead of being failed with the others.
+
+All eight images change; their sizes do not. Keep upstream Meson defaults and
+the clang 22 toolchain requirements. Source archive SHA-256:
+`62e64480b6e9174018f5804e536d258787b944a6b692ce781a9bb90947701dd4`.
+
 ## 2026-11-21: ea8ae7c8
 
 Update the pinned MIT-licensed firmware to
