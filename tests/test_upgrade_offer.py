@@ -102,25 +102,25 @@ class UpgradeOfferTests(unittest.TestCase):
                 self.assertIn(expect_ver, out)
                 self.assertNotIn("unknown", out)
 
-    def test_stub_upgrade_offer_prints_version_beta_both_paths(self):
-        dt = {"aurora,os-fw-version": "26.6.2", "aurora,system-fw-version": "27.2"}
-        for forced in (False, True):
-            out = self._run(dt, forced=forced)
-            self.assertIn("sudo aurora-stub upgrade-stub --version beta", out)
-            self.assertIn("keeps your configured channel unchanged", out)
-            self.assertIn("Stage 2 may arm independently", out)
+    def test_stub_upgrade_fallback_stays_silent_without_qualification_check(self):
+        for dt in [
+            {"aurora,os-fw-version": "26.6.2", "aurora,system-fw-version": "27.2"},
+            {"aurora,os-fw-version": "26.6.2", "aurora,system-fw-version": "26.6.2"},
+            {"asahi,os-fw-version": "13.5", "asahi,system-fw-version": "27.2"},
+        ]:
+            for forced in (False, True):
+                out = self._run(dt, forced=forced)
+                self.assertEqual(out, "")
 
-    def test_sysfw_floor_and_timed_deferral(self):
+    def test_timed_deferral_silences_and_expires(self):
         now = int(time.time())
-        dt = {"aurora,os-fw-version": "26.6.2", "aurora,system-fw-version": "26.6.2"}
+        dt = {"aurora,os-fw-version": "27.2", "aurora,aura-stage1-version": "1.0.0b21.2"}
         for forced in (False, True):
-            out = self._run(dt, forced=forced)
-            self.assertIn("Update macOS first", out)
-            self.assertIn("sudo aurora-stub upgrade-stub --version beta", out)
-            self.assertIn("keeps your configured channel unchanged", out)
-            self.assertIn("Stage 2 may arm independently", out)
             self.assertEqual(self._run(dt, forced=forced, sys_defer=str(now + 3600)), "")
-            self.assertIn("Update macOS first", self._run(dt, forced=forced, sys_defer=str(now - 60)))
+            self.assertIn(
+                "sudo aurora-stub upgrade-aura --version beta",
+                self._run(dt, forced=forced, sys_defer=str(now - 60)),
+            )
 
 
 if __name__ == "__main__":
