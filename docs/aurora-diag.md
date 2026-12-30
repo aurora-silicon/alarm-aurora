@@ -11,16 +11,18 @@ UUIDs, and writes its files mode 0600. `aurora-panic-log`
 prints the last panic iBoot kept for the next OS and any kdump crash
 dumps. Source: https://github.com/aurora-silicon/aurora-diag (MIT).
 
-The package is opt-in. It is in no package group, no other package
-depends on it and no image installs it. Install it with
-`sudo pacman -S aurora-diag`. It needs only python; the dashboard uses
-python-textual and some sections read vulkaninfo, eglinfo/glxinfo,
-wayland-info, amixer, iw, smartctl, bluetoothctl and gdbus when present.
-These are optional dependencies.
+The package is installed by default through `aurora-system-fixes`, so
+every Arch Linux ARM and Omarchy Aurora image and upgraded system has
+`aurora-help` (one command to write a redacted support report to attach
+to a question or bug report) and `aurora-diag`. It needs only `python`;
+the dashboard uses `python-textual` and some sections read `vulkaninfo`,
+`eglinfo`/`glxinfo`, `wayland-info`, `amixer`, `iw`, `smartctl`,
+`bluetoothctl` and `gdbus` when present. These remain optional
+dependencies.
 
-Fedora (`dnf install aurora-diag`) and NixOS (`aurora.diag.enable = true`
-or `pkgs.aurora-diag`) also package this tool and run the same
-`make check` suite during the build.
+Fedora (`aurora-platform-core`), Debian/Ubuntu (`aurora-system-fixes`)
+and NixOS (`aurora.diag.enable`, default `true`) also install this tool
+by default and run the same `make check` suite during the build.
 
 ## Updating the pin
 

@@ -396,11 +396,11 @@
   },
   "aurora-diag": {
     "repository": "https://github.com/aurora-silicon/aurora-diag",
-    "commit": "7b8c1ab2b3f2a337eab2bf89577add12a42b8c2d",
+    "commit": "379f1c9d986d6a56db725398a626713f73328409",
     "version": "0.6.0",
-    "source_url": "https://codeload.github.com/aurora-silicon/aurora-diag/tar.gz/7b8c1ab2b3f2a337eab2bf89577add12a42b8c2d",
-    "archive_root": "aurora-diag-7b8c1ab2b3f2a337eab2bf89577add12a42b8c2d",
-    "sha256": "a2f6b7e91e0cf503f9f96af9d4a955634441ab186c97f7c5860bd03531699e3b"
+    "source_url": "https://codeload.github.com/aurora-silicon/aurora-diag/tar.gz/379f1c9d986d6a56db725398a626713f73328409",
+    "archive_root": "aurora-diag-379f1c9d986d6a56db725398a626713f73328409",
+    "sha256": "69a03f11e00802d2e6cb6d35ce346a9ad3514311adca20f3efa3020d0a92ccc8"
   },
   "aurora-wifi-firmware": {
     "repository": "https://github.com/aurora-silicon/aurora-installer",

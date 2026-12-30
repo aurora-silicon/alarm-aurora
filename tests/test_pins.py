@@ -158,7 +158,7 @@ class PinTests(unittest.TestCase):
         self.assertIn('/usr/lib/systemd/system-preset/90-aurora-speaker-upgrade.preset', upgrade)
         self.assertIn('systemctl --preset-mode=enable-only preset aurora-speaker-upgrade.service',
                       (up / 'aurora-speaker-upgrade.install').read_text())
-    def test_diagnostics_are_opt_in_and_follow_their_pin(self):
+    def test_diagnostics_are_installed_by_default_and_follow_their_pin(self):
         pin = json.loads((ROOT / 'sources.json').read_text())['aurora-diag']
         text = (ROOT / 'packages/aurora-diag/PKGBUILD').read_text()
         self.assertRegex(text, rf"(?m)^_commit={pin['commit']}$")
@@ -167,14 +167,8 @@ class PinTests(unittest.TestCase):
         self.assertEqual(pin['archive_root'], 'aurora-diag-' + pin['commit'])
         self.assertIn('make -C "aurora-diag-$_commit" check', text)
         self.assertRegex(text, r"(?m)^depends=\('python'\)$")
-        # Opt-in: in no package group, pulled by no package, not in any image.
-        self.assertNotRegex(text, r'(?m)^groups=')
-        for pkg in (ROOT / 'packages').glob('*/PKGBUILD'):
-            if pkg.parent.name == 'aurora-diag':
-                continue
-            for m in re.finditer(r"(?ms)^\s*depends=\((.*?)\)", pkg.read_text()):
-                self.assertNotRegex(m.group(1), r"'aurora-diag[<>=']", pkg)
-        self.assertNotIn('aurora-diag', (ROOT / 'scripts/build-image').read_text())
+        fixes = (ROOT / 'packages/aurora-system-fixes/PKGBUILD').read_text()
+        self.assertRegex(fixes, r"depends\+=\(.*'aurora-diag'")
     def test_aurora_sep_ships_the_touch_id_reset(self):
         sep = ROOT / 'packages/aurora-sep'
         self.assertIn("'aurora-xart')", (sep / 'PKGBUILD').read_text())
