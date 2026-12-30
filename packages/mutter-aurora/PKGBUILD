@@ -16,11 +16,12 @@
 # replugging an eGPU does not leave stale devices or leak driver references,
 # and deferred cursor updates arriving during an in-flight page flip are
 # rescheduled when the flip completes instead of being dropped.
+# Exact fifths such as 160% on 2560x1664 leave automatic scale selection unchanged.
 # The same patches are in fedora-aurora's mutter package.
 pkgname=mutter-aurora
 _tag=51.2
 pkgver=51.2.aurora1
-pkgrel=3
+pkgrel=4
 pkgdesc="Window manager and compositor for GNOME, defaulting VRR-capable displays to variable refresh rate"
 url="https://gitlab.gnome.org/GNOME/mutter"
 arch=(aarch64)
@@ -113,7 +114,24 @@ source=(
   0011-backends-native-remove-unplugged-secondary-GPUs-and-release-their-fds.patch
   0012-kms-impl-device-Reschedule-deferred-cursor-updates-after-page-flip.patch
   0013-onscreen-native-Keep-VRR-on-and-hold-external-desktops-at-the-highest-rate.patch
+  0014-backends-monitor-Offer-perfect-fractional-scales-up-to-denominator-5.patch
 )
+sha256sums=('c26bb18fcb3124fd57e798dc4f81caed50a450f9b5a5e20a4b57f8b63d81854c'
+            'ba56c003c1c16f1f8e411f6d5213878bcf059d4d39ece100fc414228a1bf22d5'
+            'e4abd1191258d70025efb79023f07abbe4841096ccce93ba4e71f3763fc60c54'
+            '55b600c99a62e881fd72d01d1b88d32b7e5a61b2f2864f99e4cb3098bafa0ef5'
+            'e6ae8c58a4679bfe1b595385f279b6ed0b2edb1b38bb2ea5ba8d602236c48792'
+            '1a9c4d58b257ffa35a86f12ff27cc1cc158e9677f63ea4686025235e9d97f554'
+            '9c13f2f1a86b4f4f6164a30ab16558d322fb43720fd77ad27eb2c1af7028263f'
+            '8518f795452d3f1bdb255f6f92bb9b62ee39c277aa3cc252447df4fdac778ca7'
+            '8f47b9a9db35c52acf6c5274d14e05ce797e7f93b85c9fe6cafb881e01164247'
+            '7fa42be93c11860121ec9c7b6e6f0d8325d06247c34c71ac2e9c1a3797dbbb0f'
+            'bd785a993da7e78e20aeb450c0ae6b437310dbce02fc939c7fdcc87ad93c45b7'
+            '9ac17191e3f1581625eebae5c3a1578eb3f86b98f70dd8da2517a69684cfb3e0'
+            'f090d708484a44e39fd37e553d63f975e22892ca6870e494b1d26af3be20bc44'
+            '89d0e96370196c03e6e30e8f2fbc4e3534f614b6f1f30b7e9f996907202cb475'
+            '521ac76c8b8003912835d653bf1a2ddfd6903c06fed8ce063dd2f08f90f56531'
+            '6d045187436fdf077364918b4efe863b6c1b4d56b525ce683c2b32b621e28602')
 b2sums=('b5d7a1cab2f2b244dd0e5383893dfb0a86652cccf3a3ec004d36636e4bdd9251dc30606ad3cc783c0052850c0d9e7467b537e3b7464de7ebf2d11331e6fd0b53'
         'f989bc2ceb52aad3c6a23c439df3bbc672bc11d561a247d19971d30cc85ed5d42295de40f8e55b13404ed32aa44f12307c9f5b470f2e288d1c9c8329255c43bf'
         '8ef9cf4680614e5e0ed092922fe4183aebfa9ead810313f8ece40f70d95af1b579b31a9d790394fcc0609250ba91ad006c01203d1d348bcb99e413b5f4ae8a37'
@@ -128,7 +146,8 @@ b2sums=('b5d7a1cab2f2b244dd0e5383893dfb0a86652cccf3a3ec004d36636e4bdd9251dc30606
         'b1342bb1f98bb15aef94b9c42ef9c2e2a15a90b4c36fd8cfbc80253155b81eeb5f3829c89213674ba1b6fe4fc541b5c2ebcce4b498dedd843b5019afe40ef91c'
         '2fc4d4666933eb56649a7f6fb19ae72b6c41756a7eeb27a877abeaa343a646c69b6d2952db0b916a7eff37a67a6f98c5fc73f710db790937d899172d8c473e56'
         '8f117d2e334b87a406cfa7407b730fc6926561b9e18d5698dda450b347e3307e530325fe9bee1657e6afdb6d01f253880e235fce94811762d9ceb485b58fc54b'
-        '814138d5fd82b00fbcf06cb7f5471ad8dd0374c245bd2173344a9b9291dac5bad27150dd6677336b28e7b546ca998afb1ed14935adc7a3efc6282339f1cbaaf8')
+        '814138d5fd82b00fbcf06cb7f5471ad8dd0374c245bd2173344a9b9291dac5bad27150dd6677336b28e7b546ca998afb1ed14935adc7a3efc6282339f1cbaaf8'
+        '3aeefbfe614a55b1051d2c280637cd6c7763af6eee63592ce13d7ac69c6137fac303943b9f46b6731655b543832e059c4c2c133508a2f52153d4147f50426a6e')
 
 prepare() {
   cd mutter
@@ -145,6 +164,7 @@ prepare() {
   git apply -v "../0011-backends-native-remove-unplugged-secondary-GPUs-and-release-their-fds.patch"
   git apply -v "../0012-kms-impl-device-Reschedule-deferred-cursor-updates-after-page-flip.patch"
   git apply -v "../0013-onscreen-native-Keep-VRR-on-and-hold-external-desktops-at-the-highest-rate.patch"
+  git apply -v "../0014-backends-monitor-Offer-perfect-fractional-scales-up-to-denominator-5.patch"
 }
 
 build() {
