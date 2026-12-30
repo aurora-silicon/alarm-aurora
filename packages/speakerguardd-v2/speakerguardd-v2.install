@@ -1,11 +1,11 @@
 #!/bin/sh
 
-# Put an update to use at once, as Fedora's package does. Only a supervisor
-# that runs is restarted, and pacman doesn't wait for it: until it is back, the
-# kernel keeps the speakers at their safe floor.
+# Put an update to use at once, as Fedora's package does: only a supervisor
+# that runs is restarted, and wait until it is active again before pacman exits
+# (while it restarts, the kernel keeps the speakers at their safe floor).
 post_upgrade() {
   if [ -d /run/systemd/system ]; then
     systemctl daemon-reload || :
-    systemctl --no-block try-restart speakerguardd-v2.service || :
+    systemctl try-restart speakerguardd-v2.service || :
   fi
 }
