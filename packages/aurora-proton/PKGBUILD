@@ -2,7 +2,7 @@
 # DXVK and vkd3d-proton built with Aurora's patches.
 pkgname=aurora-proton
 pkgver=11.9
-pkgrel=19
+pkgrel=28
 pkgdesc='Native ARM64 Proton SVE, audio, win32u Vulkan VR, FEX Wine, DXVK and Borealis vkd3d-proton fixes with verified first-launch GE preparation'
 arch=('aarch64')
 url='https://github.com/GloriousEggroll/proton-ge-custom'
@@ -62,6 +62,7 @@ _ntdll_patches=(
   wine-arm64-el0-qpc.patch
   ge-proton11-9/wine-arm64-futex-queue-fast-wake.patch
   wine-ntdll-unwind-seqlock-cache.patch
+  wine-arm64ec-ec-bitmap-bounds.patch
   wine-arm64-yield-spin-backoff.patch
 )
 _vkd3d_bundled=(
@@ -129,6 +130,7 @@ source+=(
   verify-proton.py
   wine-sve-guard.patch
   wine-pulse-cap-8ch.patch
+  wine-arm64ec-ec-bitmap-bounds.patch
   README.md
   prepare-proton.py
   arm64x.py
@@ -179,7 +181,8 @@ sha256sums=(
   '79254e425be89d23505b208568b29373cff22fb8c8cc8abe9b00b19f810fde55'
   '618d130c651d2c556c52e2ac8ef2f7215a50c3203f72cff17764553413ccd797'
   '3427e2a3e073f2ad811a22c44875a33cc73345e7d1cbd63bc1d83b0ea56ba0fb'
-  '64291b298fd023c6f29bb0c27427ad1c788c72a8287b84ff378ea5c869bbb06b'
+  '6d1fbef923f372cf2a8231613d039635cf60139a73658fffb1a4305f9d3bc032'
+  'f073d390834e76e845af55c8f6a71b0fe99ae6e060647c63c83125c8867a17c2'
   'bf17023a1d537ba43f001db3bea578ea6c2912df85050055e2b04411b0520989'
   'aaf3f1026eba09ea96cb951c56d559b4a096745fae8f4e6fd847e4e1c38cccd9'
   '39aa347e6164a272d64951c181152ac12b5f48d9541f4ec94f89162b75656d33'
@@ -238,6 +241,8 @@ prepare() {
     --strip-components=1
   tar -xzf "$srcdir/$_yield_archive" -C "$srcdir/steam-native" --strip-components=1 \
     "aurora-steam-native-$_yield_commit/proton/"{wine-arm64-yield-spin-backoff.patch,test-yield-spin-backoff.sh,yield-spin-backoff-test.c}
+  install -Dm644 "$srcdir/wine-arm64ec-ec-bitmap-bounds.patch" \
+    "$srcdir/steam-native/proton/wine-arm64ec-ec-bitmap-bounds.patch"
   local _patch
   for _patch in "${_vkd3d_patches[@]}"; do
     patch -d "$srcdir/vkd3d-src" -Np1 -F0 --no-backup-if-mismatch \
@@ -491,7 +496,10 @@ manifest = {
     "ntdll_patches": {
         "repository": "https://github.com/aurora-silicon/aurora-steam-native",
         "commit": os.environ["STEAM_NATIVE_COMMIT"],
-        "commit_overrides": {"proton/wine-arm64-yield-spin-backoff.patch": os.environ["YIELD_COMMIT"]},
+        "commit_overrides": {
+            "proton/wine-arm64-yield-spin-backoff.patch": os.environ["YIELD_COMMIT"],
+            "proton/wine-arm64ec-ec-bitmap-bounds.patch": "aurora-silicon/wine@5cfd231d7c0c96aac278d6b21872f3dbce64301c",
+        },
         "order": ["proton/" + name for name in os.environ["NTDLL_PATCHES"].split()],
     },
     "ntdll_sha256": ntdll_sha,
@@ -508,6 +516,7 @@ inputs = [
     "vk.xml",
     "video.xml",
     "wine-pulse-cap-8ch.patch",
+    "wine-arm64ec-ec-bitmap-bounds.patch",
     llvm_mingw_archive,
     os.environ["YIELD_ARCHIVE"],
     f"fex-{fex_commit}.tar.gz",
@@ -540,6 +549,8 @@ PY
   install -Dm644 "$srcdir/README.md" "$pkgdir/usr/share/doc/$pkgname/README.md"
   install -Dm644 "$srcdir/wine-sve-guard.patch" "$pkgdir/usr/share/doc/$pkgname/wine-sve-guard.patch"
   install -Dm644 "$srcdir/wine-pulse-cap-8ch.patch" "$pkgdir/usr/share/doc/$pkgname/wine-pulse-cap-8ch.patch"
+  install -Dm644 "$srcdir/wine-arm64ec-ec-bitmap-bounds.patch" \
+    "$pkgdir/usr/share/doc/$pkgname/wine-arm64ec-ec-bitmap-bounds.patch"
   install -Dm644 "$srcdir/steam-native/proton/wine-win32u-vulkan-vr-ext-null-guard.patch" \
     "$pkgdir/usr/share/doc/$pkgname/wine-win32u-vulkan-vr-ext-null-guard.patch"
 }
