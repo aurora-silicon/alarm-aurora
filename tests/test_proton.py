@@ -217,13 +217,13 @@ class ProtonPreparation(unittest.TestCase):
         self.assertEqual(result.stderr, '')
         self.assertFalse((self.home / 'data').exists())
 
-    def test_steam_lists_aurora_proton_as_optional(self):
+    def test_steam_requires_aurora_proton(self):
         rows = subprocess.check_output(['bash', '-c', 'source "$1"; package_aurora-steam-native() { :; }; '
                                         'sed -n "/^package_aurora-steam-native/,/^}/p" "$1"', 'fixture',
                                         str(ROOT / 'packages/aurora-steam-native/PKGBUILD')], text=True)
         depends = rows[rows.index('depends=('):rows.index('optdepends=(')]
-        self.assertNotIn('aurora-proton', depends)
-        self.assertIn("'aurora-proton: ", rows[rows.index('optdepends=('):])
+        self.assertIn("'aurora-proton'", depends)
+        self.assertNotIn("'aurora-proton: ", rows[rows.index('optdepends=('):])
 
     def test_empty_custom_paths_prepare_the_default(self):
         result = self.run_environment(STEAM_EXTRA_COMPAT_TOOLS_PATHS='')

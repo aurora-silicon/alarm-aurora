@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>org.aurorasilicon.steam</id>
+  <metadata_license>MIT</metadata_license>
+  <project_license>MIT</project_license>
+  <name>Steam</name>
+  <summary>Play and manage your Steam games (native ARM64 client)</summary>
+  <description>
+    <p>
+      Starts Valve's native ARM64 Linux Steam client through Aurora's 4 KiB
+      page launcher with Aurora Proton, controller support, and GameMode
+      integration on Apple Silicon.
+    </p>
+  </description>
+  <launchable type="desktop-id">steam.desktop</launchable>
+  <url type="homepage">https://github.com/aurora-silicon/aurora-steam-native</url>
+  <developer id="org.aurorasilicon">
+    <name>Aurora Silicon</name>
+  </developer>
+  <categories>
+    <category>Game</category>
+  </categories>
+  <keywords>
+    <keyword>steam</keyword>
+    <keyword>games</keyword>
+    <keyword>proton</keyword>
+    <keyword>gaming</keyword>
+  </keywords>
+  <content_rating type="oars-1.1" />
+</component>
