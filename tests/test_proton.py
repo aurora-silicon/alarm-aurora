@@ -451,6 +451,7 @@ class ProtonSources(unittest.TestCase):
         patches = subprocess.check_output(['bash', '-c', 'source "$1"; echo "${_ntdll_patches[*]}"',
                                            'fixture', str(recipe)], text=True).split()
         self.assertIn('ge-proton11-9/wine-arm64-futex-queue-fast-wake.patch', patches)
+        self.assertIn('wine-arm64ec-ec-bitmap-bounds.patch', patches)
         self.assertEqual(patches[-1], 'wine-arm64-yield-spin-backoff.patch')
 
     def test_dxvk_recipe_verifies_the_exact_set_it_installs(self):
