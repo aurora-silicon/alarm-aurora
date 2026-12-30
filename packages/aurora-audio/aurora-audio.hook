@@ -6,6 +6,10 @@ Type = Path
 Target = etc/mkinitcpio.conf.d/90-aurora-audio.conf
 
 [Action]
+# When Omarchy's Limine owns boot (/var/lib/omarchy/limine.enabled and
+# /etc/default/limine), skip mkinitcpio -P so leftover /boot presets do not
+# trigger unbooted /boot rebuilds. Systems without mkinitcpio presets also
+# skip mkinitcpio -P instead of failing the hook.
 Description = Updating Aurora audio initramfs modules...
 When = PostTransaction
-Exec = /usr/bin/mkinitcpio -P
+Exec = /usr/bin/sh -c 'if [ -e /var/lib/omarchy/limine.enabled ] && [ -f /etc/default/limine ]; then echo "Limine owns boot: skipping mkinitcpio -P."; exit 0; fi; for preset in /etc/mkinitcpio.d/*.preset; do [ -e "$preset" ] && exec /usr/bin/mkinitcpio -P; done; echo "No mkinitcpio presets: this system rebuilds its initramfs through its own boot loader hook."'
