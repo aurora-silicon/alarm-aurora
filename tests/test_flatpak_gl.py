@@ -1,3 +1,4 @@
+import json
 import os
 from pathlib import Path
 import shutil
@@ -134,11 +135,12 @@ class FlatpakGlHelperTests(unittest.TestCase):
     def vk_line(self, icd, *, masked=True):
         gl = '/usr/lib/aarch64-linux-gnu/GL/vulkan/icd.d'
         if icd == 'aurora_icd.aarch64.json' and masked:
-            return f'VK_DRIVER_FILES={gl}/aurora_icd.aarch64.json:{gl}/asahi_icd.aarch64.json:{gl}/lvp_icd.aarch64.json'
-        return f'VK_DRIVER_FILES={gl}/{icd}:{gl}/lvp_icd.aarch64.json'
+            icd = f'aurora_icd.aarch64.json:{gl}/asahi_icd.aarch64.json'
+        return (f'VK_DRIVER_FILES={gl}/{icd}:{gl}/lvp_icd.aarch64.json:'
+                '/usr/lib64/GL/vulkan/icd.d/lvp_icd.aarch64.json:'
+                '/usr/lib64/GL/vulkan/icd.d/lvp_icd.x86_64.json')
 
     def ship_branch_icd(self, branch, icd, *, masked=True):
-        import json
         files = self.state / 'location' / ID / 'aarch64' / branch / 'files/vulkan/icd.d'
         shutil.rmtree(files, ignore_errors=True)
         files.mkdir(parents=True, exist_ok=True)
@@ -202,8 +204,82 @@ class FlatpakGlHelperTests(unittest.TestCase):
                 self.assert_success('disable')
                 self.assertEqual(self.overrides.read_text(), '[Environment]\nOTHER=keep\n')
 
+    def test_upgrade_and_remove_pre_fedora_and_aarch64_only_overrides(self):
+        gl = '/usr/lib/aarch64-linux-gnu/GL'
+        vk = (f'VK_DRIVER_FILES={gl}/vulkan/icd.d/aurora_icd.aarch64.json:'
+              f'{gl}/vulkan/icd.d/asahi_icd.aarch64.json:{gl}/vulkan/icd.d/lvp_icd.aarch64.json')
+        egl = f'__EGL_VENDOR_LIBRARY_FILENAMES={gl}/glvnd/egl_vendor.d/50_mesa.json'
+        dri = f'LIBGL_DRIVERS_PATH={gl}/aurora/lib/dri:{gl}/lib/dri'
+        arm = ':/usr/lib64/GL/vulkan/icd.d/lvp_icd.aarch64.json'
+        x86 = ':/usr/lib64/GL/vulkan/icd.d/lvp_icd.x86_64.json'
+        mesa = ':/usr/lib64/GL/glvnd/egl_vendor.d/50_mesa.json'
+        current = [vk + arm + x86, egl + mesa, dri + ':/usr/lib64/GL/lib/dri']
+        admin = '[Environment]\nLD_LIBRARY_PATH=/admin/lib\n'
+        for previous in ([vk, egl, dri], [vk + arm, egl + mesa, dri], current):
+            with self.subTest(previous=previous):
+                original = admin + '\n'.join(previous) + '\n'
+                self.overrides.write_text(original)
+                self.assert_success('enable')
+                self.assertCountEqual(self.overrides.read_text().splitlines(), admin.splitlines() + current)
+                self.overrides.write_text(original)
+                self.assert_success('disable')
+                self.assertEqual(self.overrides.read_text(), admin)
+
+    def mount_driver(self, mount, provider, arch):
+        mount.mkdir(parents=True, exist_ok=True)
+        if provider == 'aurora':
+            (mount / provider).symlink_to(self.state / 'location' / ID / 'aarch64/26.08/files')
+        files = {
+            'glvnd/egl_vendor.d/50_mesa.json': provider + '-egl.so',
+            f'vulkan/icd.d/lvp_icd.{arch}.json': provider + '-lvp.so',
+        }
+        if provider == 'default':
+            files[f'vulkan/icd.d/asahi_icd.{arch}.json'] = 'libvulkan_asahi.so'
+        for name, lib in files.items():
+            path = mount / provider / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(json.dumps({'ICD': {'library_path': lib}}))
+        dri = mount / provider / 'lib/dri'
+        dri.mkdir(parents=True)
+        (dri / 'swrast_dri.so').touch()
+        # Flatpak creates the first symlink for each name in merge-dirs.
+        for path in (mount / provider).glob('*/*/*'):
+            merged = mount / path.relative_to(mount / provider)
+            merged.parent.mkdir(parents=True, exist_ok=True)
+            if not merged.exists():
+                merged.symlink_to(path)
+
+    def test_merged_manifests_select_one_provider_per_runtime(self):
+        # One global override also applies to branches where only GL.default
+        # mounts. Only valid ICDs in the selected paths should be visible.
+        self.assert_success('enable')
+        env = dict(line.split('=', 1) for line in self.overrides.read_text().splitlines() if '=' in line)
+        multiarch = '/usr/lib/aarch64-linux-gnu/GL'
+        fedora = '/usr/lib64/GL'
+        for layout, gl, arch, providers, hardware in (
+            ('freedesktop/gnome/kde', multiarch, 'aarch64', ['aurora', 'default'], ['libvulkan_aurora.so']),
+            ('freedesktop/gnome/kde without Aurora', multiarch, 'aarch64', ['default'], ['libvulkan_asahi.so']),
+            ('Fedora f45', fedora, 'aarch64', ['default'], []),
+            ('Fedora x86_64', fedora, 'x86_64', ['default'], []),
+        ):
+            with self.subTest(layout=layout), tempfile.TemporaryDirectory(dir=self.tmp) as sandbox:
+                root = Path(sandbox)
+                mount = root / gl.lstrip('/')
+                for provider in providers:
+                    self.mount_driver(mount, provider, arch)
+
+                def libraries(key):
+                    manifests = (root / p.lstrip('/') for p in env[key].split(':'))
+                    data = (json.loads(p.read_text()) for p in manifests if p.is_file())
+                    return [d['ICD']['library_path'] for d in data if 'ICD' in d]
+
+                self.assertEqual(libraries('__EGL_VENDOR_LIBRARY_FILENAMES'), [providers[0] + '-egl.so'])
+                self.assertEqual(libraries('VK_DRIVER_FILES'), hardware + [providers[0] + '-lvp.so'])
+                dri = (root / p.lstrip('/') / 'swrast_dri.so' for p in env['LIBGL_DRIVERS_PATH'].split(':'))
+                self.assertEqual(next((p.resolve() for p in dri if p.exists()), None),
+                                 (mount / providers[0] / 'lib/dri/swrast_dri.so').resolve())
+
     def test_partial_upgrade_both_orders_yield_one_hardware_icd_across_all_layouts(self):
-        import json
         gl_default = {'asahi_icd.aarch64.json': {'file_format_version': '1.0.0', 'ICD': {'library_path': 'default.so'}}}
         for failed_branch, updated_branch in (('25.08', '26.08'), ('26.08', '25.08')):
             with self.subTest(failed=failed_branch, updated=updated_branch):
@@ -218,7 +294,7 @@ class FlatpakGlHelperTests(unittest.TestCase):
                 expected = self.vk_line('aurora_icd.aarch64.json', masked=True)
                 self.assertEqual(self.vk_overrides(), [expected])
                 selected = [Path(p).name for p in expected.split('=', 1)[1].split(':')
-                            if not p.endswith('lvp_icd.aarch64.json')]
+                            if not Path(p).name.startswith('lvp_icd.')]
                 def load_branch(b):
                     d = self.state / 'location' / ID / 'aarch64' / b / 'files/vulkan/icd.d'
                     return {p.name: json.loads(p.read_text()) for p in d.glob('*.json')}

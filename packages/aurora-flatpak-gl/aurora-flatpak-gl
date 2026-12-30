@@ -11,9 +11,8 @@
 #
 # EGL and Vulkan use merged manifests. For DRI, try the extension first,
 # then the merged directory for branches without Aurora Mesa.
-# Overrides cannot be per architecture, so each variable lists the aarch64 and
-# the x86_64 files: a sandbox only has its own architecture's GL directory,
-# and the loaders skip the other one's files.
+# One override reaches every runtime. Loaders skip missing files but can load
+# multiple manifests, so never list both providers directly.
 set -u
 repo=${AURORA_FLATPAK_GL_REPO:-/usr/share/aurora-flatpak-gl/repo}
 remote=aurora-gl
@@ -58,6 +57,24 @@ managed_vk=("$env_vk_new" "$env_vk_new_unmasked" "$env_vk_old"
             "$env_vk_new:$x86_icds_new" "$env_vk_new_unmasked:$x86_icds_new" "$env_vk_old:$x86_icds_new"
             "$env_vk_new:$x86_icds_new_unmasked" "$env_vk_new_unmasked:$x86_icds_new_unmasked" "$env_vk_old:$x86_icds_new_unmasked"
             "$env_vk_new:$x86_icds_old" "$env_vk_new_unmasked:$x86_icds_old" "$env_vk_old:$x86_icds_old")
+
+# Fedora Platform uses lib64/GL and only accepts freedesktop GL branch 1.4.
+# Its own GL.default supplies Mesa and lavapipe independently of the optional
+# x86_64 extension. Never select its unrelated hardware ICDs.
+fedora_gl=/usr/lib64/GL
+fedora_arm=$fedora_gl/vulkan/icd.d/lvp_icd.aarch64.json
+fedora_vk="$fedora_arm:$fedora_gl/vulkan/icd.d/lvp_icd.x86_64.json"
+fedora_egl=$fedora_gl/glvnd/egl_vendor.d/50_mesa.json
+fedora_dri=$fedora_gl/lib/dri
+
+# Match the same exact package values on upgrade and removal, including
+# freedesktop-only defaults and the earlier AArch64-only Fedora fallback.
+managed_lines=("$env_ld" "$env_thunks" "$dri_old_native" "$dri_old_both"
+               "$egl_native" "$egl_both" "$egl_native:$fedora_egl" "$egl_both:$fedora_egl"
+               "$dri_native" "$dri_both" "$dri_native:$fedora_dri" "$dri_both:$fedora_dri")
+for value in "${managed_vk[@]}"; do
+  managed_lines+=("$value" "$value:$fedora_arm" "$value:$fedora_vk")
+done
 
 repo_refs() {
   local d=$repo/refs/heads/runtime/$id/aarch64
@@ -253,16 +270,13 @@ enable() {
       env_dri=$dri_both
       lines+=("$env_thunks")
     fi
-    for line in "$env_vk" "$env_egl" "$env_dri" "$env_ld" "${lines[@]}"; do
+    local managed=() value
+    for value in "${managed_lines[@]}"; do managed+=(-e "$value"); done
+    for line in "$env_vk:$fedora_vk" "$env_egl:$fedora_egl" "$env_dri:$fedora_dri" "$env_ld" "${lines[@]}"; do
       key=${line%%=*}
       # Only replace exact values written by this package. An administrator's
       # setting for the same key wins even if a packaged line is also present.
-      local managed=() value
-      for value in "${managed_vk[@]}" "$egl_native" "$egl_both" "$dri_old_native" "$dri_old_both" "$dri_native" "$dri_both" "$env_ld" "$env_thunks"; do
-        [ "${value%%=*}" != "$key" ] || managed+=(-e "$value")
-      done
-      if [ -f "$overrides" ] && grep -q "^$key=" "$overrides" &&
-         grep "^$key=" "$overrides" | grep -qvxF "${managed[@]}"; then
+      if [ -f "$overrides" ] && grep "^$key=" "$overrides" | grep -qvxF "${managed[@]}"; then
         continue
       fi
       # Flatpak replaces the existing value for each environment key.
@@ -336,7 +350,7 @@ disable() {
   # Query both before changing anything: failure is not an empty installation.
   refs=$(installed_refs) || return 1
   remotes=$(remote_names) || return 1
-  remove_overrides "${managed_vk[@]}" "$egl_native" "$egl_both" "$dri_old_native" "$dri_old_both" "$dri_native" "$dri_both" "$env_ld" "$env_thunks" || return 1
+  remove_overrides "${managed_lines[@]}" || return 1
   for ref in $refs; do
     # A ref that was never pinned has no pattern to remove; that is fine.
     flatpak pin --system --remove "$ref" >/dev/null 2>&1 || true
