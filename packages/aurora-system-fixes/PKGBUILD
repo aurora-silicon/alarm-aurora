@@ -1,6 +1,6 @@
 pkgname=aurora-system-fixes
 pkgver=1
-pkgrel=35
+pkgrel=36
 pkgdesc='Aurora systemd drop-ins awaiting named upstream fixes'
 arch=('any')
 url='https://github.com/aurora-silicon/alarm-aurora'
@@ -26,7 +26,8 @@ source=(malcontent-signal.conf malcontent-webd-update-signal.conf LICENSE 50-aft
         90-aurora-shutdown-timeouts.conf 90-aurora-user-shutdown-timeouts.conf
         90-aurora-mount-ratelimit.conf
         aurora-install-keys aurora-install-keys.service
-        zram-generator.conf)
+        zram-generator.conf
+        mpv.conf zz-aurora-mpv.conf)
 sha256sums=('d4e37dcfda529120f3a0e24e8b60fea6e16e4fb115a91e77bf1d03565f2621c5' '866a2b6a4d7c7408a0a3b9d33a932c548c4fedec6917d414f237f0064e7aa6f1' '811207d92b81da5b5e97cdfa52542769d8783325da5b422262ccecfa2d23c5a9'
             '47f566640dbb31023b46db86695608adea7782e00f49f622e50be21491455a10'
             'bfc15b89689f807c5e66bae31359c2842b28af57b73f0fde6f9396c7ad0ac54c'
@@ -59,7 +60,9 @@ sha256sums=('d4e37dcfda529120f3a0e24e8b60fea6e16e4fb115a91e77bf1d03565f2621c5' '
             'c11fa14914c190656f8c8f73742f81e95abbb4c88a7e3d435c73095dceffc01a'
             '6fac400c63bdbb9c0f7a053c392a5c3a77dfa97800a3d7a3cc609479b32f895b'
             '77951ce4812bf05853165926833b239f3e23ee0656dfaef0d8c703d9fca56d43'
-            '334d0a4842b302a6c157fe996d0f3a4fd98e95b51cdb6e99f109080345df9513')
+            '334d0a4842b302a6c157fe996d0f3a4fd98e95b51cdb6e99f109080345df9513'
+            'e7778b08fb9275290a8bc5aeea984cc603bac2ab564c0935a95ab453fa4deebc'
+            'b84cef5bf9c384766320ee120578cee5059442cf581bc27111acabb8e5cc781f')
 
 package() {
   # Built in this repository, so not a build-time dependency.
@@ -136,6 +139,13 @@ package() {
   # enable 2 MiB contpte mTHP unconditionally, and cap khugepaged empty-PTE
   # collapse at 256 (leaving global THP and 64 KiB mTHP untouched for user4k).
   install -Dm644 99-aurora-mthp-2m.conf "$pkgdir/usr/lib/tmpfiles.d/99-aurora-mthp-2m.conf"
+  # SDR-safe mpv defaults (hwdec=auto-safe, no redundant Vulkan async queues,
+  # and [aurora-sdr] disabling target-colorspace-hint on SDR while keeping HDR
+  # passthrough intact). Populated via tmpfiles.d rather than owning
+  # /etc/mpv/mpv.conf directly so administrator edits survive and Omarchy's
+  # omarchy-mac-mpv.conf wins cleanly without pacman file conflicts.
+  install -Dm644 mpv.conf "$pkgdir/usr/share/aurora/mpv/mpv.conf"
+  install -Dm644 zz-aurora-mpv.conf "$pkgdir/usr/lib/tmpfiles.d/zz-aurora-mpv.conf"
   install -Dm644 LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
   local unit
   for unit in malcontent-timerd malcontent-timer-extension-agent malcontent-webd; do
