@@ -1,5 +1,5 @@
 {
-  "source_commit": "f9939cd423201bb1011af23fb8be1e38338fd360",
+  "source_commit": "31d222858abed8e8e03c54f5afe68fd210c07957",
   "hardware_tested": false,
   "stage1_auto_enrollment": false,
   "publication_gate": "native build, matched Stage1/Stage2 Neo boot, repair and upgrade qualification"
