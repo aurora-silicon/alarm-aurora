@@ -1,14 +1,18 @@
 import concurrent.futures
+import fcntl
 import hashlib
 import importlib.util
 import io
 import json
 import os
 from pathlib import Path
+import select
 import shlex
 import shutil
+import signal
 import subprocess
 import tempfile
+import time
 import unittest
 import sys
 import tarfile
@@ -335,6 +339,70 @@ class ProtonPreparation(unittest.TestCase):
             self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(results[0].stdout, results[1].stdout)
         self.assertEqual(list((self.home / 'data/aurora-proton').glob('.install.*')), [])
+
+    def test_contended_lock_reports_progress_before_waiting(self):
+        proton_root = self.home / 'data/aurora-proton'
+        proton_root.mkdir(mode=0o700, parents=True)
+        lock_fd = os.open(proton_root / '.prepare.lock', os.O_CREAT | os.O_RDWR, 0o600)
+        try:
+            fcntl.flock(lock_fd, fcntl.LOCK_EX)
+            proc = subprocess.Popen(
+                [str(self.prepare)], env=self.env,
+                stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+            )
+            try:
+                deadline = time.monotonic() + 2.0
+                waiting = ''
+                while time.monotonic() < deadline:
+                    remaining = max(0.0, deadline - time.monotonic())
+                    ready, _, _ = select.select([proc.stderr], [], [], remaining)
+                    if not ready:
+                        break
+                    line = proc.stderr.readline()
+                    if line:
+                        waiting += line
+                        if 'Waiting for another Aurora Proton preparation' in waiting:
+                            break
+                    elif proc.poll() is not None:
+                        break
+                self.assertIn('Waiting for another Aurora Proton preparation', waiting)
+                self.assertIsNone(proc.poll(), 'process should still be waiting while lock is held')
+            except BaseException:
+                proc.kill()
+                proc.wait(timeout=5)
+                raise
+            finally:
+                fcntl.flock(lock_fd, fcntl.LOCK_UN)
+            stdout, stderr = proc.communicate(timeout=10)
+            self.assertEqual(proc.returncode, 0, waiting + stderr)
+            self.assertEqual(Path(stdout.strip()).name, self.source.name)
+        finally:
+            os.close(lock_fd)
+
+    def test_keyboard_interrupt_exits_cleanly_without_traceback(self):
+        proton_root = self.home / 'data/aurora-proton'
+        proton_root.mkdir(mode=0o700, parents=True)
+        lock_fd = os.open(proton_root / '.prepare.lock', os.O_CREAT | os.O_RDWR, 0o600)
+        try:
+            fcntl.flock(lock_fd, fcntl.LOCK_EX)
+            proc = subprocess.Popen(
+                [str(self.prepare)], env=self.env,
+                stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+            )
+            try:
+                time.sleep(0.3)
+                proc.send_signal(signal.SIGINT)
+                _, stderr = proc.communicate(timeout=5)
+            finally:
+                if proc.poll() is None:
+                    proc.kill()
+                    proc.wait(timeout=5)
+                fcntl.flock(lock_fd, fcntl.LOCK_UN)
+            self.assertEqual(proc.returncode, 130, stderr)
+            self.assertNotIn('Traceback', stderr)
+            self.assertIn('aurora-proton: preparation interrupted', stderr)
+        finally:
+            os.close(lock_fd)
 
     def public_launcher(self, name):
         (self.lib / 'bin').mkdir(exist_ok=True)

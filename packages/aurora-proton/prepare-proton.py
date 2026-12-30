@@ -40,14 +40,18 @@ def installation_lock(root):
         metadata = os.fstat(descriptor)
         if not stat.S_ISREG(metadata.st_mode) or metadata.st_uid != os.getuid():
             raise ValueError('unsafe Proton preparation lock')
-        fcntl.flock(descriptor, fcntl.LOCK_EX)
+        try:
+            fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            report_progress('Waiting for another Aurora Proton preparation to finish…')
+            fcntl.flock(descriptor, fcntl.LOCK_EX)
         yield
     finally:
         os.close(descriptor)
 
 
 def report_progress(message):
-    print(message, file=sys.stderr)
+    print(message, file=sys.stderr, flush=True)
     if not (os.environ.get('WAYLAND_DISPLAY') or os.environ.get('DISPLAY')):
         return
     try:
@@ -219,6 +223,8 @@ def main():
         target = prepare(arguments.source, os.environ.get('XDG_DATA_HOME') or home / '.local/share',
                          os.environ.get('XDG_CACHE_HOME') or home / '.cache',
                          os.environ.get('AURORA_PROTON_ARCHIVE'))
+    except KeyboardInterrupt:
+        parser.exit(130, 'aurora-proton: preparation interrupted\n')
     except (OSError, ValueError, tarfile.TarError, subprocess.CalledProcessError) as error:
         parser.exit(1, f'aurora-proton: {error}\n')
     print(target)
