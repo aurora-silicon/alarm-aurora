@@ -22,6 +22,11 @@ def ini(path):
     return parser
 
 
+def banner(build, release='7.4.0-test'):
+    """The kernel's linux_banner, which /proc/version shows."""
+    return f'Linux version {release} (x@y) (clang) {build}'
+
+
 def limine_menu(*entries, default=1):
     """A menu as aurora-limine-update writes it. An entry is a command line, or None for a UKI, whose
     command line is not in the menu but in the file."""
@@ -91,8 +96,11 @@ esac''')
             (self.esp / 'Aurora/limine').mkdir(parents=True)
             (self.esp / 'Aurora/limine/state').write_text('native\n')
             self.limine_conf.write_text(limine_menu(PLAIN))
+        if boot_loader == 'grub':
+            self.cmdline.write_text(f'BOOT_IMAGE=/@/boot/vmlinuz-k1 {PLAIN}\n')
         # The running kernel is every kernel on the ESP and in /boot, until a test says otherwise.
-        stub(self.bin, 'uname', f'case $1 in -v) echo "{RUNNING}" ;; -r) echo 7.4.0-test ;; esac')
+        stub(self.bin, 'uname', '[[ $1 == -r ]] && echo 7.4.0-test')
+        (tmp / 'version').write_text(banner(RUNNING) + '\n')
         self.boot = tmp / 'boot'
         self.boot.mkdir()
         for n in (1, 2):
@@ -116,6 +124,7 @@ printf 'Kernel Type: uki\\n    Cmdline: %s\\n\\n    Version: 7.4.0\\n' "$(head -
                     'AURORA_HIBERNATE_ONESHOT': str(self.bin / 'oneshot'),
                     'AURORA_HIBERNATE_BOOT': str(self.boot),
                     'AURORA_HIBERNATE_MODULES_DIR': str(tmp / 'modules'),
+                    'AURORA_HIBERNATE_VERSION': str(tmp / 'version'),
                     'AURORA_HIBERNATE_CMDLINE': str(self.cmdline), 'AURORA_HIBERNATE_MADE': str(self.made),
                     'AURORA_HIBERNATE_MEMINFO': str(tmp / 'meminfo'),
                     'AURORA_OMARCHY_LIMINE_GATE': str(tmp / 'omarchy-limine.enabled')}
@@ -124,9 +133,9 @@ printf 'Kernel Type: uki\\n    Cmdline: %s\\n\\n    Version: 7.4.0\\n' "$(head -
         return subprocess.run(['bash', str(PKG / 'aurora-hibernate-setup'), *args], env=self.env,
                               capture_output=True, text=True, timeout=30)
 
-    def kernel(self, n, build=RUNNING):
-        """Kernel k<n>, for Limine and for GRUB: an Image has its build in the text of /proc/version."""
-        image = b'\0MZ\xff\n%s\0' % f'Linux version 7.4.0-test (x@y) (clang) {build}'.encode()
+    def kernel(self, n, build=RUNNING, release='7.4.0-test'):
+        """Kernel k<n>, for Limine and for GRUB: an Image has the text of /proc/version in it."""
+        image = b'\0MZ\xff\n%s\n\0' % banner(build, release).encode()
         for path in (self.esp / f'Aurora/limine/k{n}/Image', self.boot / f'vmlinuz-k{n}'):
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_bytes(image)
@@ -134,7 +143,7 @@ printf 'Kernel Type: uki\\n    Cmdline: %s\\n\\n    Version: 7.4.0\\n' "$(head -
     def uki(self, n, cmdline, build=RUNNING):
         path = self.esp / f'Aurora/limine/k{n}/linux.efi'
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(f'{cmdline}\nLinux version 7.4.0-test (x@y) (clang) {build}\n')
+        path.write_text(f'{cmdline}\n{banner(build)}\n')
 
     def resume(self):
         return (self.power / 'resume').read_text().strip(), (self.power / 'resume_offset').read_text().strip()
@@ -370,7 +379,7 @@ class AuroraHibernateTests(unittest.TestCase):
         good, other = f'{PLAIN} {WORDS}', 'root=UUID=99999999-aaaa-bbbb-cccc-dddddddddddd rw'
         saved = '${saved_entry}'
         with tempfile.TemporaryDirectory() as tmp:
-            s = self.current(tmp, boot_loader=None)
+            s = self.current(tmp, boot_loader='grub')
             for lines, default, want in (
                     # The first entry starts.
                     ((good, PLAIN), '0', True), ((PLAIN, good), '0', False), ((), '0', False), ((other, good), '0', False),
@@ -390,6 +399,25 @@ class AuroraHibernateTests(unittest.TestCase):
             # A last line without its newline counts too.
             s.kernel(2)
             s.grub_cfg.write_text(entries(good, default=saved) + f'linux /boot/vmlinuz-k2 {PLAIN}')
+            self.assertEqual(self.offered(s), (False, True))
+            # A first entry that starts no kernel: what the next one starts says nothing.
+            chain = "menuentry 'other' {\n\tchainloader /EFI/other.efi\n}\n"
+            s.grub_cfg.write_text(entries().replace('fi\n', 'fi\n' + chain) + entries(good).split('fi\n')[1])
+            self.assertEqual(self.offered(s), (False, True))
+            # Behind the first entry it does not matter. Blanks written by hand don't either.
+            s.grub_cfg.write_text(entries(good).replace('linux\t', 'linux  \t') + chain)
+            self.assertEqual(self.offered(s), (True, False))
+        with tempfile.TemporaryDirectory() as tmp:
+            # GRUB did not start this Mac: its grub.cfg is left from before, with a kernel that is long gone.
+            s = self.current(tmp, boot_loader=None)
+            s.kernel(1, OTHER)
+            s.grub_cfg.write_text(entries(PLAIN))
+            self.assertEqual(self.offered(s), (False, False))
+            s.cmdline.write_text(good + '\n')
+            self.assertEqual(self.offered(s), (True, False))
+            result = s.run('--check')
+            self.assertEqual((result.returncode, result.stdout), (0, ''))
+            s.cmdline.write_text(f'BOOT_IMAGE=/@/boot/vmlinuz-k1 {good}\n')
             self.assertEqual(self.offered(s), (False, True))
         with tempfile.TemporaryDirectory() as tmp:
             # On the way from GRUB to Limine either can start next.
@@ -430,6 +458,9 @@ class AuroraHibernateTests(unittest.TestCase):
             self.assertEqual(self.offered(s), (False, False))
             self.assertEqual(s.run().returncode, 0)
             self.assertIn('Restart first', check()[1])
+            # Two builds of one commit have the same build text: the release differs.
+            s.kernel(1, release='7.4.0-test2')
+            self.assertEqual(check()[0], 1)
             # The other entry being another kernel does not matter.
             s.kernel(1)
             s.kernel(2, OTHER)
@@ -440,6 +471,11 @@ class AuroraHibernateTests(unittest.TestCase):
             # A kernel update in this session, with the same release name too, and as a UKI.
             s.kernel(1, OTHER)
             self.assertEqual(check()[0], 1)
+            # The update replaced the file of that release as well: it does not speak for the running kernel.
+            (s.tmp / 'modules/7.4.0-test').mkdir(parents=True)
+            (s.tmp / 'modules/7.4.0-test/vmlinuz').write_bytes((s.esp / 'Aurora/limine/k1/Image').read_bytes())
+            self.assertEqual(check()[0], 1)
+            (s.tmp / 'modules/7.4.0-test/vmlinuz').unlink()
             s.limine_conf.write_text(limine_menu(None))
             s.uki(1, good, OTHER)
             self.assertEqual(check()[0], 1)
@@ -452,7 +488,6 @@ class AuroraHibernateTests(unittest.TestCase):
             zimage = s.esp / 'Aurora/limine/k1/Image'
             zimage.write_bytes(b'MZ\0\0zimg')
             self.assertEqual(check()[0], 1)
-            (s.tmp / 'modules/7.4.0-test').mkdir(parents=True)
             (s.tmp / 'modules/7.4.0-test/vmlinuz').write_bytes(b'MZ\0\0zimg')
             self.assertEqual(check(), (0, ''))
             # A one-time boot entry starts something else, once.
@@ -475,6 +510,32 @@ class AuroraHibernateTests(unittest.TestCase):
             s.cmdline.write_text(good + '\n')
             s.kernel(1, OTHER)
             self.assertEqual(s.run().returncode, 0)
+            self.assertEqual(s.resume(), ('259:8', '1050944'))
+
+    def test_a_kernel_update_withdraws_the_offer_at_once(self):
+        # Without this, logind still offers to hibernate, the hibernation is refused and a closed lid stays awake.
+        hook = ini(PKG / 'zz-aurora-hibernate.hook')
+        self.assertEqual(hook['Trigger']['Target'], 'usr/lib/modules/*/vmlinuz')
+        self.assertEqual(hook['Action']['When'], 'PostTransaction')
+        self.assertIn('systemctl try-restart aurora-hibernate-setup.service', hook['Action']['Exec'])
+        # pacman runs hooks in the order of their names: after those that put the kernel where it boots from.
+        installed = [re.search(r'libalpm/hooks/([^"]+\.hook)"', line)[1]
+                     for pkg in ('aurora-boot', 'aurora-hibernate')
+                     for line in (ROOT / f'packages/{pkg}/PKGBUILD').read_text().splitlines() if 'libalpm/hooks/' in line]
+        self.assertIn('99-aurora-limine.hook', installed)
+        self.assertIn('95-aurora-grub.hook', installed)
+        self.assertEqual(max(installed), 'zz-aurora-hibernate.hook')
+        with tempfile.TemporaryDirectory() as tmp:
+            s = self.current(tmp)
+            s.limine_conf.write_text(limine_menu(f'{PLAIN} {WORDS}'))
+            s.run()
+            self.assertEqual(s.resume(), ('259:8', '1050944'))
+            s.kernel(1, OTHER)
+            self.assertEqual(s.run().returncode, 0)
+            self.assertEqual(s.resume(), ('0:0', '0'))
+            # The running kernel is back: offered again.
+            s.kernel(1)
+            s.run()
             self.assertEqual(s.resume(), ('259:8', '1050944'))
 
     def test_offset_counts_kernel_pages(self):

@@ -33,6 +33,7 @@ limine_conf=${AURORA_HIBERNATE_LIMINE_CONF:-$esp/limine.conf}
 grub_cfg=${AURORA_HIBERNATE_GRUB_CFG:-/boot/grub/grub.cfg}
 grub_mkconfig=${AURORA_HIBERNATE_GRUB_MKCONFIG:-/usr/bin/grub-mkconfig}
 cmdline_file=${AURORA_HIBERNATE_CMDLINE:-/proc/cmdline}
+version_file=${AURORA_HIBERNATE_VERSION:-/proc/version}
 bootctl=${AURORA_HIBERNATE_BOOTCTL:-/usr/bin/bootctl}
 oneshot=${AURORA_HIBERNATE_ONESHOT:-/usr/lib/aurora/aurora-limine-oneshot}
 boot=${AURORA_HIBERNATE_BOOT:-/boot}
@@ -72,14 +73,16 @@ refresh_boot_loader() {
 # The boot loaders this package refreshes and that may start this Mac next: Limine's menu
 # (aurora-limine-update's), else GRUB's; both while the move from GRUB to Limine is pending. None: the boot
 # loader is someone else's (Omarchy's Limine manager, the boot arguments of a development boot), and only this
-# boot's command line tells.
+# boot's command line tells. A grub.cfg alone does not make GRUB the boot loader, it may be left from before:
+# GRUB puts BOOT_IMAGE= on the command line of every kernel it starts.
 managed_loaders() {
   [[ ! -e $omarchy_gate ]] || return 0
   if [[ -f $limine_state ]]; then
     echo limine
-    [[ $(<"$limine_state") == pending && -f $grub_cfg ]] || return 0
+    [[ $(<"$limine_state") != pending || ! -f $grub_cfg ]] || echo grub
+  elif [[ -f $grub_cfg && " $(cat "$cmdline_file" 2>/dev/null)" == *' BOOT_IMAGE='* ]]; then
+    echo grub
   fi
-  [[ ! -f $grub_cfg ]] || echo grub
 }
 # The kernels the next boot may start, one per line: FILE<tab>COMMAND LINE. An empty line when a loader's
 # configuration does not tell; no line at all without a boot loader of ours.
@@ -112,22 +115,27 @@ limine_next() {
   fi
   printf '%s\t%s\n' "$file" "$cmdline"
 }
-# GRUB: the first kernel when the menu starts its first entry. Otherwise the default is a saved entry, and
+# GRUB: the kernel of the first entry when the menu starts that one. Otherwise the default is a saved entry, and
 # every kernel of this system counts. Another system's kernels (os-prober's, with a root= of their own) don't.
 grub_next() {
-  local line root file some=0 first=0
+  local line word file rest root some=0 first=0 entries=0
   [[ -r $grub_cfg ]] || { echo; return; }
   [[ $(sed -n 's/^[[:space:]]*set default=//p' "$grub_cfg" | grep -v next_entry | tr -d "\"'" | sort -u) != 0 ]] || first=1
   root=$(findmnt -n -o UUID -T /) || root=''
   while read -r line || [[ -n $line ]]; do
-    [[ $line == linux[[:space:]]* ]] || continue
+    read -r word file rest <<< "$line"
+    case $word in
+      menuentry|submenu)
+        entries=$(( entries + 1 ))
+        # A first entry without a kernel: a chain loader, for example.
+        (( ! first || entries == 1 )) || break ;;
+    esac
+    [[ $word == linux ]] || continue
     if (( ! first )); then
-      [[ $line != *[[:space:]]root=UUID=* || $line == *[[:space:]]root=UUID="$root"* ]] || continue
+      [[ " $rest" != *[[:space:]]root=UUID=* || " $rest" == *[[:space:]]root=UUID="$root"* ]] || continue
     fi
-    line=${line#linux[[:space:]]}
-    file=${line%%[[:space:]]*}
     # GRUB counts the path from the file system the kernel is on, which may be /boot itself.
-    printf '%s\t%s\n' "$boot/${file##*/}" "${line#"$file"}"
+    printf '%s\t%s\n' "$boot/${file##*/}" "$rest"
     some=1
     (( ! first )) || return 0
   done < "$grub_cfg"
@@ -157,16 +165,20 @@ resumes() {
   done
   [[ $target == "${words[0]}" && $offset == "${words[1]}" ]]
 }
-# Whether the next boot starts the kernel that runs now. Only that one restores the image: arm64 compares the
-# build (uname -v), and so does this, as an uncompressed Image has that text in it, alone or inside a UKI. A
-# compressed kernel is compared with the file of the running release. Without a boot loader of ours nothing is
-# known about the next kernel, and nothing is refused.
+# Whether the next boot starts the kernel that runs now. Only that one restores the image. arm64 compares the
+# build (uname -v) and lets two builds of one commit pass, as their build time is the commit's. So this looks for
+# the whole line of /proc/version, with the release in it: an uncompressed Image has that text, alone or inside
+# a UKI. A compressed kernel has no such line and is compared with the file of the running release. Without a
+# boot loader of ours nothing is known about the next kernel, and nothing is refused.
 boots_this_kernel() {
-  local file rest build release
-  build=$(uname -v) release=$(uname -r)
+  local file rest version release
+  version=$(cat "$version_file" 2>/dev/null) release=$(uname -r)
   while IFS=$'\t' read -r file rest; do
-    [[ -n $build ]] && LC_ALL=C grep -qaF -- "$build" "$file" 2>/dev/null && continue
-    cmp -s -- "$modules/$release/vmlinuz" "$file" 2>/dev/null && continue
+    if LC_ALL=C grep -qaF 'Linux version ' "$file" 2>/dev/null; then
+      [[ -n $version ]] && LC_ALL=C grep -qaF -- "$version" "$file" && continue
+    else
+      cmp -s -- "$modules/$release/vmlinuz" "$file" 2>/dev/null && continue
+    fi
     why="$file is not the kernel that runs ($release)"
     return 1
   done < <(next_kernels)

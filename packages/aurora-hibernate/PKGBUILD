@@ -9,16 +9,17 @@ depends=('bash' 'btrfs-progs' 'systemd' 'util-linux' 'coreutils' 'gawk' 'grep' '
 backup=('etc/aurora-hibernate.conf')
 install=aurora-hibernate.install
 source=('aurora-hibernate-setup' 'aurora-hibernate-setup.service' 'aurora-hibernate-audio' 'aurora-hibernate-audio.service'
-        'aurora-hibernate-mounts' 'aurora-hibernate-mounts.service' 'hibernate-units.conf' 'aurora-hibernate.conf' 'README.md' 'LICENSE')
-sha256sums=('4dad7c30da9960ce1a6aaec9dbd7f1c7594d401ec43d6e6c83dd5a9494f6e005'
+        'aurora-hibernate-mounts' 'aurora-hibernate-mounts.service' 'hibernate-units.conf' 'zz-aurora-hibernate.hook' 'aurora-hibernate.conf' 'README.md' 'LICENSE')
+sha256sums=('4010f88be932704bce91f4b64aec0cd9ffc69f196687cabc60f7fb3047f3ff6d'
             '2200c9ca4226252a09806ec4c7066a63b7e1ad8a71b552a5c20c772ff48dc645'
             '94248dab6bb4da009c57184127fd3ff49eab06cb46f32319258adfb35daa266f'
             'ee2fa8e2edcd5749ecb9eb3076edcc09de4fa33e474f378fd16974585f9b619f'
             'ae9e9ea598fb919c2ce5c154540ff334d0acfe283ec53b6f755c84c2f7a86752'
             'c5d4e56181b8ace6644503d294a7590e677ab6a5aa8fce41225bbad93062fccd'
             'fb93ccc8c5cd6d84c14d4fca8278faa967e5ee0714b45c81da5ca92d068dc314'
+            '50ef2fc108efa6e81ca709e0ee6498d10a4303f6e97cbc75eb4bdb77c9878bf5'
             '8c94aea4edbd02047d6fa2b3979f64fde184fe62cb7a93d984f6503edaf86f09'
-            '9da1aee2b969797de71c19967a9aed4417893901717aebb255e2f66dbfce7961'
+            '20736c2a414879a03a5e4a8e81273d879aa24682a048df29873c127122703c76'
             '811207d92b81da5b5e97cdfa52542769d8783325da5b422262ccecfa2d23c5a9')
 check() {
   bash -n aurora-hibernate-setup
@@ -44,6 +45,8 @@ package() {
   for name in systemd-hibernate systemd-hybrid-sleep systemd-suspend-then-hibernate; do
     install -Dm644 hibernate-units.conf "$pkgdir/usr/lib/systemd/system/$name.service.d/50-aurora-hibernate.conf"
   done
+  # After 95-aurora-grub and 99-aurora-limine.
+  install -Dm644 zz-aurora-hibernate.hook "$pkgdir/usr/share/libalpm/hooks/zz-aurora-hibernate.hook"
   install -Dm644 aurora-hibernate.conf "$pkgdir/etc/aurora-hibernate.conf"
   install -Dm644 README.md "$pkgdir/usr/share/doc/$pkgname/README.md"
   install -Dm644 LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
