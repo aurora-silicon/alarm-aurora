@@ -2,7 +2,7 @@ pkgbase=mesa-aurora
 pkgname=('mesa-aurora' 'vulkan-aurora' 'opencl-rusticl-aurora' 'vulkan-lavapipe-aurora')
 epoch=1
 pkgver=27.0.0_devel.202612310853.2529224ca88
-pkgrel=1
+pkgrel=2
 pkgdesc='Aurora Gallium, Vulkan and VA-API drivers for Apple Silicon and PCIe eGPUs'
 arch=('aarch64')
 groups=('aurora-platform-apple-silicon')
@@ -20,7 +20,7 @@ makedepends=('git' 'meson' 'ninja' 'python-mako' 'python-yaml' 'python-packaging
              'rust-bindgen' 'clang' 'llvm' 'libclc' 'spirv-llvm-translator' 'spirv-tools'
              'cbindgen' 'glslang' 'libdrm' 'libelf' 'libva' 'expat' 'libglvnd'
              'libx11' 'libxcb' 'libxext' 'libxfixes' 'libxrandr' 'libxshmfence' 'libxxf86vm'
-             'wayland' 'wayland-protocols' 'vulkan-headers' 'vulkan-icd-loader' 'libdisplay-info'
+             'wayland' 'wayland-protocols' 'vulkan-headers' 'vulkan-icd-loader' 'venus-protocol' 'libdisplay-info'
              'lm_sensors' 'zlib' 'zstd' 'xcb-util-keysyms')
 source=("mesa::git+$url.git#commit=$_commit"
         "syn-2.0.87.tar.gz::https://static.crates.io/crates/syn/2.0.87/download"
@@ -41,7 +41,7 @@ sha256sums=('SKIP'
 options=('!debug')
 _options=(-Dplatforms=x11,wayland
   -Dgallium-drivers=asahi,radeonsi,r600,r300,iris,crocus,nouveau,zink,softpipe
-  -Dvulkan-drivers=asahi,amd,intel,intel_hasvk,nouveau
+  -Dvulkan-drivers=asahi,amd,intel,intel_hasvk,nouveau,virtio
   -Damd-options= -Dgallium-va=enabled
   -Degl=enabled -Dgbm=enabled -Dglx=dri -Dgles1=enabled -Dgles2=enabled
   -Dglvnd=enabled -Dvideo-codecs=all -Dvulkan-layers=device-select
@@ -137,20 +137,20 @@ package_mesa-aurora() {
 
 }
 package_vulkan-aurora() {
-  pkgdesc='Aurora Borealis and PCIe eGPU (RADV, ANV, Hasvk, NVK) Vulkan drivers'
+  pkgdesc='Aurora Borealis, PCIe eGPU (RADV, ANV, Hasvk, NVK), and Virtio (Venus) Vulkan drivers'
   depends=('expat' 'glibc' 'gcc-libs' 'libdrm' 'libdisplay-info' 'libx11' 'libxcb'
            'libxshmfence' 'systemd-libs' 'vulkan-icd-loader' 'wayland'
            'xcb-util-keysyms' 'zlib' 'zstd')
   provides=("vulkan-asahi=$epoch:$pkgver" "vulkan-asahi-aurora=$epoch:$pkgver"
             "vulkan-radeon=$epoch:$pkgver" "vulkan-intel=$epoch:$pkgver"
-            "vulkan-nouveau=$epoch:$pkgver" 'vulkan-driver')
-  conflicts=('vulkan-asahi' 'vulkan-asahi-aurora' 'vulkan-radeon' 'vulkan-intel' 'vulkan-nouveau')
+            "vulkan-nouveau=$epoch:$pkgver" "vulkan-virtio=$epoch:$pkgver" 'vulkan-driver')
+  conflicts=('vulkan-asahi' 'vulkan-asahi-aurora' 'vulkan-radeon' 'vulkan-intel' 'vulkan-nouveau' 'vulkan-virtio')
   replaces=('vulkan-asahi-aurora')
   install -d "$pkgdir/usr/lib" "$pkgdir/usr/share/vulkan/icd.d"
   # The Borealis driver is libvulkan_aurora.so once Mesa renames it, libvulkan_asahi.so before.
   local borealis=aurora drv icd
   [[ -e $srcdir/mesa-stage/usr/lib/libvulkan_aurora.so ]] || borealis=asahi
-  for drv in $borealis radeon intel intel_hasvk nouveau; do
+  for drv in $borealis radeon intel intel_hasvk nouveau virtio; do
     icd="usr/share/vulkan/icd.d/${drv}_icd.$CARCH.json"
     install -Dm755 "$srcdir/mesa-stage/usr/lib/libvulkan_${drv}.so" "$pkgdir/usr/lib/libvulkan_${drv}.so" || return 1
     install -Dm644 "$srcdir/mesa-stage/$icd" "$pkgdir/$icd" || return 1
