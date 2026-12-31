@@ -125,6 +125,7 @@ package_speakerguardd-v2() {
   # false). A plain 'pipewire' was met by an older stock build, so
   # installing this package left those fixes out.
   depends=('glibc' 'gcc-libs' 'python' 'alsa-utils' 'pipewire' 'pipewire-speaker-graph>=3' 'systemd' 'aurora-audio>=4.1.aurora2-11')
+  conflicts=('aurora-speaker-upgrade<0.1-0.64')
   cd "$_src"
   local lx=/usr/lib/speakerguardd-v2 f u
   install -Dm755 target/release/speakerguardd "$pkgdir$lx/speakerguardd"
