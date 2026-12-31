@@ -7,12 +7,15 @@
 # itself: on an Aurora image, aurora-initrd-root mounts the Boot partition read-write (ext4, replaying its
 # journal) and the ESP to find the disk key, before it unlocks the root. An image that still has them
 # mounted would come back over a file system that changed under it. So, before the image:
-#   pre:  unmount every file system at or below /boot and /efi, deepest first. Fails (and the hibernation
-#         does not start) when one stays busy; what was unmounted is mounted again.
+#   pre:  look once more whether the next boot can restore the image (a kernel update may have come since the
+#         start), while the boot loader's files are there. Then unmount every file system at or below /boot and
+#         /efi, deepest first. Fails (and the hibernation does not start) when the next boot cannot, or when one
+#         stays busy; what was unmounted is mounted again.
 #   post: mount them again, outermost first. Runs after the resume and after a refused or failed attempt.
 set -u
 state=${AURORA_HIBERNATE_MOUNTS_STATE:-/run/aurora-hibernate-mounts}
 roots=${AURORA_HIBERNATE_MOUNT_ROOTS:-/boot /efi}
+setup=${AURORA_HIBERNATE_SETUP:-/usr/lib/aurora/aurora-hibernate-setup}
 
 log() { echo "aurora-hibernate-mounts: $*"; }
 
@@ -38,6 +41,7 @@ remount() {
 
 case "${1:-}" in
 pre)
+  "$setup" --check || exit 1
   rm -rf "$state"; mkdir -p "$state"; : > "$state/unmounted"
   mounts > "$state/mounted"
   [ -s "$state/mounted" ] || { log "nothing mounted at or below $roots"; exit 0; }

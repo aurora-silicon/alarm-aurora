@@ -11,6 +11,7 @@ LAYOUT = 'ConditionPathExists=/proc/device-tree/chosen/aura,hibernate-layout'
 UUID = '0a1b2c3d-1111-2222-3333-444455556666'
 PLAIN = f'root=UUID={UUID} rw'
 WORDS = f'resume=UUID={UUID} resume_offset=1050944'
+RUNNING, OTHER = '#1 SMP PREEMPT_DYNAMIC Thu, 31 Dec 2026 05:59:36 +0000', '#1 SMP PREEMPT_DYNAMIC Fri, 01 Jan 2027 07:00:00 +0000'
 UNITS = ('aurora-hibernate-setup.service', 'aurora-hibernate-audio.service', 'aurora-hibernate-mounts.service')
 
 
@@ -90,15 +91,21 @@ esac''')
             (self.esp / 'Aurora/limine').mkdir(parents=True)
             (self.esp / 'Aurora/limine/state').write_text('native\n')
             self.limine_conf.write_text(limine_menu(PLAIN))
+        # The running kernel is every kernel on the ESP and in /boot, until a test says otherwise.
+        stub(self.bin, 'uname', f'case $1 in -v) echo "{RUNNING}" ;; -r) echo 7.4.0-test ;; esac')
+        self.boot = tmp / 'boot'
+        self.boot.mkdir()
+        for n in (1, 2):
+            self.kernel(n)
         # Limine's update: the drop-in's words onto the menu's command line, or a failure.
         stub(self.bin, 'limine-update', f'''echo limine-update "$@" >> {self.calls}
 [[ {int(limine_ok)} == 1 ]] || exit 1
 [[ -d {self.esp}/Aurora ]] || exit 0
 words=$(sed -n 's/.*}}\\(resume=[^"]*\\)".*/\\1/p' {self.dropin} 2>/dev/null)
-printf 'default_entry: 1\\n\\n/Arch Linux ARM (k1)\\n  protocol: linux\\n  cmdline: {PLAIN} %s\\n' "$words" > {self.limine_conf}''')
+printf 'default_entry: 1\\n\\n/Arch Linux ARM (k1)\\n  protocol: linux\\n  path: boot():/Aurora/limine/k1/Image\\n  cmdline: {PLAIN} %s\\n' "$words" > {self.limine_conf}''')
         # bootctl kernel-inspect, for UKIs that uki() made.
         stub(self.bin, 'bootctl', '''[[ $1 == kernel-inspect && -f $2 ]] || exit 1
-printf 'Kernel Type: uki\\n    Cmdline: %s\\n\\n    Version: 7.4.0\\n' "$(cat "$2")"''')
+printf 'Kernel Type: uki\\n    Cmdline: %s\\n\\n    Version: 7.4.0\\n' "$(head -n 1 "$2")"''')
         self.env = {'PATH': f'{self.bin}:/usr/bin:/bin', 'AURORA_HIBERNATE_CONF': str(tmp / 'conf'),
                     'AURORA_HIBERNATE_DT': str(dt), 'AURORA_HIBERNATE_POWER': str(self.power),
                     'AURORA_HIBERNATE_DROPIN': str(self.dropin),
@@ -106,6 +113,9 @@ printf 'Kernel Type: uki\\n    Cmdline: %s\\n\\n    Version: 7.4.0\\n' "$(cat "$
                     'ESP': str(self.esp), 'AURORA_HIBERNATE_GRUB_CFG': str(self.grub_cfg),
                     'AURORA_HIBERNATE_GRUB_MKCONFIG': str(tmp / 'no-grub-mkconfig'),
                     'AURORA_HIBERNATE_BOOTCTL': str(self.bin / 'bootctl'),
+                    'AURORA_HIBERNATE_ONESHOT': str(self.bin / 'oneshot'),
+                    'AURORA_HIBERNATE_BOOT': str(self.boot),
+                    'AURORA_HIBERNATE_MODULES_DIR': str(tmp / 'modules'),
                     'AURORA_HIBERNATE_CMDLINE': str(self.cmdline), 'AURORA_HIBERNATE_MADE': str(self.made),
                     'AURORA_HIBERNATE_MEMINFO': str(tmp / 'meminfo'),
                     'AURORA_OMARCHY_LIMINE_GATE': str(tmp / 'omarchy-limine.enabled')}
@@ -114,10 +124,17 @@ printf 'Kernel Type: uki\\n    Cmdline: %s\\n\\n    Version: 7.4.0\\n' "$(cat "$
         return subprocess.run(['bash', str(PKG / 'aurora-hibernate-setup'), *args], env=self.env,
                               capture_output=True, text=True, timeout=30)
 
-    def uki(self, n, cmdline):
+    def kernel(self, n, build=RUNNING):
+        """Kernel k<n>, for Limine and for GRUB: an Image has its build in the text of /proc/version."""
+        image = b'\0MZ\xff\n%s\0' % f'Linux version 7.4.0-test (x@y) (clang) {build}'.encode()
+        for path in (self.esp / f'Aurora/limine/k{n}/Image', self.boot / f'vmlinuz-k{n}'):
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(image)
+
+    def uki(self, n, cmdline, build=RUNNING):
         path = self.esp / f'Aurora/limine/k{n}/linux.efi'
-        path.parent.mkdir(exist_ok=True)
-        path.write_text(cmdline)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(f'{cmdline}\nLinux version 7.4.0-test (x@y) (clang) {build}\n')
 
     def resume(self):
         return (self.power / 'resume').read_text().strip(), (self.power / 'resume_offset').read_text().strip()
@@ -244,7 +261,7 @@ class AuroraHibernateTests(unittest.TestCase):
             self.assertIn('limine-update', s.calls_text())
             self.assertIn('resume_offset=1050944', s.limine_conf.read_text())
 
-    def test_failed_refresh_offers_nothing_and_keeps_the_old_drop_in(self):
+    def test_failed_refresh_offers_nothing_until_an_update_works(self):
         with tempfile.TemporaryDirectory() as tmp:
             s = Setup(tmp, limine_ok=False)
             s.dropin.parent.mkdir()
@@ -253,7 +270,22 @@ class AuroraHibernateTests(unittest.TestCase):
             self.assertEqual(result.returncode, 1)
             self.assertIn('did not take resume=', result.stdout)
             self.assertEqual(s.resume(), ('0:0', '0'))
-            self.assertIn('resume_offset=1"', s.dropin.read_text())
+            # The words wait in the drop-in: the boot loader's next update, for a new kernel say, adds them.
+            self.assertIn(WORDS, s.dropin.read_text())
+            s.limine_conf.write_text(limine_menu(f'{PLAIN} {WORDS}'))
+            self.assertEqual(s.run().returncode, 0)
+            self.assertEqual(s.resume(), ('259:8', '1050944'))
+        with tempfile.TemporaryDirectory() as tmp:
+            # What the menu says decides, not the exit status: here Limine took the words and a grub.cfg from
+            # before the move could not be written.
+            s = Setup(tmp)
+            s.grub_cfg.write_text('')
+            stub(s.bin, 'grub-mkconfig', 'exit 1')
+            s.env['AURORA_HIBERNATE_GRUB_MKCONFIG'] = str(s.bin / 'grub-mkconfig')
+            result = s.run()
+            self.assertEqual(result.returncode, 0)
+            self.assertIn('reported an error', result.stdout)
+            self.assertEqual(s.resume(), ('259:8', '1050944'))
         with tempfile.TemporaryDirectory() as tmp:
             # Neither Limine nor GRUB of Aurora's, and a command line without the words: nothing offered, and
             # not a failure of this unit (whoever writes that command line has to add them).
@@ -330,19 +362,35 @@ class AuroraHibernateTests(unittest.TestCase):
             s.limine_conf.write_text(limine_menu(None, f'{PLAIN} {WORDS}'))
             self.assertEqual(self.offered(s), (False, True))
 
-    def test_every_kernel_of_this_system_in_grub_counts(self):
-        def entries(*lines):
-            return ''.join(f"menuentry 'k' {{\n\tlinux\t/boot/vmlinuz-k {line}\n\tinitrd /boot/initramfs-k.img\n}}\n"
-                           for line in lines)
+    def test_what_grub_starts_counts(self):
+        def entries(*lines, default='0'):
+            return ('if [ "${next_entry}" ] ; then\n   set default="${next_entry}"\nelse\n   set default="%s"\nfi\n' % default +
+                    ''.join(f"menuentry 'k' {{\n\tlinux\t/@/boot/vmlinuz-k{n} {line}\n\tinitrd /@/boot/initramfs-k{n}.img\n}}\n"
+                            for n, line in enumerate(lines, 1)))
         good, other = f'{PLAIN} {WORDS}', 'root=UUID=99999999-aaaa-bbbb-cccc-dddddddddddd rw'
+        saved = '${saved_entry}'
         with tempfile.TemporaryDirectory() as tmp:
             s = self.current(tmp, boot_loader=None)
-            for lines, want in (((good, good), True), ((good, PLAIN), False), ((PLAIN, good), False),
-                                ((good, other), True), ((other,), False), ((), False),
-                                ((good, 'root=/dev/nvme0n1p8 rw'), False)):
-                with self.subTest(lines=lines):
-                    s.grub_cfg.write_text(entries(*lines))
+            for lines, default, want in (
+                    # The first entry starts.
+                    ((good, PLAIN), '0', True), ((PLAIN, good), '0', False), ((), '0', False), ((other, good), '0', False),
+                    # Any entry can be the saved one.
+                    ((good, good), saved, True), ((good, PLAIN), saved, False), ((PLAIN, good), saved, False),
+                    ((good, other), saved, True), ((other,), saved, False), ((), saved, False),
+                    ((good, 'root=/dev/nvme0n1p8 rw'), saved, False)):
+                with self.subTest(lines=lines, default=default):
+                    s.grub_cfg.write_text(entries(*lines, default=default))
                     self.assertEqual(self.offered(s), (want, not want))
+            # Another kernel: only where it can start.
+            s.kernel(2, OTHER)
+            s.grub_cfg.write_text(entries(good, good))
+            self.assertEqual(self.offered(s), (True, False))
+            s.grub_cfg.write_text(entries(good, good, default=saved))
+            self.assertEqual(self.offered(s), (False, False))
+            # A last line without its newline counts too.
+            s.kernel(2)
+            s.grub_cfg.write_text(entries(good, default=saved) + f'linux /boot/vmlinuz-k2 {PLAIN}')
+            self.assertEqual(self.offered(s), (False, True))
         with tempfile.TemporaryDirectory() as tmp:
             # On the way from GRUB to Limine either can start next.
             s = self.current(tmp)
@@ -353,6 +401,13 @@ class AuroraHibernateTests(unittest.TestCase):
             self.assertEqual(self.offered(s), (False, True))
             s.grub_cfg.write_text(entries(good))
             self.assertEqual(self.offered(s), (True, False))
+            # A tool that reads its input does not swallow the second loader.
+            s.grub_cfg.write_text(entries(PLAIN))
+            s.uki(1, good)
+            s.limine_conf.write_text(limine_menu(None))
+            stub(s.bin, 'bootctl', f'cat > /dev/null; echo "    Cmdline: {good}"')
+            self.assertEqual(self.offered(s), (False, True))
+            s.grub_cfg.write_text(entries(good))
             s.limine_conf.write_text(limine_menu(PLAIN))
             self.assertEqual(self.offered(s), (False, True))
         with tempfile.TemporaryDirectory() as tmp:
@@ -361,6 +416,66 @@ class AuroraHibernateTests(unittest.TestCase):
             (s.tmp / 'omarchy-limine.enabled').write_text('')
             s.grub_cfg.write_text(entries(good))
             self.assertFalse(self.offered(s)[0])
+
+    def test_only_the_running_kernel_restores_its_image(self):
+        good = f'{PLAIN} {WORDS}'
+        with tempfile.TemporaryDirectory() as tmp:
+            s = self.current(tmp)
+            def check():
+                result = s.run('--check')
+                return result.returncode, result.stdout
+            # The previous kernel was picked in the menu: not offered, not a failure, no refresh.
+            s.limine_conf.write_text(limine_menu(good, good))
+            s.kernel(1, OTHER)
+            self.assertEqual(self.offered(s), (False, False))
+            self.assertEqual(s.run().returncode, 0)
+            self.assertIn('Restart first', check()[1])
+            # The other entry being another kernel does not matter.
+            s.kernel(1)
+            s.kernel(2, OTHER)
+            self.assertEqual(self.offered(s), (True, False))
+            before = {f: f.read_bytes() for f in s.tmp.rglob('*') if f.is_file()}
+            self.assertEqual(check(), (0, ''))
+            self.assertEqual({f: f.read_bytes() for f in s.tmp.rglob('*') if f.is_file()}, before)
+            # A kernel update in this session, with the same release name too, and as a UKI.
+            s.kernel(1, OTHER)
+            self.assertEqual(check()[0], 1)
+            s.limine_conf.write_text(limine_menu(None))
+            s.uki(1, good, OTHER)
+            self.assertEqual(check()[0], 1)
+            s.uki(1, good)
+            self.assertEqual(check(), (0, ''))
+            s.uki(1, PLAIN)
+            self.assertIn('would not look for the image', check()[1])
+            # A compressed kernel does not show its build: the file of the running release tells.
+            s.limine_conf.write_text(limine_menu(good))
+            zimage = s.esp / 'Aurora/limine/k1/Image'
+            zimage.write_bytes(b'MZ\0\0zimg')
+            self.assertEqual(check()[0], 1)
+            (s.tmp / 'modules/7.4.0-test').mkdir(parents=True)
+            (s.tmp / 'modules/7.4.0-test/vmlinuz').write_bytes(b'MZ\0\0zimg')
+            self.assertEqual(check(), (0, ''))
+            # A one-time boot entry starts something else, once.
+            s.kernel(1)
+            stub(s.bin, 'oneshot', '[[ $1 == get ]] && echo Arch-Linux-ARM--previous-kernel-7.3-')
+            self.assertIn("start 'Arch-Linux-ARM--previous-kernel-7.3-' once", check()[1])
+            stub(s.bin, 'oneshot', 'exit 1')
+            self.assertEqual(check(), (0, ''))
+            # Someone else's setup, or someone else's boot loader: nothing is known, nothing is refused.
+            s.kernel(1, OTHER)
+            self.assertEqual(check()[0], 1)
+            (s.tmp / 'omarchy-limine.enabled').write_text('')
+            self.assertEqual(check(), (0, ''))
+            (s.tmp / 'omarchy-limine.enabled').unlink()
+            s.dropin.unlink()
+            self.assertEqual(check(), (0, ''))
+        with tempfile.TemporaryDirectory() as tmp:
+            # A boot loader that is not ours: this boot's command line, whatever kernel starts.
+            s = Setup(tmp, boot_loader=None)
+            s.cmdline.write_text(good + '\n')
+            s.kernel(1, OTHER)
+            self.assertEqual(s.run().returncode, 0)
+            self.assertEqual(s.resume(), ('259:8', '1050944'))
 
     def test_offset_counts_kernel_pages(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -558,10 +673,11 @@ esac''')
                                     capture_output=True, text=True, timeout=30)
         self.assertEqual((result.returncode, result.stdout), (0, ''))
 
-    def mounts(self, tmp, busy=(), mounted=('/boot', '/boot/efi')):
+    def mounts(self, tmp, busy=(), mounted=('/boot', '/boot/efi'), check=0):
         tmp = Path(tmp)
         binp, state, log = tmp / 'bin', tmp / 'state', tmp / 'log'
         binp.mkdir()
+        stub(binp, 'setup', f'[[ "$*" == --check ]] || exit 2\n[[ {check} == 0 ]] || {{ echo "not hibernating"; exit {check}; }}')
         (tmp / 'mounted').write_text(''.join(f'{m}\n' for m in mounted))
         stub(binp, 'findmnt', f'''
 case "$*" in
@@ -582,6 +698,7 @@ esac''')
         stub(binp, 'fuser', 'echo "USER PID ACCESS COMMAND" >&2; echo "/boot: root 1 ..c.. bash" >&2')
         run = lambda arg: subprocess.run(['sh', str(PKG / 'aurora-hibernate-mounts'), arg],
                                          env={'PATH': f'{binp}:/usr/bin:/bin',
+                                              'AURORA_HIBERNATE_SETUP': str(binp / 'setup'),
                                               'AURORA_HIBERNATE_MOUNTS_STATE': str(state)},
                                          capture_output=True, text=True, timeout=30)
         return run, log
@@ -593,6 +710,14 @@ esac''')
             self.assertEqual(run('post').returncode, 0)
             self.assertEqual(log.read_text().splitlines(),
                              ['umount /boot/efi', 'umount /boot', 'mount /boot', 'mount /boot/efi'])
+
+    def test_no_hibernation_when_the_next_boot_cannot_restore_it(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            run, log = self.mounts(tmp, check=1)
+            self.assertEqual(run('pre').returncode, 1)
+            self.assertFalse(log.exists())
+            self.assertEqual(run('post').returncode, 0)
+            self.assertFalse(log.exists())
 
     def test_esp_below_a_plain_boot_directory(self):
         # /boot on the root file system, the ESP mounted at /boot/efi: the ESP is still unmounted.

@@ -10,15 +10,15 @@ backup=('etc/aurora-hibernate.conf')
 install=aurora-hibernate.install
 source=('aurora-hibernate-setup' 'aurora-hibernate-setup.service' 'aurora-hibernate-audio' 'aurora-hibernate-audio.service'
         'aurora-hibernate-mounts' 'aurora-hibernate-mounts.service' 'hibernate-units.conf' 'aurora-hibernate.conf' 'README.md' 'LICENSE')
-sha256sums=('9cb05d01b451cd0107ca0aab8e0ebdd1329cce13e164f4655c2f6570323c3f26'
+sha256sums=('4dad7c30da9960ce1a6aaec9dbd7f1c7594d401ec43d6e6c83dd5a9494f6e005'
             '2200c9ca4226252a09806ec4c7066a63b7e1ad8a71b552a5c20c772ff48dc645'
             '94248dab6bb4da009c57184127fd3ff49eab06cb46f32319258adfb35daa266f'
             'ee2fa8e2edcd5749ecb9eb3076edcc09de4fa33e474f378fd16974585f9b619f'
-            '51232a5fdd08e315f6ec4c9404c51c4c22d2c28ad2c9ff784605fe3a7314b997'
+            'ae9e9ea598fb919c2ce5c154540ff334d0acfe283ec53b6f755c84c2f7a86752'
             'c5d4e56181b8ace6644503d294a7590e677ab6a5aa8fce41225bbad93062fccd'
             'fb93ccc8c5cd6d84c14d4fca8278faa967e5ee0714b45c81da5ca92d068dc314'
             '8c94aea4edbd02047d6fa2b3979f64fde184fe62cb7a93d984f6503edaf86f09'
-            '3e7e365eb1796319ef6ff0170c06ec8b8934ea142b1c9e98d657f189a8af3604'
+            '9da1aee2b969797de71c19967a9aed4417893901717aebb255e2f66dbfce7961'
             '811207d92b81da5b5e97cdfa52542769d8783325da5b422262ccecfa2d23c5a9')
 check() {
   bash -n aurora-hibernate-setup

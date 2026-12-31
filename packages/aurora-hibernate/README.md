@@ -27,14 +27,20 @@ aurora-silicon/linux#4187), and an aura whose Stage 2 publishes the layout (aura
   writes the file's device and offset to `/sys/power/resume` and `/sys/power/resume_offset`.
   These Macs boot without EFI variables, so systemd cannot leave `HibernateLocation` for the next
   boot, and logind offers hibernation (`CanHibernate`) only when `resume=` is set. Plasma and
-  GNOME then show Hibernate. When the refresh fails, the old drop-in is put back, nothing is
-  offered, and the unit fails: an image the next boot would not find is never written.
-  What counts is what the next boot starts by default:
+  GNOME then show Hibernate. An image the next boot would not find is never written: when the
+  boot loader does not take the words, nothing is offered and the unit fails. The drop-in stays, so
+  the boot loader's next update adds them. What counts is what the next boot starts by default:
   - Limine: the default entry of `limine.conf`. A kernel image that has its command line inside (a
     UKI) is asked with `bootctl kernel-inspect`.
-  - GRUB: every kernel of this system in `grub.cfg`, as its default can be a saved entry.
+  - GRUB: the first kernel in `grub.cfg` when the menu starts its first entry, else every kernel of
+    this system, as the default can be a saved entry.
   - While the move from GRUB to Limine is pending: both.
   - Any other boot loader: this boot's command line.
+- **The same kernel.** Only the kernel that wrote an image can restore it. When the next boot
+  starts another one, because of a kernel update or because the previous kernel was picked in the
+  boot menu, hibernation is not offered. `aurora-hibernate-mounts.service` looks again right before
+  the image is written and refuses the hibernation until a restart. With a boot loader that is not
+  Aurora's this cannot be checked.
 - **`/boot` and the ESP unmounted across the hibernation.** The resume boot's initramfs runs
   before the image is restored, and on an Aurora image `aurora-initrd-root` mounts the Boot
   partition read-write to find the disk key. `aurora-hibernate-mounts.service` unmounts every file

@@ -1,5 +1,5 @@
 #!/bin/bash
-# aurora-hibernate-setup [--disable|--remove]: give hibernation a swap file and a resume target on a Mac
+# aurora-hibernate-setup [--check|--disable|--remove]: give hibernation a swap file and a resume target on a Mac
 # whose boot loader hands Linux the fixed hibernation layout (aura publishes /chosen/aura,hibernate-layout;
 # the kernel then offers "disk" in /sys/power/state). Runs at every boot (aurora-hibernate-setup.service):
 #   1. makes SWAP_FILE once (btrfs, its own subvolume, NOCOW, starting on a kernel page) and turns it on;
@@ -9,7 +9,11 @@
 #   3. only once the next boot is known to carry those words (the entry the active boot loader starts by
 #      default, or this boot's command line), points /sys/power/resume and resume_offset at the file, so logind offers
 #      hibernation (no EFI variables on these Macs, so logind needs resume= set: CanHibernate is "na"
-#      without it). A failed refresh puts the old drop-in back and offers nothing.
+#      without it). When the boot loader does not take the words, nothing is offered; the drop-in stays, so its
+#      next update adds them. Nor is anything offered when the next boot starts another kernel than the running
+#      one, which alone can restore the image.
+# --check (aurora-hibernate-mounts, right before an image is written) looks at the next boot once more: a kernel
+# update may have come since. It changes nothing.
 # Refuses an encrypted root whose swap file would be on an unencrypted device.
 # --disable (HIBERNATE=no runs it too) withdraws the resume target, the drop-in and the boot loader's words
 # and turns the file off; --remove (the package's pre_remove) also deletes the file and the subvolume this
@@ -30,6 +34,9 @@ grub_cfg=${AURORA_HIBERNATE_GRUB_CFG:-/boot/grub/grub.cfg}
 grub_mkconfig=${AURORA_HIBERNATE_GRUB_MKCONFIG:-/usr/bin/grub-mkconfig}
 cmdline_file=${AURORA_HIBERNATE_CMDLINE:-/proc/cmdline}
 bootctl=${AURORA_HIBERNATE_BOOTCTL:-/usr/bin/bootctl}
+oneshot=${AURORA_HIBERNATE_ONESHOT:-/usr/lib/aurora/aurora-limine-oneshot}
+boot=${AURORA_HIBERNATE_BOOT:-/boot}
+modules=${AURORA_HIBERNATE_MODULES_DIR:-/usr/lib/modules}
 made=${AURORA_HIBERNATE_MADE:-/var/lib/aurora-hibernate/made}
 meminfo=${AURORA_HIBERNATE_MEMINFO:-/proc/meminfo}
 # Omarchy's own Limine manager owns the ESP when this exists, and aurora-limine-update then does nothing.
@@ -47,9 +54,10 @@ log() { echo "aurora-hibernate: $*"; }
 mode=setup
 case ${1:-} in
   '') ;;
+  --check) mode=check ;;
   --disable) mode=disable ;;
   --remove) mode=remove ;;
-  *) echo "usage: $0 [--disable|--remove]" >&2; exit 2 ;;
+  *) echo "usage: $0 [--check|--disable|--remove]" >&2; exit 2 ;;
 esac
 [[ $mode != setup || $HIBERNATE != no ]] || mode=disable
 
@@ -73,10 +81,66 @@ managed_loaders() {
   fi
   [[ ! -f $grub_cfg ]] || echo grub
 }
+# The kernels the next boot may start, one per line: FILE<tab>COMMAND LINE. An empty line when a loader's
+# configuration does not tell; no line at all without a boot loader of ours.
+next_kernels() {
+  local loader
+  while read -r loader; do "${loader}_next" < /dev/null; done < <(managed_loaders)
+}
+# Limine: the default entry only. The others (another kernel, the previous one, GRUB) boot when someone picks
+# them, and drop_stale_image looks after that. The command line is in the menu for a kernel that Limine loads
+# itself, and inside the file for a UKI.
+limine_next() {
+  local line default=1 entry=0 protocol='' path='' cmdline='' file
+  [[ -r $limine_conf ]] || { echo; return; }
+  while read -r line || [[ -n $line ]]; do
+    case $line in
+      default_entry:*) default=${line#*:}; default=${default// } ;;
+      /*|+/*) entry=$(( entry + 1 )) ;;
+      *) [[ $entry == "$default" ]] || continue
+         case $line in
+           protocol:*) protocol=${line#*:}; protocol=${protocol// } ;;
+           path:*) path=${line#*:}; path=${path# } ;;
+           cmdline:*) cmdline=${line#*:} ;;
+         esac ;;
+    esac
+  done < "$limine_conf"
+  [[ $path == 'boot():/'* ]] || { echo; return; }
+  file=$esp/${path#'boot():/'}
+  if [[ $protocol == efi && -z $cmdline ]]; then
+    cmdline=$("$bootctl" kernel-inspect "$file" 2>/dev/null | sed -n 's/^ *Cmdline: //p')
+  fi
+  printf '%s\t%s\n' "$file" "$cmdline"
+}
+# GRUB: the first kernel when the menu starts its first entry. Otherwise the default is a saved entry, and
+# every kernel of this system counts. Another system's kernels (os-prober's, with a root= of their own) don't.
+grub_next() {
+  local line root file some=0 first=0
+  [[ -r $grub_cfg ]] || { echo; return; }
+  [[ $(sed -n 's/^[[:space:]]*set default=//p' "$grub_cfg" | grep -v next_entry | tr -d "\"'" | sort -u) != 0 ]] || first=1
+  root=$(findmnt -n -o UUID -T /) || root=''
+  while read -r line || [[ -n $line ]]; do
+    [[ $line == linux[[:space:]]* ]] || continue
+    if (( ! first )); then
+      [[ $line != *[[:space:]]root=UUID=* || $line == *[[:space:]]root=UUID="$root"* ]] || continue
+    fi
+    line=${line#linux[[:space:]]}
+    file=${line%%[[:space:]]*}
+    # GRUB counts the path from the file system the kernel is on, which may be /boot itself.
+    printf '%s\t%s\n' "$boot/${file##*/}" "${line#"$file"}"
+    some=1
+    (( ! first )) || return 0
+  done < "$grub_cfg"
+  (( some )) || echo
+}
+why=''
 # Whether the next boot looks for an image in the swap file.
 boot_carries() {
-  local loader some=0
-  while read -r loader; do some=1; "${loader}_carries" || return 1; done < <(managed_loaders)
+  local file cmdline some=0
+  while IFS=$'\t' read -r file cmdline; do
+    some=1
+    resumes "$cmdline" || { why="${file:-the menu names no kernel}${file:+ starts without them}"; return 1; }
+  done < <(next_kernels)
   (( some )) || resumes "$(cat "$cmdline_file" 2>/dev/null)"
 }
 # Whether a boot with this command line resumes from the swap file ("words"). The last resume= and the last
@@ -93,42 +157,19 @@ resumes() {
   done
   [[ $target == "${words[0]}" && $offset == "${words[1]}" ]]
 }
-# Limine: the default entry only. The others (another kernel, the previous one, GRUB) boot when someone picks
-# them, and drop_stale_image looks after that. The command line is in the menu for a kernel that Limine loads
-# itself, and inside the file for a UKI.
-limine_carries() {
-  local line default=1 entry=0 protocol='' path='' cmdline=''
-  [[ -r $limine_conf ]] || return 1
-  while read -r line || [[ -n $line ]]; do
-    case $line in
-      default_entry:*) default=${line#*:}; default=${default// } ;;
-      /*) entry=$(( entry + 1 )) ;;
-      *) [[ $entry == "$default" ]] || continue
-         case $line in
-           protocol:*) protocol=${line#*:}; protocol=${protocol// } ;;
-           path:*) path=${line#*:}; path=${path# } ;;
-           cmdline:*) cmdline=${line#*:} ;;
-         esac ;;
-    esac
-  done < "$limine_conf"
-  if [[ $protocol == efi && -z $cmdline ]]; then
-    [[ $path == 'boot():/'* ]] || return 1
-    cmdline=$("$bootctl" kernel-inspect "$esp/${path#'boot():/'}" 2>/dev/null | sed -n 's/^ *Cmdline: //p')
-  fi
-  resumes "$cmdline"
-}
-# GRUB: every kernel of this system, because its default entry can be a saved one. Another system's kernels
-# (os-prober's, with a root= of their own) don't count.
-grub_carries() {
-  local line root some=0
-  [[ -r $grub_cfg ]] || return 1
-  root=$(findmnt -n -o UUID -T /) || root=''
-  while read -r line; do
-    [[ $line == linux[[:space:]]* ]] || continue
-    [[ $line != *[[:space:]]root=UUID=* || $line == *[[:space:]]root=UUID="$root"* ]] || continue
-    some=1; resumes "$line" || return 1
-  done < "$grub_cfg"
-  (( some ))
+# Whether the next boot starts the kernel that runs now. Only that one restores the image: arm64 compares the
+# build (uname -v), and so does this, as an uncompressed Image has that text in it, alone or inside a UKI. A
+# compressed kernel is compared with the file of the running release. Without a boot loader of ours nothing is
+# known about the next kernel, and nothing is refused.
+boots_this_kernel() {
+  local file rest build release
+  build=$(uname -v) release=$(uname -r)
+  while IFS=$'\t' read -r file rest; do
+    [[ -n $build ]] && LC_ALL=C grep -qaF -- "$build" "$file" 2>/dev/null && continue
+    cmp -s -- "$modules/$release/vmlinuz" "$file" 2>/dev/null && continue
+    why="$file is not the kernel that runs ($release)"
+    return 1
+  done < <(next_kernels)
 }
 withdraw_resume() {
   # 0:0 is no device: the kernel forgets the target and logind stops offering hibernation.
@@ -147,6 +188,18 @@ kernel_page_size() {
   esac
 }
 page=$(kernel_page_size)
+
+if [[ $mode == check ]]; then
+  # Without our drop-in, someone else set hibernation up.
+  read -ra words < <(sed -n 's/^GRUB_CMDLINE_LINUX=.*\(resume=UUID=[^ "]*\) \(resume_offset=[0-9]*\)"$/\1 \2/p' "$dropin" 2>/dev/null) || true
+  [[ ${#words[@]} == 2 && -n $(managed_loaders) ]] || exit 0
+  boot_carries || { log "not hibernating: the next boot would not look for the image ($why)"; exit 1; }
+  boots_this_kernel || { log "not hibernating: the next boot could not restore the image, $why. Restart first"; exit 1; }
+  once=$([[ -x $oneshot && $(managed_loaders) == *limine* ]] && "$oneshot" get 2>/dev/null) || once=''
+  [[ -z $once ]] || { log "not hibernating: the next boot is set to start '$once' once. Restart first"; exit 1; }
+  exit 0
+fi
+
 in_use() { swapon --show=NAME --noheadings | grep -xF -- "$1" >/dev/null; }
 
 # This boot has mounted the file systems that an image in FILE remembers, so nothing may ever resume it: a
@@ -284,8 +337,6 @@ devno=$(mountpoint -x "$device" 2>/dev/null) || { log "no block device for $SWAP
 
 want="GRUB_CMDLINE_LINUX=\"\${GRUB_CMDLINE_LINUX:+\$GRUB_CMDLINE_LINUX }resume=UUID=$uuid resume_offset=$offset\""
 words=("resume=UUID=$uuid" "resume_offset=$offset")
-old=""
-[[ -f $dropin ]] && old=$(cat "$dropin")
 if [[ "$(grep -v '^#' "$dropin" 2>/dev/null)" != "$want" ]] || ! boot_carries; then
   mkdir -p "${dropin%/*}"
   printf '# Written by aurora-hibernate-setup: the swap file hibernation writes its image to.\n%s\n' "$want" > "$dropin.new" &&
@@ -297,14 +348,20 @@ if [[ "$(grep -v '^#' "$dropin" 2>/dev/null)" != "$want" ]] || ! boot_carries; t
     log "no Limine menu or GRUB configuration of Aurora's boots this Mac: add ${words[*]} to its kernel command line; no hibernation until a boot carries them"
     exit 0
   fi
-  if ! refresh_boot_loader || ! boot_carries; then
-    # The next boot would not find the image: put the old drop-in back and offer no hibernation.
-    if [[ -n $old ]]; then printf '%s\n' "$old" > "$dropin"; else rm -f "$dropin"; fi
-    refresh_boot_loader
+  refresh_boot_loader || log "refreshing the boot loader reported an error"
+  if ! boot_carries; then
+    # The next boot would not find the image: offer no hibernation. The drop-in stays: an update of the boot
+    # loader that fails now, for want of room on the ESP for example, adds the words when it works again.
     withdraw_resume
-    log "the boot loader did not take resume=: no hibernation this boot"
+    log "the boot loader did not take resume= ($why): no hibernation this boot"
     exit 1
   fi
+fi
+if ! boots_this_kernel; then
+  # Another kernel was picked in the boot menu, or an update came since: fine, and over with the next restart.
+  withdraw_resume
+  log "$why, and only that one can restore its image: no hibernation until a boot of the default kernel"
+  exit 0
 fi
 
 # The swap is on, so the kernel finds no image behind this (it refuses a swap area in use).
