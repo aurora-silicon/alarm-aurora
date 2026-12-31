@@ -236,7 +236,7 @@ class AlarmRecipeTests(unittest.TestCase):
         self.assertEqual(module.tl.merge_decision(items, None), (True, []))
 
     def test_fex_and_steam_versions_carry_the_commit_time_and_commit(self):
-        for key, base, epoch in (('fex-emu', '2610', ''), ('aurora-steam-native', '0', '1:')):
+        for key, base, epoch in (('fex-emu', '2611.1', ''), ('aurora-steam-native', '0', '1:')):
             with self.subTest(package=key):
                 item = self.item(key)
                 module.update_recipe(self.root, item, TODAY)

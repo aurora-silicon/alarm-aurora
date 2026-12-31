@@ -211,7 +211,13 @@ chroot "$mountroot" pacman -Q aurora-fido
 # Fail the image if any graphics package has escaped the host Mesa version.
 mesa_version=$(chroot "$mountroot" pacman -Q mesa-aurora | awk '{print $2}')
 for package in vulkan-aurora mesa-aurora-fex-guest aurora-flatpak-gl; do
-  [[ $(chroot "$mountroot" pacman -Q "$package" | awk '{print $2}') == "$mesa_version" ]]
+  version=$(chroot "$mountroot" pacman -Q "$package" | awk '{print $2}')
+  # A fractional pkgrel is a guest-only rebuild of the same host release.
+  if [[ $package == mesa-aurora-fex-guest ]]; then
+    pkgrel=${version##*-}
+    version=${version%-*}-${pkgrel%%.*}
+  fi
+  [[ $version == "$mesa_version" ]]
 done
 for branch in 25.08 26.08; do
   chroot "$mountroot" flatpak info --system "org.freedesktop.Platform.GL.aurora/aarch64/$branch"

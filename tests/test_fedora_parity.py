@@ -34,7 +34,12 @@ class ParityTests(unittest.TestCase):
                                 'aurora-flatpak-gl-x86_64')]
         for field in ('epoch', 'pkgver', 'pkgrel', '_commit'):
             values = [re.search(rf'^{field}=(.*)$', text, re.M)[1] for text in recipes]
+            if field == 'pkgrel':
+                self.assertRegex(values[1], rf'^{re.escape(values[0])}(?:\.[1-9][0-9]*)?$')
+                values[1] = values[1].split('.')[0]
             self.assertEqual(len(set(values)), 1, (field, values))
+        for package in ('mesa-aurora', 'vulkan-aurora'):
+            self.assertIn(package + '=$epoch:$pkgver-${pkgrel%%.*}"', recipes[1])
         for text in recipes[1:]:
             self.assertIn('_sha256=' + sources['mesa-aurora']['sha256'], text)
 
