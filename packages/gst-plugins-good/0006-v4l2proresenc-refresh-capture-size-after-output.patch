@@ -1,0 +1,138 @@
+From: David Tal <95068538+tuxpepe1893@users.noreply.github.com>
+Date: Tue, 22 Dec 2026 13:16:00 +0200
+Subject: [PATCH] v4l2videoenc: refresh ProRes capture size after setting raw input
+
+The coded queue is configured first. apple-prores derives its buffer
+size from the current raw format and updates it when OUTPUT is set.
+For example, encoding 640x480 NV16 on a fresh device changes the coded
+size from 6340608 to 999424 bytes. Using the initial size causes the
+allocator to reject every correctly sized capture buffer.
+
+Keep the CAPTURE first ordering required by the V4L2 encoder API. Set
+the raw format during ProRes allocation and query CAPTURE again before
+configuring its buffer pool. Keep the allocator bounds check intact and
+leave negotiation for the other encoders unchanged.
+
+Signed-off-by: David Tal <95068538+tuxpepe1893@users.noreply.github.com>
+---
+diff --git a/sys/v4l2/gstv4l2videoenc.c b/sys/v4l2/gstv4l2videoenc.c
+--- a/sys/v4l2/gstv4l2videoenc.c
++++ b/sys/v4l2/gstv4l2videoenc.c
+@@ -33,6 +33,7 @@
+ 
+ #include "gstv4l2object.h"
+ #include "gstv4l2videoenc.h"
++#include "gstv4l2proresenc.h"
+ 
+ #include <string.h>
+ #include <glib/gi18n-lib.h>
+@@ -614,6 +615,7 @@
+   GstV4l2Error error = GST_V4L2_ERROR_INIT;
+   GstCaps *outcaps;
+   GstVideoCodecState *output;
++  gboolean prores = GST_IS_V4L2_PRORES_ENC (self);
+ 
+   GST_DEBUG_OBJECT (self, "Setting format: %" GST_PTR_FORMAT, state->caps);
+ 
+@@ -641,10 +643,20 @@
+   output = gst_video_encoder_set_output_state (encoder, outcaps, state);
+   gst_video_codec_state_unref (output);
+ 
+-  if (!gst_video_encoder_negotiate (encoder))
++  if (prores)
++    self->pending_input_caps = state->caps;
++  ret = gst_video_encoder_negotiate (encoder);
++  self->pending_input_caps = NULL;
++  if (!ret || (prores && !GST_V4L2_IS_ACTIVE (self->v4l2output))) {
++    if (prores) {
++      gst_v4l2_object_stop (self->v4l2output);
++      gst_v4l2_object_stop (self->v4l2capture);
++    }
+     return FALSE;
++  }
+ 
+-  if (!gst_v4l2_object_set_format (self->v4l2output, state->caps, &error)) {
++  if (!prores &&
++      !gst_v4l2_object_set_format (self->v4l2output, state->caps, &error)) {
+     gst_v4l2_error (self, &error);
+     return FALSE;
+   }
+@@ -1254,6 +1266,56 @@
+   }
+ }
+ 
++/* The ProRes driver derives coded size from the raw size and chroma.
++ * CAPTURE S_FMT comes first and can still report the previous raw format.
++ * Finish setting OUTPUT and read back CAPTURE before configuring its pool. */
++static gboolean
++gst_v4l2_video_enc_update_prores_format (GstV4l2VideoEnc * self)
++{
++  GstV4l2Object *capture = self->v4l2capture;
++  struct v4l2_format fmt = { .type = capture->type };
++  GstV4l2Error error = GST_V4L2_ERROR_INIT;
++  guint size;
++
++  if (!gst_v4l2_object_set_format (self->v4l2output,
++          self->pending_input_caps, &error)) {
++    gst_v4l2_error (self, &error);
++    return FALSE;
++  }
++
++  if (capture->ioctl (capture->video_fd, VIDIOC_G_FMT, &fmt) < 0) {
++    GST_ERROR_OBJECT (self, "Cannot read ProRes capture format: %s",
++        g_strerror (errno));
++    return FALSE;
++  }
++
++  if (fmt.type != capture->type ||
++      fmt.fmt.pix.pixelformat != capture->format.fmt.pix.pixelformat) {
++    GST_ERROR_OBJECT (self, "Unexpected ProRes capture format");
++    return FALSE;
++  }
++
++  if (V4L2_TYPE_IS_MULTIPLANAR (fmt.type)) {
++    if (fmt.fmt.pix_mp.num_planes != 1) {
++      GST_ERROR_OBJECT (self, "Unexpected ProRes capture plane count: %u",
++          fmt.fmt.pix_mp.num_planes);
++      return FALSE;
++    }
++    size = fmt.fmt.pix_mp.plane_fmt[0].sizeimage;
++  } else {
++    size = fmt.fmt.pix.sizeimage;
++  }
++
++  if (!size) {
++    GST_ERROR_OBJECT (self, "Empty ProRes capture buffer");
++    return FALSE;
++  }
++
++  capture->format = fmt;
++  GST_V4L2_SIZE (capture) = size;
++  return TRUE;
++}
++
+ static gboolean
+ gst_v4l2_video_enc_decide_allocation (GstVideoEncoder *
+     encoder, GstQuery * query)
+@@ -1279,6 +1341,10 @@
+   }
+   gst_caps_unref (caps);
+ 
++  if (self->pending_input_caps &&
++      !gst_v4l2_video_enc_update_prores_format (self))
++    goto done;
++
+   /* best effort */
+   gst_v4l2_object_setup_padding (self->v4l2capture);
+ 
+diff --git a/sys/v4l2/gstv4l2videoenc.h b/sys/v4l2/gstv4l2videoenc.h
+--- a/sys/v4l2/gstv4l2videoenc.h
++++ b/sys/v4l2/gstv4l2videoenc.h
+@@ -62,6 +62,7 @@
+ 
+   /* State */
+   GstVideoCodecState *input_state;
++  GstCaps *pending_input_caps;  /* borrowed during ProRes negotiation */
+   gboolean active;
+   GstFlowReturn output_flow;
+ 
