@@ -9,6 +9,8 @@ ROOT = Path(__file__).resolve().parents[1]
 PKG = ROOT / 'packages/aurora-hibernate'
 LAYOUT = 'ConditionPathExists=/proc/device-tree/chosen/aura,hibernate-layout'
 UUID = '0a1b2c3d-1111-2222-3333-444455556666'
+PLAIN = f'root=UUID={UUID} rw'
+WORDS = f'resume=UUID={UUID} resume_offset=1050944'
 UNITS = ('aurora-hibernate-setup.service', 'aurora-hibernate-audio.service', 'aurora-hibernate-mounts.service')
 
 
@@ -17,6 +19,20 @@ def ini(path):
     parser.optionxform = str
     parser.read_string(path.read_text())
     return parser
+
+
+def limine_menu(*entries, default=1):
+    """A menu as aurora-limine-update writes it. An entry is a command line, or None for a UKI, whose
+    command line is not in the menu but in the file."""
+    menu = f'# Written by aurora-limine-update\ntimeout: 0\ndefault_entry: {default}\nremember_last_entry: no\n'
+    for n, cmdline in enumerate(entries, 1):
+        menu += f'\n/Arch Linux ARM (k{n})\n'
+        if cmdline is None:
+            menu += f'  protocol: efi\n  path: boot():/Aurora/limine/k{n}/linux.efi\n'
+        else:
+            menu += (f'  protocol: linux\n  path: boot():/Aurora/limine/k{n}/Image\n'
+                     f'  module_path: boot():/Aurora/limine/k{n}/initramfs.img\n  cmdline: {cmdline}\n')
+    return menu
 
 
 def stub(bindir, name, body):
@@ -73,19 +89,23 @@ esac''')
         if boot_loader == 'limine':
             (self.esp / 'Aurora/limine').mkdir(parents=True)
             (self.esp / 'Aurora/limine/state').write_text('native\n')
-            self.limine_conf.write_text('cmdline: root=UUID=%s rw\n' % UUID)
+            self.limine_conf.write_text(limine_menu(PLAIN))
         # Limine's update: the drop-in's words onto the menu's command line, or a failure.
         stub(self.bin, 'limine-update', f'''echo limine-update "$@" >> {self.calls}
 [[ {int(limine_ok)} == 1 ]] || exit 1
 [[ -d {self.esp}/Aurora ]] || exit 0
 words=$(sed -n 's/.*}}\\(resume=[^"]*\\)".*/\\1/p' {self.dropin} 2>/dev/null)
-echo "cmdline: root=UUID={UUID} rw $words" > {self.limine_conf}''')
+printf 'default_entry: 1\\n\\n/Arch Linux ARM (k1)\\n  protocol: linux\\n  cmdline: {PLAIN} %s\\n' "$words" > {self.limine_conf}''')
+        # bootctl kernel-inspect, for UKIs that uki() made.
+        stub(self.bin, 'bootctl', '''[[ $1 == kernel-inspect && -f $2 ]] || exit 1
+printf 'Kernel Type: uki\\n    Cmdline: %s\\n\\n    Version: 7.4.0\\n' "$(cat "$2")"''')
         self.env = {'PATH': f'{self.bin}:/usr/bin:/bin', 'AURORA_HIBERNATE_CONF': str(tmp / 'conf'),
                     'AURORA_HIBERNATE_DT': str(dt), 'AURORA_HIBERNATE_POWER': str(self.power),
                     'AURORA_HIBERNATE_DROPIN': str(self.dropin),
                     'AURORA_HIBERNATE_LIMINE_UPDATE': str(self.bin / 'limine-update'),
                     'ESP': str(self.esp), 'AURORA_HIBERNATE_GRUB_CFG': str(self.grub_cfg),
                     'AURORA_HIBERNATE_GRUB_MKCONFIG': str(tmp / 'no-grub-mkconfig'),
+                    'AURORA_HIBERNATE_BOOTCTL': str(self.bin / 'bootctl'),
                     'AURORA_HIBERNATE_CMDLINE': str(self.cmdline), 'AURORA_HIBERNATE_MADE': str(self.made),
                     'AURORA_HIBERNATE_MEMINFO': str(tmp / 'meminfo'),
                     'AURORA_OMARCHY_LIMINE_GATE': str(tmp / 'omarchy-limine.enabled')}
@@ -93,6 +113,11 @@ echo "cmdline: root=UUID={UUID} rw $words" > {self.limine_conf}''')
     def run(self, *args):
         return subprocess.run(['bash', str(PKG / 'aurora-hibernate-setup'), *args], env=self.env,
                               capture_output=True, text=True, timeout=30)
+
+    def uki(self, n, cmdline):
+        path = self.esp / f'Aurora/limine/k{n}/linux.efi'
+        path.parent.mkdir(exist_ok=True)
+        path.write_text(cmdline)
 
     def resume(self):
         return (self.power / 'resume').read_text().strip(), (self.power / 'resume_offset').read_text().strip()
@@ -214,7 +239,7 @@ class AuroraHibernateTests(unittest.TestCase):
             self.assertEqual(s.run().returncode, 0)
             self.assertNotIn('limine-update', s.calls_text())
             # Same drop-in but a menu without the words (an earlier refresh that failed): refreshed again.
-            s.limine_conf.write_text(f'cmdline: root=UUID={UUID} rw\n')
+            s.limine_conf.write_text(limine_menu(PLAIN))
             self.assertEqual(s.run().returncode, 0)
             self.assertIn('limine-update', s.calls_text())
             self.assertIn('resume_offset=1050944', s.limine_conf.read_text())
@@ -254,6 +279,88 @@ class AuroraHibernateTests(unittest.TestCase):
             s.cmdline.write_text(f'root=UUID={UUID} resume=UUID={UUID} resume_offset=1050944\n')
             self.assertEqual(s.run().returncode, 0)
             self.assertEqual(s.resume(), ('259:8', '1050944'))
+
+    def offered(self, s):
+        """Whether hibernation is offered, and whether the boot loader was refreshed for it."""
+        (s.power / 'resume').write_text('0:0\n')
+        s.calls.unlink(missing_ok=True)
+        s.run()
+        return s.resume()[0] != '0:0', 'limine-update' in s.calls_text()
+
+    def current(self, tmp, **kwargs):
+        """A setup whose drop-in is up to date and whose boot loader refresh fails: what the menu says decides."""
+        s = Setup(tmp, limine_ok=False, **kwargs)
+        s.dropin.parent.mkdir()
+        s.dropin.write_text(f'GRUB_CMDLINE_LINUX="${{GRUB_CMDLINE_LINUX:+$GRUB_CMDLINE_LINUX }}{WORDS}"\n')
+        return s
+
+    def test_only_the_default_entry_of_the_menu_counts(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            s = self.current(tmp)
+            good, stale = f'{PLAIN} {WORDS}', f'{PLAIN} resume=UUID={UUID} resume_offset=7'
+            for menu, want in ((limine_menu(good), True),
+                               (limine_menu(good, PLAIN), True),
+                               (limine_menu(PLAIN, good), False),
+                               (limine_menu(PLAIN, good, default=2), True),
+                               (limine_menu(good, PLAIN, default=2), False),
+                               (limine_menu(stale), False),
+                               # The initramfs takes the last ones, and noresume before any.
+                               (limine_menu(f'{stale} {WORDS}'), True),
+                               (limine_menu(f'{good} resume_offset=7'), False),
+                               (limine_menu(f'{good} noresume'), False),
+                               (limine_menu(f'{good}0'), False),
+                               ('', False)):
+                with self.subTest(menu=menu):
+                    s.limine_conf.write_text(menu)
+                    self.assertEqual(self.offered(s), (want, not want))
+
+    def test_the_command_line_of_a_uki_is_in_the_file(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            s = self.current(tmp)
+            # A Mac with an exec window: the menu has UKIs only, so no command line at all.
+            s.limine_conf.write_text(limine_menu(None, None))
+            self.assertEqual(self.offered(s), (False, True))
+            s.uki(1, PLAIN)
+            s.uki(2, f'{PLAIN} {WORDS}')
+            self.assertEqual(self.offered(s), (False, True))
+            s.uki(1, f'{PLAIN} {WORDS}')
+            self.assertEqual(self.offered(s), (True, False))
+            # The entry behind it, for Macs without the window, does not speak for the UKI.
+            s.uki(1, PLAIN)
+            s.limine_conf.write_text(limine_menu(None, f'{PLAIN} {WORDS}'))
+            self.assertEqual(self.offered(s), (False, True))
+
+    def test_every_kernel_of_this_system_in_grub_counts(self):
+        def entries(*lines):
+            return ''.join(f"menuentry 'k' {{\n\tlinux\t/boot/vmlinuz-k {line}\n\tinitrd /boot/initramfs-k.img\n}}\n"
+                           for line in lines)
+        good, other = f'{PLAIN} {WORDS}', 'root=UUID=99999999-aaaa-bbbb-cccc-dddddddddddd rw'
+        with tempfile.TemporaryDirectory() as tmp:
+            s = self.current(tmp, boot_loader=None)
+            for lines, want in (((good, good), True), ((good, PLAIN), False), ((PLAIN, good), False),
+                                ((good, other), True), ((other,), False), ((), False),
+                                ((good, 'root=/dev/nvme0n1p8 rw'), False)):
+                with self.subTest(lines=lines):
+                    s.grub_cfg.write_text(entries(*lines))
+                    self.assertEqual(self.offered(s), (want, not want))
+        with tempfile.TemporaryDirectory() as tmp:
+            # On the way from GRUB to Limine either can start next.
+            s = self.current(tmp)
+            s.limine_conf.write_text(limine_menu(good))
+            s.grub_cfg.write_text(entries(PLAIN))
+            self.assertEqual(self.offered(s), (True, False))
+            (s.esp / 'Aurora/limine/state').write_text('pending\n')
+            self.assertEqual(self.offered(s), (False, True))
+            s.grub_cfg.write_text(entries(good))
+            self.assertEqual(self.offered(s), (True, False))
+            s.limine_conf.write_text(limine_menu(PLAIN))
+            self.assertEqual(self.offered(s), (False, True))
+        with tempfile.TemporaryDirectory() as tmp:
+            # Omarchy's Limine starts this Mac, whatever a grub.cfg that is still there says.
+            s = self.current(tmp, boot_loader=None)
+            (s.tmp / 'omarchy-limine.enabled').write_text('')
+            s.grub_cfg.write_text(entries(good))
+            self.assertFalse(self.offered(s)[0])
 
     def test_offset_counts_kernel_pages(self):
         with tempfile.TemporaryDirectory() as tmp:

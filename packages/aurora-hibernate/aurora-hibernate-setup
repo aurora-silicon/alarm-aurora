@@ -6,8 +6,8 @@
 #   2. keeps resume=UUID=<fs> resume_offset=<pages> in /etc/default/grub.d/60-aurora-hibernate.cfg, so
 #      systemd-hibernate-resume in the initramfs finds the image, and refreshes Limine or GRUB when it changes
 #      or when the boot loader's configuration lacks the words;
-#   3. only once the next boot is known to carry those words (the active boot loader's configuration, or
-#      this boot's command line), points /sys/power/resume and resume_offset at the file, so logind offers
+#   3. only once the next boot is known to carry those words (the entry the active boot loader starts by
+#      default, or this boot's command line), points /sys/power/resume and resume_offset at the file, so logind offers
 #      hibernation (no EFI variables on these Macs, so logind needs resume= set: CanHibernate is "na"
 #      without it). A failed refresh puts the old drop-in back and offers nothing.
 # Refuses an encrypted root whose swap file would be on an unencrypted device.
@@ -29,6 +29,7 @@ limine_conf=${AURORA_HIBERNATE_LIMINE_CONF:-$esp/limine.conf}
 grub_cfg=${AURORA_HIBERNATE_GRUB_CFG:-/boot/grub/grub.cfg}
 grub_mkconfig=${AURORA_HIBERNATE_GRUB_MKCONFIG:-/usr/bin/grub-mkconfig}
 cmdline_file=${AURORA_HIBERNATE_CMDLINE:-/proc/cmdline}
+bootctl=${AURORA_HIBERNATE_BOOTCTL:-/usr/bin/bootctl}
 made=${AURORA_HIBERNATE_MADE:-/var/lib/aurora-hibernate/made}
 meminfo=${AURORA_HIBERNATE_MEMINFO:-/proc/meminfo}
 # Omarchy's own Limine manager owns the ESP when this exists, and aurora-limine-update then does nothing.
@@ -60,23 +61,74 @@ refresh_boot_loader() {
   if [[ -f $grub_cfg && -x $grub_mkconfig ]]; then "$grub_mkconfig" -o "$grub_cfg" >/dev/null 2>&1 || rc=1; fi
   return $rc
 }
-# The configuration file of the boot loader this package refreshes and that boots this Mac: Limine's menu
-# (aurora-limine-update's), else GRUB's. None: the boot loader is someone else's (Omarchy's Limine manager,
-# the boot arguments of a development boot), and only this boot's command line tells.
-managed_config() {
-  if [[ -f $limine_state && ! -e $omarchy_gate ]]; then echo "$limine_conf"
-  elif [[ -f $grub_cfg ]]; then echo "$grub_cfg"
+# The boot loaders this package refreshes and that may start this Mac next: Limine's menu
+# (aurora-limine-update's), else GRUB's; both while the move from GRUB to Limine is pending. None: the boot
+# loader is someone else's (Omarchy's Limine manager, the boot arguments of a development boot), and only this
+# boot's command line tells.
+managed_loaders() {
+  [[ ! -e $omarchy_gate ]] || return 0
+  if [[ -f $limine_state ]]; then
+    echo limine
+    [[ $(<"$limine_state") == pending && -f $grub_cfg ]] || return 0
   fi
+  [[ ! -f $grub_cfg ]] || echo grub
 }
-# Whether the next boot carries WORDS.
+# Whether the next boot looks for an image in the swap file.
 boot_carries() {
-  local file; file=$(managed_config)
-  has_words "${file:-$cmdline_file}" "$@"
+  local loader some=0
+  while read -r loader; do some=1; "${loader}_carries" || return 1; done < <(managed_loaders)
+  (( some )) || resumes "$(cat "$cmdline_file" 2>/dev/null)"
 }
-has_words() {
-  local file=$1 w; shift
-  [[ -r $file ]] || return 1
-  for w; do grep -qE "(^|[[:space:]])${w//./\\.}([[:space:]]|$)" "$file" || return 1; done
+# Whether a boot with this command line resumes from the swap file ("words"). The last resume= and the last
+# resume_offset= count, and noresume beats both, as in systemd-hibernate-resume-generator.
+resumes() {
+  local list=() w target='' offset=''
+  read -ra list <<< "$1" || true
+  for w in ${list[@]+"${list[@]}"}; do
+    case $w in
+      resume=*) target=$w ;;
+      resume_offset=*) offset=$w ;;
+      noresume) return 1 ;;
+    esac
+  done
+  [[ $target == "${words[0]}" && $offset == "${words[1]}" ]]
+}
+# Limine: the default entry only. The others (another kernel, the previous one, GRUB) boot when someone picks
+# them, and drop_stale_image looks after that. The command line is in the menu for a kernel that Limine loads
+# itself, and inside the file for a UKI.
+limine_carries() {
+  local line default=1 entry=0 protocol='' path='' cmdline=''
+  [[ -r $limine_conf ]] || return 1
+  while read -r line || [[ -n $line ]]; do
+    case $line in
+      default_entry:*) default=${line#*:}; default=${default// } ;;
+      /*) entry=$(( entry + 1 )) ;;
+      *) [[ $entry == "$default" ]] || continue
+         case $line in
+           protocol:*) protocol=${line#*:}; protocol=${protocol// } ;;
+           path:*) path=${line#*:}; path=${path# } ;;
+           cmdline:*) cmdline=${line#*:} ;;
+         esac ;;
+    esac
+  done < "$limine_conf"
+  if [[ $protocol == efi && -z $cmdline ]]; then
+    [[ $path == 'boot():/'* ]] || return 1
+    cmdline=$("$bootctl" kernel-inspect "$esp/${path#'boot():/'}" 2>/dev/null | sed -n 's/^ *Cmdline: //p')
+  fi
+  resumes "$cmdline"
+}
+# GRUB: every kernel of this system, because its default entry can be a saved one. Another system's kernels
+# (os-prober's, with a root= of their own) don't count.
+grub_carries() {
+  local line root some=0
+  [[ -r $grub_cfg ]] || return 1
+  root=$(findmnt -n -o UUID -T /) || root=''
+  while read -r line; do
+    [[ $line == linux[[:space:]]* ]] || continue
+    [[ $line != *[[:space:]]root=UUID=* || $line == *[[:space:]]root=UUID="$root"* ]] || continue
+    some=1; resumes "$line" || return 1
+  done < "$grub_cfg"
+  (( some ))
 }
 withdraw_resume() {
   # 0:0 is no device: the kernel forgets the target and logind stops offering hibernation.
@@ -234,18 +286,18 @@ want="GRUB_CMDLINE_LINUX=\"\${GRUB_CMDLINE_LINUX:+\$GRUB_CMDLINE_LINUX }resume=U
 words=("resume=UUID=$uuid" "resume_offset=$offset")
 old=""
 [[ -f $dropin ]] && old=$(cat "$dropin")
-if [[ "$(grep -v '^#' "$dropin" 2>/dev/null)" != "$want" ]] || ! boot_carries "${words[@]}"; then
+if [[ "$(grep -v '^#' "$dropin" 2>/dev/null)" != "$want" ]] || ! boot_carries; then
   mkdir -p "${dropin%/*}"
   printf '# Written by aurora-hibernate-setup: the swap file hibernation writes its image to.\n%s\n' "$want" > "$dropin.new" &&
     mv -f "$dropin.new" "$dropin" || { rm -f "$dropin.new"; log "could not write $dropin"; withdraw_resume; exit 1; }
   log "kernel command line: ${words[*]}"
-  if [[ -z $(managed_config) ]] && ! boot_carries "${words[@]}"; then
+  if [[ -z $(managed_loaders) ]] && ! boot_carries; then
     # Not a boot loader this package refreshes: whoever writes its command line has to add the words.
     withdraw_resume
     log "no Limine menu or GRUB configuration of Aurora's boots this Mac: add ${words[*]} to its kernel command line; no hibernation until a boot carries them"
     exit 0
   fi
-  if ! refresh_boot_loader || ! boot_carries "${words[@]}"; then
+  if ! refresh_boot_loader || ! boot_carries; then
     # The next boot would not find the image: put the old drop-in back and offer no hibernation.
     if [[ -n $old ]]; then printf '%s\n' "$old" > "$dropin"; else rm -f "$dropin"; fi
     refresh_boot_loader

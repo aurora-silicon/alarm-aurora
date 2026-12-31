@@ -23,13 +23,18 @@ aurora-silicon/linux#4187), and an aura whose Stage 2 publishes the layout (aura
   `resume=UUID=<file system> resume_offset=<pages>`, which `systemd-hibernate-resume` in the
   initramfs reads. Limine (`aurora-limine-update`) and GRUB are refreshed when it changes, and
   again at any boot whose boot loader configuration lacks the words.
-- **The resume target, last.** Only once the active boot loader's configuration (Limine's
-  `limine.conf`, else GRUB's `grub.cfg`, else this boot's command line) carries those words, the
-  unit writes the file's device and offset to `/sys/power/resume` and `/sys/power/resume_offset`.
+- **The resume target, last.** Only once the next boot is known to carry those words, the unit
+  writes the file's device and offset to `/sys/power/resume` and `/sys/power/resume_offset`.
   These Macs boot without EFI variables, so systemd cannot leave `HibernateLocation` for the next
   boot, and logind offers hibernation (`CanHibernate`) only when `resume=` is set. Plasma and
   GNOME then show Hibernate. When the refresh fails, the old drop-in is put back, nothing is
   offered, and the unit fails: an image the next boot would not find is never written.
+  What counts is what the next boot starts by default:
+  - Limine: the default entry of `limine.conf`. A kernel image that has its command line inside (a
+    UKI) is asked with `bootctl kernel-inspect`.
+  - GRUB: every kernel of this system in `grub.cfg`, as its default can be a saved entry.
+  - While the move from GRUB to Limine is pending: both.
+  - Any other boot loader: this boot's command line.
 - **`/boot` and the ESP unmounted across the hibernation.** The resume boot's initramfs runs
   before the image is restored, and on an Aurora image `aurora-initrd-root` mounts the Boot
   partition read-write to find the disk key. `aurora-hibernate-mounts.service` unmounts every file
