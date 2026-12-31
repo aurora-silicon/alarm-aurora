@@ -1,15 +1,15 @@
 # x86 payload for the aarch64 FEX host. CI builds this recipe on x86_64 Arch.
 pkgname=mesa-aurora-fex-guest
 epoch=1
-pkgver=27.0.0_devel.202612232225.6e98bc6c876
+pkgver=27.0.0_devel.202612310853.2529224ca88
 pkgrel=1
 pkgdesc='Aurora Mesa x86_64 and i686 graphics layer for the FEX guest'
 arch=('any')
 url='https://github.com/aurora-silicon/mesa'
-license=('MIT')
-_commit=6e98bc6c8765cdc25fcf0a51d140827123203449
-_sha256=ec9a2bc0710804da536c70943a8fe9f2ae51141d8f02acce2f97473a0aae4601
-makedepends=('meson' 'ninja' 'gcc-libs' 'gcc' 'lib32-gcc-libs' 'lib32-glibc' 'clang' 'llvm' 'libclc'
+license=('MIT' 'GPL-2.0-or-later' 'LGPL-2.1-or-later')
+_commit=2529224ca88b352f41c25ad49548e920925b78aa
+_sha256=ea96137f7f17e4f28707d7701710b51a568bca38aa07e8d349600fae3e835150
+makedepends=('glibc' 'meson' 'ninja' 'gcc-libs' 'gcc' 'lib32-gcc-libs' 'lib32-glibc' 'clang' 'llvm' 'libclc'
              'spirv-llvm-translator' 'spirv-tools' 'glslang' 'rust' 'rust-bindgen' 'cbindgen'
              'python-mako' 'python-yaml' 'python-packaging' 'python-ply' 'python-pycparser'
              'wayland-protocols' 'libdrm' 'lib32-libdrm' 'libelf' 'lib32-libelf' 'wayland' 'lib32-wayland'
@@ -24,7 +24,7 @@ source=("mesa-$_commit.tar.gz::https://codeload.github.com/aurora-silicon/mesa/t
         aurora-fex-mesa.service
         60-aurora-fex-mesa-upgrade.hook
         graphics_provider.json)
-sha256sums=('ec9a2bc0710804da536c70943a8fe9f2ae51141d8f02acce2f97473a0aae4601' 'bb5094ed9c5377aae62925f57c7f3c3f75bd3d64b2cd70647277398bc4aa19f3'
+sha256sums=('ea96137f7f17e4f28707d7701710b51a568bca38aa07e8d349600fae3e835150' 'bb5094ed9c5377aae62925f57c7f3c3f75bd3d64b2cd70647277398bc4aa19f3'
             'acd1e005a05bd8e229300a846863b6fcb3c29f389d66d9c8b903cb5d70913503'
             'ee9a8cdc6c19a194246c4e8695245ec84a72d85e5c907278a9c82a73cc44c8e7')
 # The embedded x86 layer is not linked against the host's libraries.
@@ -135,10 +135,21 @@ check() {
 }
 
 package() {
-  depends=("mesa-aurora=$epoch:$pkgver-$pkgrel" "vulkan-aurora=$epoch:$pkgver-$pkgrel" 'util-linux')
+  # A fractional pkgrel is a guest-only rebuild of the same host release.
+  depends=("mesa-aurora=$epoch:$pkgver-${pkgrel%%.*}" "vulkan-aurora=$epoch:$pkgver-${pkgrel%%.*}" 'util-linux')
   local layer="$pkgdir/usr/share/guestos/aurora-fex-mesa-layer"
   install -d "$layer" "$pkgdir/usr/share/guestos/aurora-fex-mesa"
   cp -a "$srcdir/layer/usr" "$layer/"
+  # Minimal guest roots can lack the native tool for Steam's library cache.
+  # A dynamically linked tool would depend on the guest image's libc.
+  local tool="$layer/usr/bin/ldconfig"
+  install -Dm755 /usr/bin/ldconfig "$tool" || return 1
+  local headers
+  headers=$(LC_ALL=C readelf -lWd "$tool") || return 1
+  if grep -Eq 'INTERP|\(NEEDED\)' <<< "$headers"; then
+    echo 'The FEX guest needs a static ldconfig' >&2
+    return 1
+  fi
   rm -rf "$layer/usr/include" "$layer/usr/lib/pkgconfig" "$layer/usr/lib32/pkgconfig"
   # The guest root has no libdisplay-info, which libvulkan_asahi needs.
   cp -L /usr/lib/libdisplay-info.so.4 "$layer/usr/lib/"
