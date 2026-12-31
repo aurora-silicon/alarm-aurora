@@ -419,7 +419,9 @@ if [[ -d $previous ]] && ! room_for_copies; then
   replaced='' decided=1
 fi
 
-# Menu: GRUB's timeout and hidden style carry over.
+# Menu: GRUB's timeout and hidden style carry over. Limine's auto-scaling only
+# switches to 2x2 at >=2560x1440, which leaves smaller Retina panels (e.g. J700
+# at 2408x1506) at 1x1; set term_font_scale: 2x2 globally for all HiDPI panels.
 read -r timeout style < <(env -i PATH=/usr/bin:/bin "$BASH" -c '
   [[ -r $1 ]] && . "$1"; for d in "$2"/*.cfg; do [[ -r $d ]] && . "$d"; done
   printf "%s %s\n" "${GRUB_TIMEOUT:-5}" "${GRUB_TIMEOUT_STYLE:-menu}"' grub-defaults "$grub_cfg" "$grub_dropins")
@@ -431,7 +433,7 @@ publish_menu() {
     printf '%s\n' "$HEADER"
     printf 'timeout: %s\n' "$timeout"
     [[ $style != hidden ]] || printf 'quiet: yes\n'
-    printf 'default_entry: 1\nremember_last_entry: no\n'
+    printf 'default_entry: 1\nremember_last_entry: no\nterm_font_scale: 2x2\n'
     if (( uki )); then
       for k in "${kernels[@]}"; do
         printf '\n/%s (%s, UKI)\n  protocol: efi\n  path: boot():/Aurora/limine/%s/linux.efi\n' "$name" "$k" "$k"

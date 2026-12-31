@@ -320,6 +320,7 @@ class UpdateTests(Fixture):
 quiet: yes
 default_entry: 1
 remember_last_entry: no
+term_font_scale: 2x2
 
 /Aurora Linux (linux-aurora)
   protocol: linux
@@ -389,6 +390,7 @@ remember_last_entry: no
 quiet: yes
 default_entry: 1
 remember_last_entry: no
+term_font_scale: 2x2
 
 /Aurora Linux (linux-aurora, UKI)
   protocol: efi
@@ -436,7 +438,10 @@ remember_last_entry: no
         self.ctxr('apple,j700', 'apple,t8140', 'apple,arm-platform')
         self.update()
         self.assertTrue((self.esp / 'Aurora/limine/linux-aurora/linux.efi').is_file())
-        self.assertIn('/Aurora Linux (linux-aurora, UKI)\n  protocol: efi\n', (self.esp / 'limine.conf').read_text())
+        conf = (self.esp / 'limine.conf').read_text()
+        self.assertIn('/Aurora Linux (linux-aurora, UKI)\n  protocol: efi\n', conf)
+        header = conf.split('\n/', 1)[0].splitlines()
+        self.assertIn('term_font_scale: 2x2', header)
 
     def test_no_ctxr_window_keeps_linux_entries_and_drops_old_ukis(self):
         for compatible, monitor_free in ((('apple,j274', 'apple,t8103'), True),
@@ -761,8 +766,23 @@ fi
         write(self.grub, self.grub.read_text().replace('GRUB_TIMEOUT=5', 'GRUB_TIMEOUT=7'))
         write(self.esp / 'Aurora/limine/state', 'pending\n')
         self.update()
-        head = (self.esp / 'limine.conf').read_text().splitlines()[1:3]
-        self.assertEqual(head, ['timeout: 7', 'default_entry: 1'])
+        lines = (self.esp / 'limine.conf').read_text().splitlines()
+        self.assertEqual(lines[1:5], ['timeout: 7', 'default_entry: 1', 'remember_last_entry: no', 'term_font_scale: 2x2'])
+
+    def test_term_font_scale_is_global_across_phases(self):
+        for phase in ('pending', 'switched', 'native'):
+            with self.subTest(phase=phase):
+                self.setUp()
+                write(self.esp / 'Aurora/limine/state', f'{phase}\n')
+                if phase == 'switched':
+                    write(self.esp / 'EFI/grub/grubaa64.efi', b'GRUB EFI')
+                elif phase == 'native':
+                    self.grub_efi.unlink()
+                self.update()
+                conf = (self.esp / 'limine.conf').read_text()
+                header, rest = conf.split('\n/', 1)
+                self.assertIn('\nterm_font_scale: 2x2', header)
+                self.assertNotIn('term_font_scale', rest)
 
     def test_unset_grub_timeout_vars_still_produce_quiet_one_second_menu(self):
         write(self.grub, 'GRUB_CMDLINE_LINUX="rootflags=subvol=root"\n'
