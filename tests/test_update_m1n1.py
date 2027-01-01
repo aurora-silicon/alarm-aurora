@@ -442,7 +442,7 @@ FEDORA_BLOBS = {
     'test_bootchain.py': '0f38ff2f459d26a7d77e01bfe47a5d3a9d83c4e1',
     'aurora-stage2-commit.service': '741bacf9ee8eed1f4760542ea932ae4499d6d309',
     'aurora-stage2-guard.service': '693a255c2bedb707e55fb0e7db45ae9d9d87949d',
-    'aurora-stage2-guard.timer': '02dfb37c3eb71a9531276a026b25c62ac84ef1cb',
+    'aurora-stage2-guard.timer': '3662e1e053f8c976044715685c45fd03305a3752',
     '90-aurora-stage2.preset': 'e7e350b52d42ea65cae85d97bb1bb5cf778c1608',
 }
 # fedora-aurora packages/kernel-aurora/dtb-abi: both kernels declare one generation.
@@ -450,6 +450,11 @@ FEDORA_DTB_ABI = 'd00491fd7e5bb6fa28c517a0bb32b8b506539d4d'
 
 
 class Recipes(unittest.TestCase):
+    def test_the_stage2_guard_does_not_count_the_wait_for_the_disk_password(self):
+        timer = (ROOT / 'packages/update-aura' / 'aurora-stage2-guard.timer').read_text()
+        self.assertRegex(timer, r'(?m)^OnActiveSec=12min$')
+        self.assertNotIn('OnBootSec', timer)
+
     def test_the_package_ships_the_tested_files(self):
         recipe = PKGBUILD.read_text()
         sources = recipe.split('sha256sums=', 1)[0]
@@ -491,7 +496,7 @@ class Recipes(unittest.TestCase):
         self.assertIn('vercmp "$2" 20261023-4', install)
         self.assertRegex(PKGBUILD.read_text(), r'(?m)^pkgname=update-aura$')
         self.assertRegex(PKGBUILD.read_text(), r'(?m)^pkgver=20261023$')
-        self.assertRegex(PKGBUILD.read_text(), r'(?m)^pkgrel=33$')
+        self.assertRegex(PKGBUILD.read_text(), r'(?m)^pkgrel=34$')
         self.assertIn("depends+=('aurora-stub-tools>=0.1.0-1')", PKGBUILD.read_text())
         self.assertIn("aurora-upgrade-offer.sh", PKGBUILD.read_text())
         self.assertRegex(PKGBUILD.read_text(), r"(?m)^conflicts=\('asahi-scripts' 'aurora-sep<1-33'\)$")
