@@ -22,7 +22,8 @@
 # modules; they go back to /usr/lib/modules/<release> without the files that mark an installed kernel. Only a
 # kernel that runs is kept, so one that never started cannot take its place. It gives way when the ESP is short.
 # No failure to keep it stops the new kernel. When the new kernel itself cannot be written, the running one stays the
-# default and gets its modules back. /etc/aurora/no-previous-kernel turns this off;
+# default and gets its modules back. When pacman stops before any hook could do that, aurora-limine-modules.service
+# does it at the next start (--restore-modules). /etc/aurora/no-previous-kernel turns this off;
 # --forget-previous removes it (aurora-limine-migrate --undo).
 set -uo pipefail
 clean=1; [[ ${1:-} != --no-clean ]] || clean=0
@@ -50,6 +51,16 @@ HEADER='# Written by aurora-limine-update from /etc/default/grub, /etc/default/g
 
 log() { echo "aurora-limine-update: $*"; }
 fail() { echo "aurora-limine-update: $*" >&2; exit 1; }
+
+# At the start of a kernel whose modules pacman removed without finishing the update. The ESP is not mounted yet.
+if [[ ${1:-} == --restore-modules ]]; then
+  [[ -f $kept_modules/$running/modules.dep && ! -f $modules/$running/modules.dep ]] || exit 0
+  install -d "$modules/$running" && touch "$modules/$running/.aurora-previous" &&
+    cp -aln "$kept_modules/$running/." "$modules/$running/" || fail "cannot put the modules of $running back"
+  log "a kernel update did not finish; the modules of $running are back"
+  log "to finish it, run: sudo pacman -S linux-aurora"
+  exit 0
+fi
 
 # Yield to Omarchy's Limine UKI manager when it owns the ESP loader.
 [[ ! -e $omarchy_gate ]] || exit 0
@@ -82,6 +93,8 @@ release_newer() {
 # Before the transaction: hard-link the running kernel's modules aside, if the ESP copy is that kernel.
 keep_modules() {
   local from=$modules/$running k f
+  # Set aside by an update that did not finish: the only copy.
+  [[ -f $from/modules.dep || ! -f $kept_modules/$running/modules.dep ]] || return 0
   rm -rf "$kept_modules"
   [[ -f $from/pkgbase && -f $from/modules.dep ]] || return 0
   k=$(<"$from/pkgbase"); [[ $k =~ ^[A-Za-z0-9._+-]+$ && $(release_of "$dir/$k") == "$running" ]] || return 0
