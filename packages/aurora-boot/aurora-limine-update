@@ -71,6 +71,14 @@ generation_of() {
   if [[ $g =~ ^[1-9][0-9]{0,8}$ ]]; then printf '%s' "$g"; else printf 0; fi
 }
 
+# Whether kernel release A is strictly newer than release B.
+# Normalizes -rcN to ~rcN so pre-releases sort before their final release under sort -V.
+release_newer() {
+  [[ $1 != "$2" ]] || return 1
+  local a=${1//-rc/~rc} b=${2//-rc/~rc}
+  [[ $(LC_ALL=C printf '%s\n%s\n' "$a" "$b" | sort -V | tail -n 1) == "$a" ]]
+}
+
 # Before the transaction: hard-link the running kernel's modules aside, if the ESP copy is that kernel.
 keep_modules() {
   local from=$modules/$running k f
@@ -341,20 +349,24 @@ trees_suit() {
   (( g >= lowest && g > 0 ))
 }
 
-# Whether the kept kernel can be offered: a whole copy this Mac can boot, its modules, device trees that suit it, and
-# no package of that release.
+# Whether the kept kernel can be offered: a whole copy this Mac can boot, its modules, device trees that suit it,
+# no package of that release, and not strictly newer than every installed kernel (left behind by a downgrade).
 previous_ok() {
-  local r k
+  local r k has_newer=0
   r=$(release_of "$previous")
   [[ -n $r && -f $modules/$r/modules.dep ]] || return 1
-  for k in "${kernels[@]}"; do [[ ${release[$k]} != "$r" ]] || return 1; done
+  for k in "${kernels[@]}"; do
+    [[ ${release[$k]} != "$r" ]] || return 1
+    release_newer "$r" "${release[$k]}" || has_newer=1
+  done
+  (( has_newer )) || return 1
   trees_suit "$modules/$r" || return 1
   if (( uki )); then [[ -s $previous/linux.efi ]]
   else [[ -s $previous/Image && -s $previous/initramfs.img ]]; fi
 }
 
 # The kernel this boot runs, if the installed one replaces it: its ESP copy is what started.
-replaced=''
+replaced='' downgraded=''
 if [[ -e $keep_off ]]; then
   drop_previous
   rm -rf "$kept_modules"
@@ -364,12 +376,21 @@ else
     [[ $(release_of "$dir/$k") == "$running" && ${release[$k]} != "$running" && ! -f $modules/$running/pkgbase ]] || continue
     if [[ -e $modules_cleanup ]]; then
       log "not keeping $running: kernel-modules-hook removes its modules at the next boot"
+    elif release_newer "$running" "${release[$k]}"; then
+      log "not keeping $running: downgraded to ${release[$k]}; keeping its modules would block the next upgrade"
+      downgraded=$k
     elif [[ ! -f $kept_modules/$running/modules.dep ]]; then
       log "not keeping $running: its modules are gone"
     elif ! trees_suit "$kept_modules/$running"; then
       log "not keeping $running: it needs older device trees than ${release[$k]}, which Stage 2 no longer has"
     else replaced=$k; fi
   done
+  if [[ -n $downgraded ]]; then
+    prev_rel=$(release_of "$previous")
+    if [[ -n $prev_rel ]] && release_newer "$prev_rel" "${release[$downgraded]}"; then
+      drop_previous
+    fi
+  fi
 fi
 if [[ -n $replaced ]]; then
   # After a run that stopped behind the menu switch, this boot started from the .next pair, and the standard names
@@ -545,6 +566,7 @@ fi
 
 # Only retire copies after publishing the menu that no longer references them.
 prune_copies
+[[ -z $downgraded ]] || decided=1
 clean_modules "$(release_of "$previous")"
 
 # The vfat driver sets the FAT dirty bit while the ESP is mounted read-write; clear it.
