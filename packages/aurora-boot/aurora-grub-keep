@@ -1,0 +1,65 @@
+#!/bin/bash
+# SPDX-License-Identifier: MIT
+# On a Mac that starts through GRUB, /boot holds one kernel and its initramfs, and mkinitcpio's hook 60 removes both
+# before pacman unpacks anything. They come back after the transaction, and pacman skips those hooks when a package
+# fails to unpack or on Ctrl-C: nothing is left to start. Keep the old pair until the new one is complete.
+#
+#   aurora-grub-keep save     59, before mkinitcpio removes the pair: link it into /boot/aurora-previous
+#   aurora-grub-keep back     61, right after it: the pair is in place again while pacman works
+#   aurora-grub-keep clear    89, before mkinitcpio writes the new pair: never a new kernel with an old initramfs
+#   aurora-grub-keep finish   97, after it: drop the old pair, or put it back if the new one is not complete
+#
+# GRUB and update-aura don't read /boot/aurora-previous. No failure here stops an update.
+set -u
+
+root=${AURORA_GRUB_KEEP_ROOT:-}  # for the tests
+name=linux-aurora
+kernel=vmlinuz-$name initrd=initramfs-$name.img saved=aurora-previous
+
+[[ -f $root/boot/grub/grub.cfg && -x $root/usr/bin/grub-mkconfig ]] || exit 0
+# Limine starts from the ESP, which keeps its own copy.
+[[ ! -f $root/boot/efi/Aurora/limine/state ]] || exit 0
+[[ ! -e $root/var/lib/omarchy/limine.enabled || ! -f $root/etc/default/limine ]] || exit 0
+cd "$root/boot" || exit 0
+
+# bsdtar reads the initramfs to its end, so one that a full disk cut short doesn't count.
+whole() { [[ -s $1/$kernel && -s $1/$initrd ]] && bsdtar -tf "$1/$initrd" >/dev/null 2>&1; }
+# The old pair must not take the space that the new one needs.
+room() {
+  local free need
+  free=$(df --output=avail -B1 . | tail -n 1) && need=$(stat -c %s "$kernel" "$initrd" | paste -sd+) || return
+  (( free > (need) * 3 / 2 ))
+}
+put_back() { ln -f "$saved/$kernel" "$saved/$initrd" .; }
+
+case ${1:-} in
+save)
+  # An incomplete pair is what an earlier update left: then the saved one is the only one that starts.
+  whole . || exit 0
+  rm -rf "$saved"
+  room || { echo "aurora-grub-keep: /boot is nearly full, the old kernel can't be kept during this update" >&2; exit 0; }
+  mkdir "$saved" && ln "$kernel" "$initrd" "$saved/" || rm -rf "$saved"
+  ;;
+back)
+  ! whole "$saved" || put_back
+  ;;
+clear)
+  ! whole "$saved" || rm -f "$kernel" "$initrd"
+  ;;
+finish)
+  [[ -d $saved ]] || exit 0
+  if whole . || ! whole "$saved" || ! grep -lqx "$name" "$root"/usr/lib/modules/*/pkgbase 2>/dev/null; then
+    rm -rf "$saved"
+    exit 0
+  fi
+  put_back && "$root/usr/bin/grub-mkconfig" -o "$root/boot/grub/grub.cfg"
+  echo "aurora-grub-keep: the new kernel's start files are not complete; the old kernel stays in the menu" >&2
+  echo "aurora-grub-keep: to finish the update, run: sudo pacman -S $name" >&2
+  exit 1
+  ;;
+*)
+  echo "usage: aurora-grub-keep save|back|clear|finish" >&2
+  exit 2
+  ;;
+esac
+exit 0

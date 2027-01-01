@@ -1,11 +1,11 @@
 pkgname=aurora-boot
 pkgver=20261018
-pkgrel=56
+pkgrel=57
 pkgdesc='Aurora Alarm boot integration'
 arch=('any')
 license=('MIT')
 url='https://github.com/aurora-silicon/alarm-aurora'
-source=('90-aurora.conf' 'initialize-keyring' 'aurora-alarm-keyring.service' 'aurora-boot.hook' '80-aurora-image.preset' 'aurora-usb4.install' 'aurora-display.install' 'aurora-early-kms.install' 'aurora-early-kms' 'aurora-early-kms.service' '40-aurora-console.cfg' 'aurora-grub.hook' 'aurora-early-kms-wait' 'aurora-kms-handover.service' '45-aurora-mte.cfg' '10-aurora-kmod-static-nodes.conf' 'aurora-limine-migrate' 'aurora-limine-update' 'aurora-limine-cmdline' 'aurora-ubootvar' 'aurora-limine-oneshot' 'aurora-limine.hook' 'aurora-limine-keep.hook' 'aurora-limine-confirm.service' 'aurora-limine.initcpio-post' 'aurora-limine-check' 'aurora-lib-guard.install' 'aurora-lib-guard.hook' 'aurora-lib-guard' 'aurora-lib-guard.service' 'aurora-install-modules' 'aurora-initrd-check' 'aurora-initrd-check-all' 'aurora-initrd-check.hook')
+source=('90-aurora.conf' 'initialize-keyring' 'aurora-alarm-keyring.service' 'aurora-boot.hook' '80-aurora-image.preset' 'aurora-usb4.install' 'aurora-display.install' 'aurora-early-kms.install' 'aurora-early-kms' 'aurora-early-kms.service' '40-aurora-console.cfg' 'aurora-grub.hook' 'aurora-early-kms-wait' 'aurora-kms-handover.service' '45-aurora-mte.cfg' '10-aurora-kmod-static-nodes.conf' 'aurora-limine-migrate' 'aurora-limine-update' 'aurora-limine-cmdline' 'aurora-ubootvar' 'aurora-limine-oneshot' 'aurora-limine.hook' 'aurora-limine-keep.hook' 'aurora-limine-confirm.service' 'aurora-limine.initcpio-post' 'aurora-limine-check' 'aurora-lib-guard.install' 'aurora-lib-guard.hook' 'aurora-lib-guard' 'aurora-lib-guard.service' 'aurora-install-modules' 'aurora-initrd-check' 'aurora-initrd-check-all' 'aurora-initrd-check.hook' 'aurora-grub-keep' 'aurora-grub-keep.hook')
 sha256sums=('50b7a7a281eec75ee350db73052d35377c0298340fd185ee1bb1721189d3f657'
             'd48870e0eb131c58b92147cd99663fd731ef3c956540b48e598e5c7989123fdd'
             'd1abff109369303df4e5ead2977d2642e0c13ce8a43a8841b97f9625aed6b59c'
@@ -39,7 +39,9 @@ sha256sums=('50b7a7a281eec75ee350db73052d35377c0298340fd185ee1bb1721189d3f657'
             'd99f6323612fb4c50884caad332f63091b1028fe9889dbda8f8d30d1176f920e'
             'eeed7299e113bfef5242844e376a9fced3be2790258940bf46605e5189167a6e'
             '170a643f961c8e9d4a16eac3da80dbe250e68585190ac2904565fae0511842ab'
-            'f1145de0b5b5cda50bfa4fa8fd77b044ba52dd0b58418e8c2a2bc8f8656bfa64')
+            'f1145de0b5b5cda50bfa4fa8fd77b044ba52dd0b58418e8c2a2bc8f8656bfa64'
+            '9fbb1ba8f5aeb1c51a949354e3dc708ca79bcca4d0b14d55a1d819a84666f335'
+            '952ab98d51520a191c14b3537ce69aada46b086995e034217ca82985e861a6bd')
 package() {
   # T6050 boots without arm64.nomte (45-aurora-mte.cfg): aura 1.0.0b13 reserves the MTE tag
   # storage, and linux-aurora 7.3.0.aurora1-37 keeps MTE off on an Apple SoC that reserves none.
@@ -70,6 +72,14 @@ package() {
   install -Dm755 aurora-initrd-check "$pkgdir/usr/libexec/aurora/aurora-initrd-check"
   install -Dm755 aurora-initrd-check-all "$pkgdir/usr/libexec/aurora/aurora-initrd-check-all"
   install -Dm644 aurora-initrd-check.hook "$pkgdir/usr/share/libalpm/hooks/96-aurora-initrd-check.hook"
+  # Around mkinitcpio's 60- and 90- hooks, which remove and write /boot's only kernel.
+  install -Dm755 aurora-grub-keep "$pkgdir/usr/lib/aurora/aurora-grub-keep"
+  local step number mode when
+  for step in 59:save:PreTransaction 61:back:PreTransaction 89:clear:PostTransaction 97:finish:PostTransaction; do
+    IFS=: read -r number mode when <<<"$step"
+    sed "s/@MODE@/$mode/; s/@WHEN@/$when/" aurora-grub-keep.hook |
+      install -Dm644 /dev/stdin "$pkgdir/usr/share/libalpm/hooks/$number-aurora-grub-keep.hook"
+  done
   # Limine: opt-in move from GRUB (aurora-limine-migrate), docs/limine-boot.md. GRUB stays installed.
   local f
   for f in aurora-limine-migrate aurora-limine-update aurora-limine-cmdline aurora-ubootvar aurora-limine-oneshot aurora-limine-check; do

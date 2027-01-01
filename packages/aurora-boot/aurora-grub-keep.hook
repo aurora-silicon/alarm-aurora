@@ -1,0 +1,12 @@
+# One of four, see /usr/lib/aurora/aurora-grub-keep: a cut-off update must not leave a GRUB Mac without a kernel.
+[Trigger]
+Operation = Install
+Operation = Upgrade
+Operation = Remove
+Type = Path
+Target = usr/lib/modules/*/vmlinuz
+
+[Action]
+Description = Keeping the old kernel until the new one is complete (@MODE@)...
+When = @WHEN@
+Exec = /usr/lib/aurora/aurora-grub-keep @MODE@
