@@ -133,12 +133,13 @@ transaction, and they go back to `/usr/lib/modules/<release>` without `pkgbase`,
 - Only a kernel that is running is kept. After two upgrades without a restart, the entry is still the kernel that runs.
 - If pacman stops before the new kernel is in place, the Mac still starts the old one. `aurora-limine-modules.service`
   then puts its modules back at the start, before drivers load. `sudo pacman -S linux-aurora` finishes the update.
-  If that says `invalid or corrupted package`, pacman was killed and left half an entry for the new kernel. Remove the
-  entry and install again:
+  If pacman was killed, that fails with `unable to lock database` or `invalid or corrupted package`: it left its lock
+  and half an entry for the new kernel. Make sure that no pacman is running, remove both and install again:
 
   ```
+  sudo rm /var/lib/pacman/db.lck
   sudo rm -r /var/lib/pacman/local/linux-aurora-[0-9]*
-  sudo pacman -S --overwrite '/usr/lib/modules/*' linux-aurora
+  sudo pacman -S --overwrite '/usr/lib/modules/*' --overwrite '/etc/default/grub.d/*' linux-aurora
   ```
 - Downgrades (`pacman -U` to an older kernel) do not keep the replaced newer kernel or restore its modules to `/usr/lib/modules`, so a later `pacman -Syu` back to it never stops with `exists in filesystem`.
 - The new kernel comes first. When the ESP is short of room, or anything about keeping the old one fails, the old one
