@@ -7,9 +7,11 @@ repeat the trial transactions on that layout: arm, commit on the trial boot,
 keep the live image after a fallback, the guard's reboot, the DT ABI guard and
 an aura update on the same kernel after a commit.
 """
+import contextlib
 import gzip
 import hashlib
 import importlib.util
+import io
 import os
 from pathlib import Path
 import shutil
@@ -198,6 +200,45 @@ class ArchLayout(unittest.TestCase):
         with self.assertRaisesRegex(bootchain.Refused, 'linux-gone has no DTB directory'):
             self.apply()
         self.unchanged()
+
+    def test_rescue_copy_of_an_installed_kernel_uses_its_trees(self):
+        self.kernel('7.3.0-1-1-ARCH', pkgbase='linux-aurora')
+        self.put('/boot/vmlinuz-0-rescue-test', b'7.3.0-1-1-ARCH')
+        with contextlib.redirect_stderr(io.StringIO()) as err:
+            self.apply()
+        self.assertNotIn('rescue', err.getvalue())
+        self.assertTrue(self.target.read_bytes().startswith(b'AURA'))
+
+    def test_stale_rescue_copy_warns_and_does_not_stop_the_update(self):
+        # dracut's rescue copy outlives the kernel it copied.
+        self.kernel('7.3.0-1-1-ARCH', pkgbase='linux-aurora')
+        self.put('/boot/vmlinuz-0-rescue-test', b'unknown old kernel')
+        with contextlib.redirect_stderr(io.StringIO()) as err:
+            self.apply()
+        self.assertIn('rescue kernel 0-rescue-test matches no installed kernel', err.getvalue())
+        self.assertTrue(self.target.read_bytes().startswith(b'AURA'))
+
+    def test_stale_rescue_copy_does_not_hide_a_kernel_without_dtbs(self):
+        self.kernel('7.3.0-1-1-ARCH', pkgbase='linux-aurora')
+        self.put('/boot/vmlinuz-0-rescue-test', b'unknown old kernel')
+        self.put('/boot/vmlinuz-linux-gone', b'a kernel GRUB still offers')
+        with self.assertRaises(bootchain.Refused) as refused:
+            self.apply()
+        self.unchanged()
+        self.assertIn('kernel linux-gone has no DTB directory', str(refused.exception))
+        self.assertNotIn('rescue', str(refused.exception))
+
+    def test_stale_rescue_copy_refuses_a_later_generation(self):
+        self.kernel('7.2.0-1-1-ARCH')
+        self.kernel('7.3.0-1-1-ARCH', generation=2, pkgbase='linux-aurora')
+        self.put('/boot/vmlinuz-0-rescue-test', b'unknown old kernel')
+        with self.assertRaisesRegex(bootchain.Refused, r'0-rescue-test \(generation 1\)') as refused:
+            self.apply()
+        self.unchanged()
+        # pacman owns the older kernel but not the rescue copy.
+        self.assertIn("`sudo pacman -R $(pacman -Qqo '/usr/lib/modules/7.2.0-1-1-ARCH/vmlinuz')` and "
+                      "`sudo rm '/boot/vmlinuz-0-rescue-test'`, `sudo grub-mkconfig -o /boot/grub/grub.cfg`",
+                      str(refused.exception))
 
     def test_every_kernel_without_dtbs_is_named_with_its_fix(self):
         # hardware-validation#129 F3: lab kernels left in /boot stopped the
