@@ -10,9 +10,15 @@ import argparse
 import hashlib
 import re
 from pathlib import Path
+import signal
 import subprocess
 import sys
 import tarfile
+
+try:
+    from compression import zstd as _zstd
+except ImportError:
+    _zstd = None
 
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -47,16 +53,73 @@ def database_packages(path):
     return found
 
 
+def _extract_pkginfo_from_archive(archive, path):
+    for member in archive:
+        if member.name in ('.PKGINFO', './.PKGINFO') and member.isfile():
+            extracted = archive.extractfile(member)
+            if extracted is None:
+                raise ValueError(f'.PKGINFO in {path} is not readable')
+            raw = extracted.read()
+            if len(raw) != member.size:
+                raise tarfile.ReadError(
+                    f'truncated .PKGINFO in {path}: got {len(raw)} of {member.size} bytes'
+                )
+            return raw.decode()
+    raise KeyError(f"'.PKGINFO' not found in {path}")
+
+
+def _pkginfo_zstd_subprocess(path):
+    proc = subprocess.Popen(
+        ['zstd', '-dcq', '--', str(path)],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+    )
+    try:
+        try:
+            with tarfile.open(fileobj=proc.stdout, mode='r|') as archive:
+                text = _extract_pkginfo_from_archive(archive, path)
+        finally:
+            if proc.stdout is not None:
+                proc.stdout.close()
+    except (tarfile.TarError, KeyError, OSError, ValueError) as exc:
+        stderr = proc.stderr.read().decode(errors='replace') if proc.stderr is not None else ''
+        if proc.stderr is not None:
+            proc.stderr.close()
+        rc = proc.wait()
+        if rc != 0 and not (isinstance(exc, tarfile.TarError) and rc == -signal.SIGPIPE):
+            raise subprocess.CalledProcessError(rc, proc.args, stderr=stderr) from exc
+        raise
+    else:
+        if proc.stderr is not None:
+            proc.stderr.close()
+        if proc.poll() is None:
+            proc.terminate()
+            try:
+                proc.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+                proc.wait()
+        return text
+
+
 def pkginfo(path):
+    """Fast-read pkgname and pkgver from .PKGINFO for version comparison.
+
+    Stops as soon as .PKGINFO is read without decompressing or validating
+    trailing payload bytes; full-archive integrity is verified before signing
+    in scripts/sign-repository.py.
+    """
     path = Path(path)
     if path.name.endswith('.zst'):
-        data = subprocess.run(['zstd', '-dc', str(path)], check=True, capture_output=True).stdout
-        import io
-        archive = tarfile.open(fileobj=io.BytesIO(data), mode='r:')
+        if _zstd is not None:
+            with _zstd.open(path, 'rb') as stream:
+                with tarfile.open(fileobj=stream, mode='r|') as archive:
+                    text = _extract_pkginfo_from_archive(archive, path)
+        else:
+            text = _pkginfo_zstd_subprocess(path)
     else:
-        archive = tarfile.open(path, 'r:*')
-    with archive:
-        text = archive.extractfile('.PKGINFO').read().decode()
+        with tarfile.open(path, 'r|*') as archive:
+            text = _extract_pkginfo_from_archive(archive, path)
     values = dict(line.split(' = ', 1) for line in text.splitlines() if ' = ' in line and not line.startswith('#'))
     return values['pkgname'], values['pkgver']
 

@@ -39,7 +39,19 @@ mapfile -t files < <(cd "$dir" && ls -1)
 # GitHub stores a file name's other characters as '.' (aura-1.0.0~b19 becomes aura-1.0.0.b19): compare
 # assets under that name. sign-repository.py already writes ':' (an epoch) as '_'.
 declare -A want gname
-for f in "${files[@]}"; do g=${f//[^A-Za-z0-9._-]/.}; gname[$f]=$g; want[$g]=sha256:$(sha256sum "$dir/$f" | cut -d' ' -f1); done
+if ((${#files[@]})); then
+  sums=$(cd "$dir" && sha256sum -- "${files[@]}")
+  mapfile -t sum_lines <<< "$sums"
+  ((${#sum_lines[@]} == ${#files[@]})) || { echo "gh-release-paced: sha256sum count mismatch" >&2; exit 1; }
+  for idx in "${!files[@]}"; do
+    f=${files[idx]}
+    digest=${sum_lines[idx]%% *}
+    digest=${digest#\\}
+    g=${f//[^A-Za-z0-9._-]/.}
+    gname[$f]=$g
+    want[$g]=sha256:$digest
+  done
+fi
 remote
 while read -r name _ _ aid; do
   [[ -n $name && -z ${want[$name]+x} ]] || continue

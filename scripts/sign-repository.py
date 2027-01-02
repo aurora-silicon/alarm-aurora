@@ -18,6 +18,27 @@ def run(*args, **kwargs):
     return subprocess.run(args, check=True, **kwargs)
 
 
+def read_pkginfo(package):
+    """Extract .PKGINFO while reading the full archive stream to verify integrity."""
+    return subprocess.check_output(['bsdtar', '-xOf', str(package), '.PKGINFO'], text=True)
+
+
+def copy_and_sha256(src, dst, chunk_size=1 << 20):
+    hasher = hashlib.sha256()
+    buf = bytearray(chunk_size)
+    view = memoryview(buf)
+    total = 0
+    with open(src, 'rb', buffering=0) as fin, open(dst, 'wb', buffering=0) as fout:
+        while n := fin.readinto(buf):
+            chunk = view[:n]
+            hasher.update(chunk)
+            written = 0
+            while written < n:
+                written += fout.write(chunk[written:])
+            total += n
+    return hasher.hexdigest(), total
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--packages', type=Path, required=True)
@@ -61,7 +82,7 @@ def main():
         if fingerprint not in [line.split(':')[9] for line in listing.splitlines() if line.startswith('fpr:')]:
             raise ValueError('signing key differs from the committed public key')
         for package in packages:
-            metadata = subprocess.check_output(['bsdtar', '-xOf', str(package), '.PKGINFO'], text=True)
+            metadata = read_pkginfo(package)
             name = next(line.removeprefix('pkgname = ') for line in metadata.splitlines() if line.startswith('pkgname = '))
             if name in names:
                 raise ValueError('multiple candidate versions of ' + name)
@@ -69,12 +90,10 @@ def main():
             # ALARM's epoch-bearing names contain ':'. Keep metadata unchanged,
             # and use a portable release asset name in the repository database.
             target = args.output / package.name.replace(':', '_')
-            shutil.copyfile(package, target)
+            digest, size = copy_and_sha256(package, target)
             run(*gpg, '--local-user', fingerprint, '--detach-sign', '--output', str(target) + '.sig', str(target))
             run(*gpg, '--verify', str(target) + '.sig', str(target))
-            with target.open('rb') as stream:
-                digest = hashlib.file_digest(stream, 'sha256').hexdigest()
-            manifest.append({'name': name, 'filename': target.name, 'bytes': target.stat().st_size, 'sha256': digest})
+            manifest.append({'name': name, 'filename': target.name, 'bytes': size, 'sha256': digest})
         run('repo-add', '--include-sigs', str(args.output / f'{database}.db.tar.gz'),
             *map(str, sorted([p for p in args.output.glob('*.pkg.tar.*') if not p.name.endswith('.sig')])))
         for filename in (f'{database}.db.tar.gz', f'{database}.files.tar.gz'):
