@@ -3,20 +3,23 @@
 
 pkgname=ddcutil
 pkgver=3.0.2
-pkgrel=1
+pkgrel=2
 pkgdesc='Query and change Linux monitor settings using DDC/CI and USB.'
 url='https://www.ddcutil.com/'
 arch=('aarch64')
 license=('GPL-2.0-or-later')
 depends=('glibc' 'glib2' 'i2c-tools' 'libusb' 'libdrm' 'jansson' 'libx11' 'libxext' 'libxrandr' 'systemd-libs' 'acl' 'dbus')
 source=("$pkgname-$pkgver.tar.gz::https://github.com/rockowitz/ddcutil/archive/v$pkgver/$pkgname-$pkgver.tar.gz"
-        0001-ignore-pasemi-smbus.patch)
+        0001-ignore-pasemi-smbus.patch
+        0002-dp-ddc-symlink-busno.patch)
 sha256sums=('d6b2a42378233aaff6188a0a5ff9fa0e959cb95742367e2cdfa2c6a023c7fe26'
-            '8295abd11dbb87a7ab6d228be7c535e1e39ef5293a082f1070408b3cabc9b1ef')
+            '8295abd11dbb87a7ab6d228be7c535e1e39ef5293a082f1070408b3cabc9b1ef'
+            'e89b0631101455a46ed3c51d52bb36ae9a35df01a27ebf14c4cf2ee5874a2715')
 
 prepare() {
   cd "$pkgname-$pkgver"
   patch -p1 < "$srcdir/0001-ignore-pasemi-smbus.patch"
+  patch -p1 < "$srcdir/0002-dp-ddc-symlink-busno.patch"
   autoreconf -fiv
 }
 
