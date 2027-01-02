@@ -4,6 +4,7 @@ import hashlib
 import importlib.util
 import io
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 import tarfile
@@ -118,6 +119,7 @@ class FeedVersions(unittest.TestCase):
             with self.subTest(rows=rows):
                 self.assertNotEqual(self.check(old, self.db('new', rows)).returncode, 0)
 
+    @unittest.skipUnless(shutil.which('zstd'), 'zstd not installed')
     def test_zst_streaming_stops_early_on_large_trailing_payload(self):
         mod = load_module()
         pkg = self.root / 'linux-aurora-7.3-1-aarch64.pkg.tar.zst'
@@ -139,6 +141,7 @@ class FeedVersions(unittest.TestCase):
                 self.assertEqual((name, ver), ('linux-aurora', '7.3-1'))
                 self.assertLess(peak, 4 * 1024 * 1024)
 
+    @unittest.skipUnless(shutil.which('zstd'), 'zstd not installed')
     def test_zst_streaming_accepts_dot_slash_pkginfo(self):
         mod = load_module()
         pkg = self.root / 'aura-2-1-aarch64.pkg.tar.zst'
@@ -150,6 +153,7 @@ class FeedVersions(unittest.TestCase):
             with mock.patch.object(mod, '_zstd', None) if patch_zstd else contextlib.nullcontext():
                 self.assertEqual(mod.pkginfo(pkg), ('aura', '2-1'))
 
+    @unittest.skipUnless(shutil.which('zstd'), 'zstd not installed')
     def test_zst_missing_pkginfo_fails_cleanly(self):
         mod = load_module()
         pkg = self.root / 'empty-1-1-aarch64.pkg.tar.zst'
@@ -160,6 +164,7 @@ class FeedVersions(unittest.TestCase):
                 with ctx, self.assertRaises(KeyError):
                     mod.pkginfo(pkg)
 
+    @unittest.skipUnless(shutil.which('zstd'), 'zstd not installed')
     def test_zst_corrupt_archive_fails_cleanly(self):
         mod = load_module()
         corrupt_zst = self.root / 'corrupt-1-1-aarch64.pkg.tar.zst'
@@ -178,6 +183,7 @@ class FeedVersions(unittest.TestCase):
                 with ctx, self.assertRaises(tarfile.TarError):
                     mod.pkginfo(corrupt_tar)
 
+    @unittest.skipUnless(shutil.which('zstd'), 'zstd not installed')
     def test_zst_presign_cli_integration(self):
         pkg_dir = self.root / 'zst-pkgs'
         pkg_dir.mkdir()

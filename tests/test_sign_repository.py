@@ -1,10 +1,12 @@
-"""Unit tests for streaming copy+hash and fast-read .PKGINFO extraction in
+"""Unit tests for streaming copy+hash and full-archive .PKGINFO verification in
 scripts/sign-repository.py and scripts/edge-overlay.py.
 """
 import hashlib
 import importlib.util
 import io
+import os
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 import tarfile
@@ -40,6 +42,37 @@ def make_zst_pkg(path, entries):
     subprocess.run(['zstd', '-q', '-o', str(path)], input=tar_buf.getvalue(), check=True)
 
 
+def make_damaged_zst_variants(root, filename, pkginfo_text):
+    """Build an intact .pkg.tar.zst and three post-.PKGINFO damaged copies."""
+    good = root / filename
+    # Use a 2 MiB incompressible payload so .PKGINFO sits at the front and
+    # mid-archive truncation/corruption lands well past .PKGINFO.
+    make_zst_pkg(good, [
+        ('.PKGINFO', pkginfo_text),
+        ('usr/lib/payload.bin', os.urandom(2 * 1024 * 1024)),
+    ])
+    raw = good.read_bytes()
+    mid = len(raw) // 2
+
+    truncated = root / f'truncated-{filename}'
+    truncated.write_bytes(raw[:mid])
+
+    corrupt_bytes = bytearray(raw)
+    for i in range(mid, mid + 16):
+        corrupt_bytes[i] ^= 0xff
+    mid_corrupt = root / f'corrupt-{filename}'
+    mid_corrupt.write_bytes(bytes(corrupt_bytes))
+
+    trailing_garbage = root / f'trailing-{filename}'
+    trailing_garbage.write_bytes(raw + b'trailing-garbage-bytes')
+
+    return good, {
+        'truncated_after_pkginfo': truncated,
+        'mid_payload_corruption': mid_corrupt,
+        'trailing_garbage': trailing_garbage,
+    }
+
+
 class SignRepositoryHelpers(unittest.TestCase):
     def setUp(self):
         temp = tempfile.TemporaryDirectory()
@@ -62,10 +95,71 @@ class SignRepositoryHelpers(unittest.TestCase):
                 self.assertEqual(size, len(data))
                 self.assertEqual(digest, hashlib.sha256(data).hexdigest())
 
-    def test_sign_repository_uses_bsdtar_fast_read(self):
+    def test_sign_repository_verifies_full_archive_without_fast_read(self):
         text = SIGN_SCRIPT.read_text()
-        self.assertIn("['bsdtar', '-xOqf', str(package), '.PKGINFO']", text)
-        self.assertNotIn("['bsdtar', '-xOf',", text)
+        self.assertIn("['bsdtar', '-xOf', str(package), '.PKGINFO']", text)
+        self.assertNotIn("['bsdtar', '-xOqf',", text)
+
+    @unittest.skipUnless(shutil.which('bsdtar'), 'bsdtar not installed')
+    @unittest.skipUnless(shutil.which('zstd'), 'zstd not installed')
+    def test_read_pkginfo_rejects_post_pkginfo_archive_damage(self):
+        mod = load_module('sign_repository', SIGN_SCRIPT)
+        good, damaged = make_damaged_zst_variants(
+            self.root,
+            'linux-aurora-7.3-1-aarch64.pkg.tar.zst',
+            'pkgname = linux-aurora\npkgver = 7.3-1\n',
+        )
+        self.assertIn('pkgname = linux-aurora', mod.read_pkginfo(good))
+        for kind, path in damaged.items():
+            with self.subTest(kind=kind):
+                with self.assertRaises(subprocess.CalledProcessError):
+                    mod.read_pkginfo(path)
+
+    @unittest.skipUnless(shutil.which('bsdtar'), 'bsdtar not installed')
+    @unittest.skipUnless(shutil.which('zstd'), 'zstd not installed')
+    def test_main_rejects_post_pkginfo_archive_damage_before_signing(self):
+        mod = load_module('sign_repository', SIGN_SCRIPT)
+        fingerprint = (ROOT / 'keys/fingerprint.txt').read_text().strip()
+        _, damaged = make_damaged_zst_variants(
+            self.root,
+            'linux-aurora-7.3-1-aarch64.pkg.tar.zst',
+            'pkgname = linux-aurora\npkgver = 7.3-1\n',
+        )
+        real_check_output = subprocess.check_output
+
+        def fake_check_output(cmd, *args, **kwargs):
+            if cmd and cmd[0] == 'gpg':
+                return f'fpr:::::::::{fingerprint}:\n'
+            return real_check_output(cmd, *args, **kwargs)
+
+        for kind, bad_pkg in damaged.items():
+            with self.subTest(kind=kind):
+                pkg_dir = self.root / f'pkgs-{kind}'
+                out_dir = self.root / f'out-{kind}'
+                pkg_dir.mkdir()
+                shutil.copyfile(bad_pkg, pkg_dir / 'linux-aurora-7.3-1-aarch64.pkg.tar.zst')
+                run_calls = []
+
+                def fake_run(*args, **kwargs):
+                    run_calls.append(args)
+
+                env = {
+                    'ALARM_SIGNING_KEY': 'dummy-key',
+                    'ALARM_SIGNING_PASSPHRASE': 'dummy-passphrase',
+                }
+                argv = ['sign-repository.py', '--packages', str(pkg_dir), '--output', str(out_dir)]
+                with (
+                    mock.patch.dict(os.environ, env, clear=False),
+                    mock.patch.object(sys, 'argv', argv),
+                    mock.patch.object(mod, 'run', side_effect=fake_run),
+                    mock.patch.object(mod.subprocess, 'check_output', side_effect=fake_check_output),
+                ):
+                    with self.assertRaises(subprocess.CalledProcessError):
+                        mod.main()
+
+                self.assertFalse(any('--detach-sign' in call for call in run_calls))
+                self.assertEqual(list(out_dir.glob('*.sig')), [])
+                self.assertFalse((out_dir / 'manifest.json').exists())
 
 
 class EdgeOverlayPkginfo(unittest.TestCase):
@@ -74,7 +168,9 @@ class EdgeOverlayPkginfo(unittest.TestCase):
         self.addCleanup(temp.cleanup)
         self.root = Path(temp.name)
 
-    def test_pkginfo_fast_read_with_large_trailing_payload(self):
+    @unittest.skipUnless(shutil.which('bsdtar'), 'bsdtar not installed')
+    @unittest.skipUnless(shutil.which('zstd'), 'zstd not installed')
+    def test_pkginfo_reads_valid_archive_with_large_trailing_payload(self):
         mod = load_module('edge_overlay', OVERLAY_SCRIPT)
         pkg = self.root / 'linux-aurora-edge-7.3-1-aarch64.pkg.tar.zst'
         make_zst_pkg(pkg, [
@@ -86,7 +182,7 @@ class EdgeOverlayPkginfo(unittest.TestCase):
             ('linux-aurora-edge', 'linux-aurora-edge-headers', '7.3-1'),
         )
 
-    def test_pkginfo_passes_fast_read_flag_to_bsdtar(self):
+    def test_pkginfo_verifies_full_archive_without_fast_read(self):
         mod = load_module('edge_overlay', OVERLAY_SCRIPT)
         with mock.patch.object(
             mod.subprocess,
@@ -96,10 +192,12 @@ class EdgeOverlayPkginfo(unittest.TestCase):
             result = mod.pkginfo(Path('/tmp/mesa.pkg.tar.zst'))
         self.assertEqual(result, ('mesa-aurora-edge', 'mesa-aurora-edge', '25.0-1'))
         check_output.assert_called_once_with(
-            ['bsdtar', '-xOqf', '/tmp/mesa.pkg.tar.zst', '.PKGINFO'],
+            ['bsdtar', '-xOf', '/tmp/mesa.pkg.tar.zst', '.PKGINFO'],
             text=True,
         )
 
+    @unittest.skipUnless(shutil.which('bsdtar'), 'bsdtar not installed')
+    @unittest.skipUnless(shutil.which('zstd'), 'zstd not installed')
     def test_pkginfo_fails_on_corrupt_archive_or_missing_pkginfo(self):
         mod = load_module('edge_overlay', OVERLAY_SCRIPT)
         corrupt = self.root / 'corrupt.pkg.tar.zst'
@@ -111,6 +209,21 @@ class EdgeOverlayPkginfo(unittest.TestCase):
         make_zst_pkg(missing, [('usr/bin/a', b'x')])
         with self.assertRaises(subprocess.CalledProcessError):
             mod.pkginfo(missing)
+
+    @unittest.skipUnless(shutil.which('bsdtar'), 'bsdtar not installed')
+    @unittest.skipUnless(shutil.which('zstd'), 'zstd not installed')
+    def test_pkginfo_rejects_post_pkginfo_archive_damage(self):
+        mod = load_module('edge_overlay', OVERLAY_SCRIPT)
+        good, damaged = make_damaged_zst_variants(
+            self.root,
+            'linux-aurora-edge-7.3-1-aarch64.pkg.tar.zst',
+            'pkgbase = linux-aurora-edge\npkgname = linux-aurora-edge\npkgver = 7.3-1\n',
+        )
+        self.assertEqual(mod.pkginfo(good), ('linux-aurora-edge', 'linux-aurora-edge', '7.3-1'))
+        for kind, path in damaged.items():
+            with self.subTest(kind=kind):
+                with self.assertRaises(subprocess.CalledProcessError):
+                    mod.pkginfo(path)
 
 
 if __name__ == '__main__':

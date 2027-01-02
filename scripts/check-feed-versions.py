@@ -103,6 +103,12 @@ def _pkginfo_zstd_subprocess(path):
 
 
 def pkginfo(path):
+    """Fast-read pkgname and pkgver from .PKGINFO for version comparison.
+
+    Stops as soon as .PKGINFO is read without decompressing or validating
+    trailing payload bytes; full-archive integrity is verified before signing
+    in scripts/sign-repository.py.
+    """
     path = Path(path)
     if path.name.endswith('.zst'):
         if _zstd is not None:

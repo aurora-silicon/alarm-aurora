@@ -18,6 +18,11 @@ def run(*args, **kwargs):
     return subprocess.run(args, check=True, **kwargs)
 
 
+def read_pkginfo(package):
+    """Extract .PKGINFO while reading the full archive stream to verify integrity."""
+    return subprocess.check_output(['bsdtar', '-xOf', str(package), '.PKGINFO'], text=True)
+
+
 def copy_and_sha256(src, dst, chunk_size=1 << 20):
     hasher = hashlib.sha256()
     buf = bytearray(chunk_size)
@@ -77,7 +82,7 @@ def main():
         if fingerprint not in [line.split(':')[9] for line in listing.splitlines() if line.startswith('fpr:')]:
             raise ValueError('signing key differs from the committed public key')
         for package in packages:
-            metadata = subprocess.check_output(['bsdtar', '-xOqf', str(package), '.PKGINFO'], text=True)
+            metadata = read_pkginfo(package)
             name = next(line.removeprefix('pkgname = ') for line in metadata.splitlines() if line.startswith('pkgname = '))
             if name in names:
                 raise ValueError('multiple candidate versions of ' + name)

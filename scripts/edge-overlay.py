@@ -16,7 +16,8 @@ import edgelib  # noqa: E402
 
 
 def pkginfo(path):
-    text = subprocess.check_output(['bsdtar', '-xOqf', str(path), '.PKGINFO'], text=True)
+    """Extract .PKGINFO while reading the full archive stream to verify integrity."""
+    text = subprocess.check_output(['bsdtar', '-xOf', str(path), '.PKGINFO'], text=True)
     fields = {}
     for line in text.splitlines():
         key, _, value = line.partition(' = ')
