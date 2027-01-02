@@ -23,10 +23,98 @@ replaced() {
   return 1
 }
 
-checked=0
+limine_conf_val() {
+  local key=$1 file=$2 val
+  val=$(sed -n -E "s/^[[:space:]]*(export[[:space:]]+)?${key}[[:space:]]*=[[:space:]]*//p" "$file" 2>/dev/null | tail -n 1 || true)
+  val=${val%%#*}
+  val=${val%"${val##*[![:space:]]}"}
+  val=${val#\"}; val=${val%\"}
+  val=${val#\'}; val=${val%\'}
+  printf '%s' "$val"
+}
+
+# Omarchy's Limine owns boot once both /var/lib/omarchy/limine.enabled and
+# /etc/default/limine exist (the same predicate limine-apple-gate and
+# grub-initcpio use). Leftover /boot/initramfs-*.img and /etc/mkinitcpio.d/*.preset
+# from image assembly are never booted there and must not shadow the ESP UKI
+# check or trigger unbooted `mkinitcpio -p` rebuilds.
+limine_default="$root/etc/default/limine"
+limine_active=0
+if [[ -e $root/var/lib/omarchy/limine.enabled && -f $limine_default ]]; then
+  limine_active=1
+fi
+
+failed=0
+if (( limine_active )); then
+  rebuild=()
+  if command -v limine-update >/dev/null 2>&1; then
+    rebuild=(--rebuild limine-update)
+  fi
+  esp_path=$(limine_conf_val ESP_PATH "$limine_default")
+  if [[ -z $esp_path || $esp_path != /* || $esp_path == *..* ]]; then
+    esp_path=/boot/efi
+  fi
+  esp_path=${esp_path%/}
+  enable_uki=$(limine_conf_val ENABLE_UKI "$limine_default")
+  uki_prefix=$(limine_conf_val CUSTOM_UKI_NAME "$limine_default")
+  if [[ -z $uki_prefix || ! $uki_prefix =~ ^[a-z0-9]+$ ]]; then
+    uki_prefix=''
+    if [[ -r $root/etc/machine-id ]]; then
+      read -r machine_id <"$root/etc/machine-id" || true
+      [[ $machine_id =~ ^[0-9a-f]{32}$ ]] && uki_prefix=$machine_id
+    fi
+  fi
+
+  for pkgbase_file in "$modules"/*/pkgbase; do
+    [[ -f $pkgbase_file ]] || continue
+    pkgbase=$(<"$pkgbase_file")
+    case $pkgbase in
+      linux-aurora*) ;;
+      *) continue ;;
+    esac
+    moddir=${pkgbase_file%/pkgbase}
+    ! replaced "$moddir" "$pkgbase" || continue
+    kver=${moddir##*/}
+
+    # Prefer the active Limine ESP UKI (e.g. ESP:/EFI/Linux/omarchy_linux-aurora.efi).
+    uki=''
+    if [[ ${enable_uki,,} != no ]]; then
+      if [[ -n $uki_prefix && -f "$root$esp_path/EFI/Linux/${uki_prefix}_${pkgbase}.efi" ]]; then
+        uki="$root$esp_path/EFI/Linux/${uki_prefix}_${pkgbase}.efi"
+      elif [[ -f "$root$esp_path/EFI/Linux/omarchy_${pkgbase}.efi" ]]; then
+        uki="$root$esp_path/EFI/Linux/omarchy_${pkgbase}.efi"
+      fi
+    fi
+
+    if [[ -n $uki ]]; then
+      "$checker" "$kver" "$uki" "$uki" \
+        --modules-dir "$moddir" \
+        ${rebuild[@]+"${rebuild[@]}"} || failed=1
+      continue
+    fi
+
+    # Non-UKI fallback (ENABLE_UKI=no): kernel + initramfs under
+    # <esp>/<machine-id>/<pkgbase>/ or /boot/<machine-id>/<pkgbase>/.
+    bases=("$root$esp_path")
+    [[ $esp_path == /boot ]] || bases+=("$root/boot")
+    for base in "${bases[@]}"; do
+      for img_dir in "$base"/*/"$pkgbase"; do
+        [[ -d $img_dir ]] || continue
+        vmlinuz=$(find "$img_dir" -maxdepth 1 -type f -name 'vmlinuz*' 2>/dev/null | LC_ALL=C sort | head -n 1 || true)
+        initrd=$(find "$img_dir" -maxdepth 1 -type f -name 'initramfs*' ! -name '*fallback*' 2>/dev/null | LC_ALL=C sort | head -n 1 || true)
+        [[ -n $vmlinuz && -n $initrd ]] || continue
+        "$checker" "$kver" "$vmlinuz" "$initrd" \
+          --modules-dir "$moddir" \
+          ${rebuild[@]+"${rebuild[@]}"} || failed=1
+      done
+    done
+  done
+  exit "$failed"
+fi
+
 for pkgbase_file in "$modules"/*/pkgbase; do
   [[ -f $pkgbase_file ]] || continue
-  pkgbase=$(cat "$pkgbase_file")
+  pkgbase=$(<"$pkgbase_file")
   case $pkgbase in
     linux-aurora*) ;;
     *) continue ;;
@@ -39,34 +127,7 @@ for pkgbase_file in "$modules"/*/pkgbase; do
   if [[ -f $vmlinuz && -f $initrd && -f $root/etc/mkinitcpio.d/$pkgbase.preset ]]; then
     "$checker" "$kver" "$vmlinuz" "$initrd" \
       --modules-dir "$moddir" \
-      --rebuild mkinitcpio -p "$pkgbase"
-    checked=1
+      --rebuild mkinitcpio -p "$pkgbase" || failed=1
   fi
 done
-
-# Omarchy (limine-mkinitcpio) places kernel + initramfs on the ESP under
-# /boot/efi/<machine-id>/linux-aurora/ or /boot/<machine-id>/linux-aurora/.
-if [[ $checked -eq 0 && -e $root/var/lib/omarchy/limine.enabled ]] && command -v limine-update >/dev/null 2>&1; then
-  for pkgbase_file in "$modules"/*/pkgbase; do
-    [[ -f $pkgbase_file ]] || continue
-    pkgbase=$(cat "$pkgbase_file")
-    case $pkgbase in
-      linux-aurora*) ;;
-      *) continue ;;
-    esac
-    moddir=${pkgbase_file%/pkgbase}
-    ! replaced "$moddir" "$pkgbase" || continue
-    kver=${moddir##*/}
-    for base in "$root/boot/efi" "$root/boot"; do
-      for img_dir in "$base"/*/"$pkgbase"; do
-        [[ -d $img_dir ]] || continue
-        vmlinuz=$(find "$img_dir" -maxdepth 1 -type f -name 'vmlinuz*' 2>/dev/null | head -n 1 || true)
-        initrd=$(find "$img_dir" -maxdepth 1 -type f -name 'initramfs*' ! -name '*fallback*' 2>/dev/null | head -n 1 || true)
-        [[ -n $vmlinuz && -n $initrd ]] || continue
-        "$checker" "$kver" "$vmlinuz" "$initrd" \
-          --modules-dir "$moddir" \
-          --rebuild limine-update
-      done
-    done
-  done
-fi
+exit "$failed"

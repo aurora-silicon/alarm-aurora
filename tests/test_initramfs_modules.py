@@ -15,9 +15,15 @@ def sourced(array):
                           check=True, text=True, capture_output=True).stdout.split()
 
 
-GUARDED_EXEC = ("Exec = /usr/bin/sh -c 'for preset in /etc/mkinitcpio.d/*.preset; do [ -e \"$preset\" ] && "
-                "exec /usr/bin/mkinitcpio -P; done; echo \"No mkinitcpio presets: this system rebuilds its initramfs "
-                "through its own boot loader hook.\"'")
+GUARDED_EXEC = (
+    "Exec = /usr/bin/sh -c '"
+    "if [ -e /var/lib/omarchy/limine.enabled ] && [ -f /etc/default/limine ]; then "
+    "echo \"Limine owns boot: skipping mkinitcpio -P.\"; exit 0; fi; "
+    "for preset in /etc/mkinitcpio.d/*.preset; do [ -e \"$preset\" ] && "
+    "exec /usr/bin/mkinitcpio -P; done; "
+    "echo \"No mkinitcpio presets: this system rebuilds its initramfs "
+    "through its own boot loader hook.\"'"
+)
 
 
 class InitramfsModuleTests(unittest.TestCase):
@@ -74,10 +80,18 @@ class InitramfsModuleTests(unittest.TestCase):
         self.assertIn('install -Dm644 aurora-boot.hook "$pkgdir/usr/share/libalpm/hooks/95-aurora-boot.hook"',
                       pkgbuild)
 
-    def test_rebuild_hooks_skip_systems_without_presets(self):
-        # Omarchy's limine-mkinitcpio has no /etc/mkinitcpio.d presets; a bare
-        # `mkinitcpio -P` there prints "No presets found" and fails the hook.
-        for hook_file in (BOOT/'aurora-boot.hook', ROOT/'packages/aurora-firmware/aurora-firmware.hook'):
+    def test_rebuild_hooks_skip_limine_active_and_no_preset_systems(self):
+        # On Omarchy Limine systems (/var/lib/omarchy/limine.enabled +
+        # /etc/default/limine), limine-mkinitcpio-hook owns UKI rebuilds; running
+        # mkinitcpio -P would wastefully rebuild unbooted /boot archives from
+        # leftover presets. Systems without /etc/mkinitcpio.d presets also skip
+        # mkinitcpio -P instead of failing the hook.
+        hooks = (
+            BOOT/'aurora-boot.hook',
+            ROOT/'packages/aurora-firmware/aurora-firmware.hook',
+            ROOT/'packages/aurora-audio/aurora-audio.hook',
+        )
+        for hook_file in hooks:
             with self.subTest(hook=hook_file.name):
                 exec_line = next(l for l in hook_file.read_text().splitlines() if l.startswith('Exec = '))
                 self.assertEqual(exec_line, GUARDED_EXEC)
@@ -87,18 +101,62 @@ class InitramfsModuleTests(unittest.TestCase):
                     tmp = Path(tmp)
                     presets, log = tmp/'mkinitcpio.d', tmp/'calls'
                     presets.mkdir()
+                    limine_enabled = tmp/'var/lib/omarchy/limine.enabled'
+                    limine_default = tmp/'etc/default/limine'
                     fake = tmp/'mkinitcpio'
                     fake.write_text(f'#!/bin/sh\necho "$@" >> {log}\n')
                     fake.chmod(0o755)
-                    script = argv[2].replace('/etc/mkinitcpio.d', str(presets)).replace('/usr/bin/mkinitcpio', str(fake))
+                    script = (
+                        argv[2]
+                        .replace('/var/lib/omarchy/limine.enabled', str(limine_enabled))
+                        .replace('/etc/default/limine', str(limine_default))
+                        .replace('/etc/mkinitcpio.d', str(presets))
+                        .replace('/usr/bin/mkinitcpio', str(fake))
+                    )
+
+                    # 1. No presets -> skip cleanly.
                     run = subprocess.run(['/bin/sh', '-c', script], capture_output=True, text=True)
-                    self.assertEqual(run.returncode, 0)
+                    self.assertEqual(run.returncode, 0, run.stderr)
                     self.assertFalse(log.exists())
                     self.assertIn('No mkinitcpio presets', run.stdout)
+
+                    # 2. Standard GRUB with preset -> run mkinitcpio -P once.
                     (presets/'linux-aurora.preset').write_text('PRESETS=(default)\n')
                     run = subprocess.run(['/bin/sh', '-c', script], capture_output=True, text=True)
-                    self.assertEqual(run.returncode, 0)
+                    self.assertEqual(run.returncode, 0, run.stderr)
                     self.assertEqual(log.read_text(), '-P\n')
+                    log.unlink()
+
+                    # 3. Limine active (both marker + config) even WITH leftover preset -> skip mkinitcpio -P.
+                    limine_enabled.parent.mkdir(parents=True)
+                    limine_enabled.write_text('')
+                    limine_default.parent.mkdir(parents=True)
+                    limine_default.write_text('ESP_PATH=/boot/efi\n')
+                    run = subprocess.run(['/bin/sh', '-c', script], capture_output=True, text=True)
+                    self.assertEqual(run.returncode, 0, run.stderr)
+                    self.assertFalse(log.exists())
+                    self.assertIn('Limine owns boot', run.stdout)
+
+                    # 4a. Half-activated Limine (only limine.enabled) -> still GRUB, runs mkinitcpio -P.
+                    limine_default.unlink()
+                    run = subprocess.run(['/bin/sh', '-c', script], capture_output=True, text=True)
+                    self.assertEqual(run.returncode, 0, run.stderr)
+                    self.assertEqual(log.read_text(), '-P\n')
+                    log.unlink()
+
+                    # 4b. Half-activated Limine (only /etc/default/limine) -> still GRUB, runs mkinitcpio -P.
+                    limine_enabled.unlink()
+                    limine_default.write_text('ESP_PATH=/boot/efi\n')
+                    run = subprocess.run(['/bin/sh', '-c', script], capture_output=True, text=True)
+                    self.assertEqual(run.returncode, 0, run.stderr)
+                    self.assertEqual(log.read_text(), '-P\n')
+
+        audio_pkgbuild = (ROOT/'packages/aurora-audio/PKGBUILD').read_text()
+        self.assertIn('aurora-audio.hook', audio_pkgbuild)
+        self.assertIn(
+            'install -Dm644 aurora-audio.hook "$pkgdir/usr/share/libalpm/hooks/95-aurora-audio.hook"',
+            audio_pkgbuild,
+        )
 
     def test_static_device_nodes_are_ordered_before_udev_in_initramfs(self):
         # Arch's mkinitcpio systemd hook omits systemd-tmpfiles-setup-dev-early.service,
