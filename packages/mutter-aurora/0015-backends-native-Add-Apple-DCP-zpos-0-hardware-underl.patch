@@ -1,4 +1,4 @@
-From d05241e5d11dd0e2db2833a82c24d392f122d9cb Mon Sep 17 00:00:00 2001
+From a75aadf71256af05c67182dc1b6796cf563d0436 Mon Sep 17 00:00:00 2001
 From: AxxzyWasTaken <axxzytte@gmail.com>
 Date: Sat, 2 Jan 2027 16:11:42 +0000
 Subject: [PATCH 15/16] backends/native: Add Apple DCP zpos=0 hardware underlay
@@ -35,27 +35,27 @@ Signed-off-by: AxxzyWasTaken <axxzytte@gmail.com>
  src/backends/native/meta-frame-native.c       |  59 ++
  src/backends/native/meta-frame-native.h       |  20 +
  .../native/meta-kms-impl-device-atomic.c      |  53 +-
- src/backends/native/meta-kms-impl-device.c    |   2 +
+ src/backends/native/meta-kms-impl-device.c    |  12 +
  src/backends/native/meta-kms-impl-device.h    |   1 +
  src/backends/native/meta-kms-plane-private.h  |   1 +
  src/backends/native/meta-kms-plane.c          | 143 +++
  src/backends/native/meta-kms-plane.h          |  23 +
  src/backends/native/meta-kms-update-private.h |  14 +
- src/backends/native/meta-kms-update.c         |  26 +
- src/backends/native/meta-kms-update.h         |   3 +
- src/backends/native/meta-onscreen-native.c    | 689 +++++++++++++-
+ src/backends/native/meta-kms-update.c         |  50 +
+ src/backends/native/meta-kms-update.h         |   6 +
+ src/backends/native/meta-onscreen-native.c    | 762 ++++++++++++++-
  src/backends/native/meta-onscreen-native.h    |  14 +
  src/common/meta-drm-format-helpers.c          |  58 ++
  src/common/meta-drm-format-helpers.h          |   5 +
  src/compositor/compositor-private.h           |   3 +
  src/compositor/compositor.c                   |  27 +
  src/compositor/meta-compositor-native.c       |  16 +
- src/compositor/meta-compositor-view-native.c  | 868 +++++++++++++++++-
+ src/compositor/meta-compositor-view-native.c  | 883 +++++++++++++++++-
  src/compositor/meta-compositor-view-native.h  |   7 +
- src/compositor/meta-shaped-texture-private.h  |   4 +
- src/compositor/meta-shaped-texture.c          | 168 +++-
- src/compositor/meta-surface-actor-wayland.c   |  98 ++
- src/compositor/meta-surface-actor-wayland.h   |   6 +
+ src/compositor/meta-shaped-texture-private.h  |   6 +
+ src/compositor/meta-shaped-texture.c          | 181 +++-
+ src/compositor/meta-surface-actor-wayland.c   | 111 +++
+ src/compositor/meta-surface-actor-wayland.h   |   8 +
  src/compositor/meta-surface-actor.c           |   9 +
  src/compositor/meta-surface-actor.h           |   1 +
  src/wayland/meta-wayland-buffer.c             |  34 +
@@ -66,7 +66,7 @@ Signed-off-by: AxxzyWasTaken <axxzytte@gmail.com>
  .../meta-wayland-single-pixel-buffer.h        |   2 +
  src/wayland/meta-wayland-surface-private.h    |  12 +
  src/wayland/meta-wayland-surface.c            | 158 ++++
- 38 files changed, 2806 insertions(+), 29 deletions(-)
+ 38 files changed, 2966 insertions(+), 24 deletions(-)
 
 diff --git a/src/backends/meta-stage-private.h b/src/backends/meta-stage-private.h
 index ed3063c..6141542 100644
@@ -511,7 +511,7 @@ index 8c8da83..b800942 100644
  
    if (plane_assignment->rotation)
 diff --git a/src/backends/native/meta-kms-impl-device.c b/src/backends/native/meta-kms-impl-device.c
-index b1e9459..ddd5230 100644
+index b1e9459..21018ad 100644
 --- a/src/backends/native/meta-kms-impl-device.c
 +++ b/src/backends/native/meta-kms-impl-device.c
 @@ -946,6 +946,7 @@ meta_kms_impl_device_update_prop_table (MetaKmsImplDevice *impl_device,
@@ -530,6 +530,23 @@ index b1e9459..ddd5230 100644
  
        if (prop->type == DRM_MODE_PROP_BITMASK ||
            prop->type == DRM_MODE_PROP_ENUM)
+@@ -2108,6 +2110,16 @@ do_handle_update (MetaKmsImplDevice *impl_device,
+         {
+           MetaKmsPlaneAssignment *assignment = l->data;
+ 
++          /* The update-level sync_fd tracks Mutter's primary-plane rendering,
++           * not client DMA-BUFs attached to an underlay/overlay plane. Keep
++           * kernel implicit dma_resv synchronization intact on overlay planes
++           * that do not carry an explicit in_fence_fd.
++           */
++          if (meta_kms_plane_get_plane_type (assignment->plane) ==
++              META_KMS_PLANE_TYPE_OVERLAY &&
++              assignment->in_fence_fd < 0)
++            continue;
++
+           assignment->flags |= META_KMS_ASSIGN_PLANE_FLAG_DISABLE_IMPLICIT_SYNC;
+         }
+     }
 diff --git a/src/backends/native/meta-kms-impl-device.h b/src/backends/native/meta-kms-impl-device.h
 index 5717392..7a52ef0 100644
 --- a/src/backends/native/meta-kms-impl-device.h
@@ -787,7 +804,7 @@ index 9d5ab31..8a53638 100644
  GList * meta_kms_update_get_plane_assignments (MetaKmsUpdate *update);
  
 diff --git a/src/backends/native/meta-kms-update.c b/src/backends/native/meta-kms-update.c
-index 475660e..398f6b8 100644
+index 475660e..516d4bf 100644
 --- a/src/backends/native/meta-kms-update.c
 +++ b/src/backends/native/meta-kms-update.c
 @@ -182,6 +182,7 @@ meta_kms_fb_damage_free (MetaKmsFbDamage *fb_damage)
@@ -814,7 +831,38 @@ index 475660e..398f6b8 100644
    };
  
    update->plane_assignments = g_list_prepend (update->plane_assignments,
-@@ -695,6 +698,22 @@ meta_kms_plane_assignment_set_color_range (MetaKmsPlaneAssignment      *plane_as
+@@ -327,6 +330,30 @@ meta_kms_update_unassign_plane (MetaKmsUpdate *update,
+   return plane_assignment;
+ }
+ 
++void
++meta_kms_update_drop_overlay_plane_assignments (MetaKmsUpdate *update,
++                                                MetaKmsCrtc   *crtc)
++{
++  GList *l = update->plane_assignments;
++
++  while (l)
++    {
++      GList *next = l->next;
++      MetaKmsPlaneAssignment *plane_assignment = l->data;
++
++      if (plane_assignment->crtc == crtc &&
++          meta_kms_plane_get_plane_type (plane_assignment->plane) ==
++          META_KMS_PLANE_TYPE_OVERLAY)
++        {
++          update->plane_assignments =
++            g_list_delete_link (update->plane_assignments, l);
++          meta_kms_plane_assignment_free (plane_assignment);
++        }
++
++      l = next;
++    }
++}
++
+ void
+ meta_kms_update_mode_set (MetaKmsUpdate *update,
+                           MetaKmsCrtc   *crtc,
+@@ -695,6 +722,22 @@ meta_kms_plane_assignment_set_color_range (MetaKmsPlaneAssignment      *plane_as
    plane_assignment->color_range.value = range;
  }
  
@@ -837,7 +885,7 @@ index 475660e..398f6b8 100644
  void
  meta_kms_plane_assignment_set_cursor_hotspot (MetaKmsPlaneAssignment *plane_assignment,
                                                int                     x,
-@@ -804,6 +823,13 @@ meta_kms_update_get_cursor_plane_assignment (MetaKmsUpdate *update,
+@@ -804,6 +847,13 @@ meta_kms_update_get_cursor_plane_assignment (MetaKmsUpdate *update,
    return get_first_plane_assignment (update, crtc, META_KMS_PLANE_TYPE_CURSOR);
  }
  
@@ -852,7 +900,7 @@ index 475660e..398f6b8 100644
  meta_kms_update_get_plane_assignments (MetaKmsUpdate *update)
  {
 diff --git a/src/backends/native/meta-kms-update.h b/src/backends/native/meta-kms-update.h
-index eb8c9de..8a114ba 100644
+index eb8c9de..f6e9908 100644
 --- a/src/backends/native/meta-kms-update.h
 +++ b/src/backends/native/meta-kms-update.h
 @@ -172,6 +172,9 @@ void meta_kms_update_set_target_presentation_time (MetaKmsUpdate *update,
@@ -865,8 +913,18 @@ index eb8c9de..8a114ba 100644
  META_EXPORT_TEST
  MetaKmsPlaneAssignment * meta_kms_update_assign_plane (MetaKmsUpdate          *update,
                                                         MetaKmsCrtc            *crtc,
+@@ -185,6 +188,9 @@ MetaKmsPlaneAssignment * meta_kms_update_unassign_plane (MetaKmsUpdate *update,
+                                                          MetaKmsCrtc   *crtc,
+                                                          MetaKmsPlane  *plane);
+ 
++void meta_kms_update_drop_overlay_plane_assignments (MetaKmsUpdate *update,
++                                                     MetaKmsCrtc   *crtc);
++
+ META_EXPORT_TEST
+ void meta_kms_update_add_page_flip_listener (MetaKmsUpdate                       *update,
+                                              MetaKmsCrtc                         *crtc,
 diff --git a/src/backends/native/meta-onscreen-native.c b/src/backends/native/meta-onscreen-native.c
-index e86ee74..2447fdf 100644
+index e86ee74..2a0871e 100644
 --- a/src/backends/native/meta-onscreen-native.c
 +++ b/src/backends/native/meta-onscreen-native.c
 @@ -125,6 +125,7 @@ struct _MetaOnscreenNative
@@ -1039,7 +1097,7 @@ index e86ee74..2447fdf 100644
    apply_transform (crtc_kms, plane_assignment, primary_kms_plane);
    apply_color_encoding (plane_assignment, primary_kms_plane);
    apply_color_range (plane_assignment, primary_kms_plane);
-@@ -759,6 +877,153 @@ assign_primary_plane (MetaCrtcKms            *crtc_kms,
+@@ -759,6 +877,156 @@ assign_primary_plane (MetaCrtcKms            *crtc_kms,
    return plane_assignment;
  }
  
@@ -1169,6 +1227,9 @@ index e86ee74..2447fdf 100644
 +              src_rect->size.width, src_rect->size.height,
 +              dst_rect->x, dst_rect->y, dst_rect->width, dst_rect->height);
 +
++  if (in_fence_fd < 0)
++    flags &= ~META_KMS_ASSIGN_PLANE_FLAG_DISABLE_IMPLICIT_SYNC;
++
 +  kms_crtc = meta_crtc_kms_get_kms_crtc (crtc_kms);
 +  plane_assignment = meta_kms_update_assign_plane (kms_update,
 +                                                   kms_crtc,
@@ -1193,7 +1254,7 @@ index e86ee74..2447fdf 100644
  static gboolean
  meta_onscreen_native_flip_crtc (CoglOnscreen           *onscreen,
                                  ClutterFrame           *frame,
-@@ -816,6 +1081,64 @@ meta_onscreen_native_flip_crtc (CoglOnscreen           *onscreen,
+@@ -816,6 +1084,79 @@ meta_onscreen_native_flip_crtc (CoglOnscreen           *onscreen,
  
        if (region && !mtk_region_is_empty (region))
          meta_kms_plane_assignment_set_fb_damage (plane_assignment, region);
@@ -1210,6 +1271,8 @@ index e86ee74..2447fdf 100644
 +                 * in-flight underlay */
 +                g_clear_object (&onscreen_native->underlay.pending_scanout);
 +                g_clear_fd (&onscreen_native->underlay.pending_in_fence_fd, NULL);
++                meta_kms_update_drop_overlay_plane_assignments (kms_update,
++                                                                kms_crtc);
 +                if (onscreen_has_active_or_inflight_underlay (onscreen_native) ||
 +                    onscreen_native->underlay.pending_disable)
 +                  {
@@ -1219,6 +1282,8 @@ index e86ee74..2447fdf 100644
 +                    meta_frame_native_set_underlay_disable (frame_native, TRUE);
 +                    onscreen_native->underlay.pending_disable = FALSE;
 +                  }
++                meta_frame_native_set_underlay_buffer (frame_native, NULL);
++                meta_frame_native_set_underlay_scanout (frame_native, NULL);
 +              }
 +            else if (onscreen_native->underlay.pending_scanout)
 +              {
@@ -1228,28 +1293,39 @@ index e86ee74..2447fdf 100644
 +                  g_steal_fd (&onscreen_native->underlay.pending_in_fence_fd);
 +                MetaDrmBuffer *underlay_buffer =
 +                  META_DRM_BUFFER (cogl_scanout_get_buffer (underlay_scanout));
++                MetaKmsAssignPlaneFlag underlay_flags =
++                  in_fence_fd >= 0 ?
++                  META_KMS_ASSIGN_PLANE_FLAG_DISABLE_IMPLICIT_SYNC :
++                  META_KMS_ASSIGN_PLANE_FLAG_NONE;
 +                graphene_rect_t underlay_src_rect;
 +                MtkRectangle underlay_dst_rect;
 +
 +                cogl_scanout_get_src_rect (underlay_scanout, &underlay_src_rect);
 +                cogl_scanout_get_dst_rect (underlay_scanout, &underlay_dst_rect);
 +
++                meta_kms_update_drop_overlay_plane_assignments (kms_update,
++                                                                kms_crtc);
 +                assign_underlay_plane (crtc_kms,
 +                                       underlay_buffer,
 +                                       kms_update,
-+                                       META_KMS_ASSIGN_PLANE_FLAG_DISABLE_IMPLICIT_SYNC,
++                                       underlay_flags,
 +                                       &underlay_src_rect,
 +                                       &underlay_dst_rect,
 +                                       in_fence_fd);
 +                meta_frame_native_set_underlay_buffer (frame_native, underlay_buffer);
 +                meta_frame_native_set_underlay_scanout (frame_native, underlay_scanout);
++                meta_frame_native_set_underlay_disable (frame_native, FALSE);
 +                onscreen_native->underlay.pending_disable = FALSE;
 +              }
 +            else if (onscreen_native->underlay.pending_disable)
 +              {
++                meta_kms_update_drop_overlay_plane_assignments (kms_update,
++                                                                kms_crtc);
 +                meta_kms_update_unassign_plane (kms_update,
 +                                                kms_crtc,
 +                                                underlay_plane);
++                meta_frame_native_set_underlay_buffer (frame_native, NULL);
++                meta_frame_native_set_underlay_scanout (frame_native, NULL);
 +                meta_frame_native_set_underlay_disable (frame_native, TRUE);
 +                onscreen_native->underlay.pending_disable = FALSE;
 +              }
@@ -1258,7 +1334,7 @@ index e86ee74..2447fdf 100644
        break;
      case META_RENDERER_NATIVE_MODE_SURFACELESS:
        g_assert_not_reached ();
-@@ -1533,6 +1856,8 @@ swap_buffer_result_feedback (const MetaKmsFeedback *kms_feedback,
+@@ -1533,6 +1874,8 @@ swap_buffer_result_feedback (const MetaKmsFeedback *kms_feedback,
                          G_IO_ERROR_PERMISSION_DENIED))
      g_warning ("Page flip failed: %s", error->message);
  
@@ -1267,7 +1343,7 @@ index e86ee74..2447fdf 100644
    frame_info->flags |= COGL_FRAME_INFO_FLAG_DISCARDED;
    notify_frame_info_complete (frame_info);
  
-@@ -1702,6 +2027,7 @@ meta_onscreen_native_swap_buffers_with_damage (CoglOnscreen    *onscreen,
+@@ -1702,6 +2045,7 @@ meta_onscreen_native_swap_buffers_with_damage (CoglOnscreen    *onscreen,
      {
        g_warning ("%s failed. Frame aborted.", __func__);
        g_clear_pointer (&onscreen_native->next_frame, clutter_frame_unref);
@@ -1275,52 +1351,35 @@ index e86ee74..2447fdf 100644
        clutter_frame_set_result (frame, CLUTTER_FRAME_RESULT_IDLE);
        return FALSE;
      }
-@@ -1871,6 +2197,11 @@ maybe_post_next_frame (CoglOnscreen *onscreen)
-           break;
-         }
-     }
-+  else if (meta_frame_native_is_underlay_only (frame_native))
-+    {
-+      listener = NULL;
-+      flip_flags = META_KMS_ASSIGN_PLANE_FLAG_NONE;
-+    }
-   else /* property-only update, no framebuffer changes */
-     {
-       listener = &swap_buffer_result_listener_vtable;
-@@ -1900,14 +2231,9 @@ maybe_post_next_frame (CoglOnscreen *onscreen)
+@@ -1900,6 +2244,27 @@ maybe_post_next_frame (CoglOnscreen *onscreen)
    kms_update = meta_frame_native_ensure_kms_update (frame_native,
                                                      kms_device);
  
--  meta_kms_update_add_result_listener (kms_update,
--                                       listener,
--                                       NULL,
--                                       clutter_frame_ref (frame),
--                                       (GDestroyNotify) clutter_frame_unref);
--
-   ensure_crtc_modes (onscreen, kms_update);
--  if (!meta_onscreen_native_flip_crtc (onscreen,
-+  if (meta_frame_native_is_underlay_only (frame_native) ||
-+      !meta_onscreen_native_flip_crtc (onscreen,
-                                        frame,
-                                        onscreen_native->view,
-                                        onscreen_native->crtc,
-@@ -1921,6 +2247,15 @@ maybe_post_next_frame (CoglOnscreen *onscreen)
-       return;
-     }
- 
-+  if (listener)
++  if (!is_direct_scanout &&
++      !is_swap_buffers &&
++      meta_frame_native_is_underlay_only (frame_native))
 +    {
-+      meta_kms_update_add_result_listener (kms_update,
-+                                           listener,
-+                                           NULL,
-+                                           clutter_frame_ref (frame),
-+                                           (GDestroyNotify) clutter_frame_unref);
++      ensure_crtc_modes (onscreen, kms_update);
++      kms_update = meta_frame_native_steal_kms_update (frame_native);
++
++      if (!onscreen_native->hold_max_refresh_rate &&
++          frame->is_target_presentation_time &&
++          meta_kms_update_get_target_presentation_time (kms_update) == 0)
++        {
++          meta_kms_update_set_target_presentation_time (
++            kms_update,
++            frame->expected_presentation_time_us);
++        }
++
++      post_nonprimary_plane_update (onscreen_native, frame, kms_update);
++      onscreen_native->posted_frame = clutter_frame_ref (frame);
++      return;
 +    }
 +
-   onscreen_native->posted_frame = clutter_frame_ref (frame);
- 
-   COGL_TRACE_BEGIN_ANCHORED (MetaRendererNativePostKmsUpdate,
-@@ -1991,8 +2326,14 @@ maybe_post_next_frame (CoglOnscreen *onscreen)
+   meta_kms_update_add_result_listener (kms_update,
+                                        listener,
+                                        NULL,
+@@ -1991,8 +2356,14 @@ maybe_post_next_frame (CoglOnscreen *onscreen)
    return;
  
  post_failed:
@@ -1337,7 +1396,7 @@ index e86ee74..2447fdf 100644
  }
  
  gboolean
-@@ -2050,6 +2391,189 @@ meta_onscreen_native_supports_direct_scanout (CoglOnscreen *onscreen)
+@@ -2050,6 +2421,191 @@ meta_onscreen_native_supports_direct_scanout (CoglOnscreen *onscreen)
    return !onscreen_native->secondary_gpu_state;
  }
  
@@ -1431,7 +1490,7 @@ index e86ee74..2447fdf 100644
 +  assign_underlay_plane (crtc_kms,
 +                         underlay_buffer,
 +                         test_update,
-+                         META_KMS_ASSIGN_PLANE_FLAG_DISABLE_IMPLICIT_SYNC,
++                         META_KMS_ASSIGN_PLANE_FLAG_NONE,
 +                         &src_rect,
 +                         &dst_rect,
 +                         -1);
@@ -1512,7 +1571,9 @@ index e86ee74..2447fdf 100644
 +  assign_underlay_plane (crtc_kms,
 +                         underlay_buffer,
 +                         kms_update,
-+                         META_KMS_ASSIGN_PLANE_FLAG_DISABLE_IMPLICIT_SYNC,
++                         in_fence_fd >= 0 ?
++                         META_KMS_ASSIGN_PLANE_FLAG_DISABLE_IMPLICIT_SYNC :
++                         META_KMS_ASSIGN_PLANE_FLAG_NONE,
 +                         &src_rect,
 +                         &dst_rect,
 +                         in_fence_fd);
@@ -1527,7 +1588,7 @@ index e86ee74..2447fdf 100644
  static void
  scanout_result_feedback (const MetaKmsFeedback *kms_feedback,
                           gpointer               user_data)
-@@ -2394,7 +2918,18 @@ finish_frame_result_feedback (const MetaKmsFeedback *kms_feedback,
+@@ -2394,7 +2950,18 @@ finish_frame_result_feedback (const MetaKmsFeedback *kms_feedback,
        !g_error_matches (error,
                          META_KMS_ERROR,
                          META_KMS_ERROR_EMPTY_UPDATE))
@@ -1547,30 +1608,97 @@ index e86ee74..2447fdf 100644
  
    frame_info->flags |= COGL_FRAME_INFO_FLAG_DISCARDED;
  
-@@ -2487,6 +3022,22 @@ meta_onscreen_native_finish_frame (CoglOnscreen *onscreen,
+@@ -2479,6 +3046,9 @@ meta_onscreen_native_finish_frame (CoglOnscreen *onscreen,
+     {
+       MetaFrameNative *next_frame_native;
+       MetaKmsUpdate *next_kms_update;
++      MetaDrmBuffer *frame_underlay_buffer;
++      gboolean frame_underlay_disable;
++      MetaKmsPlane *underlay_plane;
+ 
+       g_return_if_fail (kms_update);
+ 
+@@ -2486,7 +3056,61 @@ meta_onscreen_native_finish_frame (CoglOnscreen *onscreen,
+         meta_frame_native_from_frame (onscreen_native->next_frame);
        next_kms_update =
          meta_frame_native_ensure_kms_update (next_frame_native, kms_device);
-       meta_kms_update_merge_from (next_kms_update, kms_update);
-+      if (meta_frame_native_get_underlay_buffer (frame_native))
+-      meta_kms_update_merge_from (next_kms_update, kms_update);
++      frame_underlay_buffer =
++        meta_frame_native_get_underlay_buffer (frame_native);
++      frame_underlay_disable =
++        meta_frame_native_get_underlay_disable (frame_native);
++      underlay_plane =
++        meta_crtc_kms_get_assigned_underlay_plane (META_CRTC_KMS (crtc));
++
++      if (meta_frame_native_get_scanout (next_frame_native) != NULL)
 +        {
-+          meta_frame_native_set_underlay_buffer (
-+            next_frame_native,
-+            meta_frame_native_get_underlay_buffer (frame_native));
++          /* Never merge an underlay plane assignment into a queued fullscreen
++           * direct-scanout frame: strip overlay assignments from kms_update
++           * before merging so next_kms_update cannot hold a dangling
++           * MetaDrmBuffer pointer once @frame returns IDLE.
++           */
++          meta_kms_update_drop_overlay_plane_assignments (kms_update, kms_crtc);
++          meta_kms_update_merge_from (next_kms_update, kms_update);
++        }
++      else if (frame_underlay_buffer)
++        {
++          /* Remove any stale overlay plane assignment from next_kms_update
++           * before merging and before dropping next_frame's ref on the prior
++           * underlay MetaDrmBuffer.
++           */
++          meta_kms_update_drop_overlay_plane_assignments (next_kms_update,
++                                                          kms_crtc);
++          meta_kms_update_merge_from (next_kms_update, kms_update);
++          meta_frame_native_set_underlay_buffer (next_frame_native,
++                                                 frame_underlay_buffer);
 +          meta_frame_native_set_underlay_scanout (
 +            next_frame_native,
 +            meta_frame_native_get_underlay_scanout (frame_native));
 +          meta_frame_native_set_underlay_disable (next_frame_native, FALSE);
++          if (meta_frame_native_is_underlay_only (frame_native) &&
++              meta_frame_native_get_buffer (next_frame_native) == NULL &&
++              meta_frame_native_get_damage (next_frame_native) == NULL)
++            meta_frame_native_set_is_underlay_only (next_frame_native, TRUE);
 +        }
-+      else if (meta_frame_native_get_underlay_disable (frame_native))
++      else if (frame_underlay_disable)
 +        {
++          meta_kms_update_drop_overlay_plane_assignments (next_kms_update,
++                                                          kms_crtc);
++          meta_kms_update_merge_from (next_kms_update, kms_update);
++          if (underlay_plane)
++            meta_kms_update_unassign_plane (next_kms_update,
++                                            kms_crtc,
++                                            underlay_plane);
 +          meta_frame_native_set_underlay_buffer (next_frame_native, NULL);
 +          meta_frame_native_set_underlay_scanout (next_frame_native, NULL);
 +          meta_frame_native_set_underlay_disable (next_frame_native, TRUE);
 +        }
++      else
++        {
++          meta_kms_update_merge_from (next_kms_update, kms_update);
++        }
++
        meta_kms_update_free (kms_update);
        clutter_frame_set_result (frame, CLUTTER_FRAME_RESULT_IDLE);
        return;
-@@ -2550,6 +3101,7 @@ meta_onscreen_native_discard_pending_swaps (CoglOnscreen *onscreen)
+@@ -2504,6 +3128,16 @@ meta_onscreen_native_finish_frame (CoglOnscreen *onscreen,
+       onscreen_native->needs_flush = FALSE;
+     }
+ 
++  if (meta_frame_native_is_underlay_only (frame_native) &&
++      !onscreen_native->hold_max_refresh_rate &&
++      frame->is_target_presentation_time &&
++      meta_kms_update_get_target_presentation_time (kms_update) == 0)
++    {
++      meta_kms_update_set_target_presentation_time (
++        kms_update,
++        frame->expected_presentation_time_us);
++    }
++
+   post_nonprimary_plane_update (onscreen_native, frame, kms_update);
+   onscreen_native->posted_frame = clutter_frame_ref (frame);
+ 
+@@ -2550,6 +3184,7 @@ meta_onscreen_native_discard_pending_swaps (CoglOnscreen *onscreen)
  {
    MetaOnscreenNative *onscreen_native = META_ONSCREEN_NATIVE (onscreen);
    MetaOnscreenNativeSecondaryGpuState *secondary_gpu_state;
@@ -1578,7 +1706,7 @@ index e86ee74..2447fdf 100644
  
    secondary_gpu_state = onscreen_native->secondary_gpu_state;
    if (secondary_gpu_state)
-@@ -2558,15 +3110,24 @@ meta_onscreen_native_discard_pending_swaps (CoglOnscreen *onscreen)
+@@ -2558,15 +3193,24 @@ meta_onscreen_native_discard_pending_swaps (CoglOnscreen *onscreen)
    render_source_remove_frame (onscreen_native->render_source,
                                onscreen_native->next_frame);
  
@@ -1608,7 +1736,7 @@ index e86ee74..2447fdf 100644
  }
  
  static gboolean
-@@ -2674,6 +3235,22 @@ get_supported_kms_formats (CoglOnscreen *onscreen)
+@@ -2674,6 +3318,22 @@ get_supported_kms_formats (CoglOnscreen *onscreen)
    return meta_kms_plane_copy_drm_format_list (plane);
  }
  
@@ -1631,7 +1759,7 @@ index e86ee74..2447fdf 100644
  static const uint32_t alphaless_10bpc_formats[] = {
    GBM_FORMAT_XRGB2101010,
    GBM_FORMAT_XBGR2101010,
-@@ -2709,6 +3286,8 @@ choose_onscreen_egl_config (CoglOnscreen  *onscreen,
+@@ -2709,6 +3369,8 @@ choose_onscreen_egl_config (CoglOnscreen  *onscreen,
    CoglRendererEGL *renderer_egl = COGL_RENDERER_EGL (cogl_renderer);
    MetaCrtcKms *crtc_kms = META_CRTC_KMS (onscreen_native->crtc);
    MetaKmsPlane *kms_plane = meta_crtc_kms_get_assigned_primary_plane (crtc_kms);
@@ -1640,7 +1768,7 @@ index e86ee74..2447fdf 100644
    EGLint attrs[COGL_MAX_EGL_CONFIG_ATTRIBS];
  
    g_return_val_if_fail (META_IS_KMS_PLANE (kms_plane), FALSE);
-@@ -2716,6 +3295,45 @@ choose_onscreen_egl_config (CoglOnscreen  *onscreen,
+@@ -2716,6 +3378,45 @@ choose_onscreen_egl_config (CoglOnscreen  *onscreen,
    cogl_display_egl_determine_attributes (COGL_DISPLAY_EGL (cogl_display),
                                           attrs);
  
@@ -1666,7 +1794,7 @@ index e86ee74..2447fdf 100644
 +                                                  G_N_ELEMENTS (full_alpha_fp16_formats),
 +                                                  "surface",
 +                                                  out_config,
-+                                                  error))
++                                                  NULL))
 +        return TRUE;
 +#else
 +      (void) wants_hdr;
@@ -1679,14 +1807,23 @@ index e86ee74..2447fdf 100644
 +                                                  G_N_ELEMENTS (full_alpha_8bpc_formats),
 +                                                  "surface",
 +                                                  out_config,
-+                                                  error))
++                                                  NULL))
 +        return TRUE;
 +    }
 +
    /* Secondary GPU contexts use GLES3, which doesn't guarantee that 10 bpc
     * formats without alpha are renderable
     */
-@@ -2852,7 +3470,36 @@ create_bos_gbm (CoglOnscreen  *onscreen,
+@@ -2727,7 +3428,7 @@ choose_onscreen_egl_config (CoglOnscreen  *onscreen,
+                                               G_N_ELEMENTS (alphaless_10bpc_formats),
+                                               "surface",
+                                               out_config,
+-                                              error))
++                                              NULL))
+     return TRUE;
+ 
+   if (meta_renderer_native_choose_gbm_format (kms_plane,
+@@ -2852,7 +3553,36 @@ create_bos_gbm (CoglOnscreen  *onscreen,
        gbm_flags |= GBM_BO_USE_SCANOUT;
      }
  
@@ -1724,7 +1861,7 @@ index e86ee74..2447fdf 100644
      {
        choose_gbm_format (kms_plane,
                           alphaless_10bpc_formats,
-@@ -2871,6 +3518,8 @@ create_bos_gbm (CoglOnscreen  *onscreen,
+@@ -2871,6 +3601,8 @@ create_bos_gbm (CoglOnscreen  *onscreen,
        return FALSE;
      }
  
@@ -1733,7 +1870,7 @@ index e86ee74..2447fdf 100644
    format_info = meta_format_info_from_drm_format (gbm_format);
    renderer_gpu_data =
      meta_renderer_native_get_gpu_data (renderer_native,
-@@ -3035,6 +3684,7 @@ create_surfaces_gbm (CoglOnscreen        *onscreen,
+@@ -3035,6 +3767,7 @@ create_surfaces_gbm (CoglOnscreen        *onscreen,
  
    format = get_gbm_format_from_egl (cogl_renderer_egl,
                                      egl_config);
@@ -1741,7 +1878,7 @@ index e86ee74..2447fdf 100644
  
    if (meta_renderer_native_use_modifiers (renderer_native))
      {
-@@ -3790,6 +4440,12 @@ meta_onscreen_native_dispose (GObject *object)
+@@ -3790,6 +4523,12 @@ meta_onscreen_native_dispose (GObject *object)
    meta_onscreen_native_discard_pending_swaps (onscreen);
    g_clear_pointer (&onscreen_native->posted_frame, clutter_frame_unref);
    g_clear_object (&onscreen_native->presented_buffer);
@@ -1754,7 +1891,7 @@ index e86ee74..2447fdf 100644
  
    renderer_gpu_data =
      meta_renderer_native_get_gpu_data (renderer_native,
-@@ -3817,6 +4473,7 @@ meta_onscreen_native_dispose (GObject *object)
+@@ -3817,6 +4556,7 @@ meta_onscreen_native_dispose (GObject *object)
  static void
  meta_onscreen_native_init (MetaOnscreenNative *onscreen_native)
  {
@@ -1987,7 +2124,7 @@ index 704cbad..d8023a0 100644
    compositor_class->create_view = meta_compositor_native_create_view;
  }
 diff --git a/src/compositor/meta-compositor-view-native.c b/src/compositor/meta-compositor-view-native.c
-index 340fcdd..bb05d6b 100644
+index 340fcdd..b600e17 100644
 --- a/src/compositor/meta-compositor-view-native.c
 +++ b/src/compositor/meta-compositor-view-native.c
 @@ -23,16 +23,23 @@
@@ -2036,7 +2173,7 @@ index 340fcdd..bb05d6b 100644
    MetaSurfaceActor *fullscreen_actor;
  
    gulong fullscreen_surface_repaint_scheduled_id;
-@@ -433,6 +454,848 @@ meta_compositor_view_native_maybe_assign_scanout (MetaCompositorViewNative *view
+@@ -433,6 +454,863 @@ meta_compositor_view_native_maybe_assign_scanout (MetaCompositorViewNative *view
    update_scanout_candidate (view_native, surface, crtc);
  }
  
@@ -2099,11 +2236,20 @@ index 340fcdd..bb05d6b 100644
 +    {
 +      MetaShapedTexture *stex =
 +        meta_surface_actor_get_texture (META_SURFACE_ACTOR (view_native->underlay_actor));
++      ClutterStageView *owner_view;
 +
 +      if (stex)
-+        meta_shaped_texture_set_punch_hole (stex, FALSE, NULL);
-+      meta_surface_actor_wayland_set_underlay_fast_path (view_native->underlay_actor,
-+                                                         FALSE, NULL);
++        {
++          owner_view = meta_shaped_texture_get_punch_hole_view (stex);
++          if (owner_view == NULL || owner_view == stage_view)
++            meta_shaped_texture_set_punch_hole (stex, FALSE, stage_view);
++        }
++
++      owner_view =
++        meta_surface_actor_wayland_get_underlay_stage_view (view_native->underlay_actor);
++      if (owner_view == NULL || owner_view == stage_view)
++        meta_surface_actor_wayland_set_underlay_fast_path (view_native->underlay_actor,
++                                                           FALSE, stage_view);
 +      g_clear_signal_handler (&view_native->underlay_actor_destroy_id,
 +                              view_native->underlay_actor);
 +      g_clear_weak_pointer (&view_native->underlay_actor);
@@ -2783,6 +2929,12 @@ index 340fcdd..bb05d6b 100644
 +      return;
 +    }
 +
++  if (meta_surface_actor_wayland_get_underlay_stage_view (actor) != stage_view)
++    {
++      deactivate_underlay (view_native, TRUE, TRUE);
++      return;
++    }
++
 +  if (!meta_surface_actor_wayland_consume_underlay_dirty (actor))
 +    return;
 +
@@ -2885,7 +3037,7 @@ index 340fcdd..bb05d6b 100644
  static MetaSurfaceActor *
  find_fullscreen_candidate (MetaCompositorView *compositor_view,
                             MetaCompositor     *compositor)
-@@ -514,6 +1377,9 @@ meta_compositor_view_native_dispose (GObject *object)
+@@ -514,6 +1392,9 @@ meta_compositor_view_native_dispose (GObject *object)
  {
    MetaCompositorViewNative *view_native = META_COMPOSITOR_VIEW_NATIVE (object);
  
@@ -2913,10 +3065,10 @@ index 0e91388..ddca0d1 100644
  void meta_compositor_view_native_maybe_update_fullscreen_actor (MetaCompositorViewNative *view_native,
                                                                  MetaCompositor           *compositor);
 diff --git a/src/compositor/meta-shaped-texture-private.h b/src/compositor/meta-shaped-texture-private.h
-index 5cd10f5..a28c72d 100644
+index 5cd10f5..cc71743 100644
 --- a/src/compositor/meta-shaped-texture-private.h
 +++ b/src/compositor/meta-shaped-texture-private.h
-@@ -79,3 +79,7 @@ gboolean meta_shaped_texture_should_get_via_offscreen (MetaShapedTexture *stex);
+@@ -79,3 +79,9 @@ gboolean meta_shaped_texture_should_get_via_offscreen (MetaShapedTexture *stex);
  void meta_shaped_texture_set_color_repr (MetaShapedTexture            *stex,
                                           MetaMultiTextureAlphaMode     premult,
                                           MetaMultiTextureCoefficients  coeffs);
@@ -2924,8 +3076,10 @@ index 5cd10f5..a28c72d 100644
 +void meta_shaped_texture_set_punch_hole (MetaShapedTexture *stex,
 +                                         gboolean           punch_hole,
 +                                         ClutterStageView  *target_view);
++
++ClutterStageView * meta_shaped_texture_get_punch_hole_view (MetaShapedTexture *stex);
 diff --git a/src/compositor/meta-shaped-texture.c b/src/compositor/meta-shaped-texture.c
-index f9153d7..e81df9a 100644
+index f9153d7..07ef840 100644
 --- a/src/compositor/meta-shaped-texture.c
 +++ b/src/compositor/meta-shaped-texture.c
 @@ -79,6 +79,10 @@ static CoglPipelineKey opaque_overlay_pipeline_key =
@@ -3131,7 +3285,7 @@ index f9153d7..e81df9a 100644
  }
  
  static void
-@@ -1753,3 +1905,17 @@ meta_shaped_texture_set_color_repr (MetaShapedTexture            *stex,
+@@ -1753,3 +1905,30 @@ meta_shaped_texture_set_color_repr (MetaShapedTexture            *stex,
    meta_texture_mipmap_set_coeffs (stex->texture_mipmap, coeffs);
    meta_shaped_texture_reset_pipelines (stex);
  }
@@ -3143,14 +3297,27 @@ index f9153d7..e81df9a 100644
 +{
 +  g_return_if_fail (META_IS_SHAPED_TEXTURE (stex));
 +
++  if (!punch_hole &&
++      stex->punch_hole_view != NULL &&
++      stex->punch_hole_view != target_view)
++    return;
++
 +  stex->punch_hole = punch_hole;
 +  if (punch_hole && target_view)
 +    g_set_weak_pointer (&stex->punch_hole_view, target_view);
 +  else
 +    g_clear_weak_pointer (&stex->punch_hole_view);
 +}
++
++ClutterStageView *
++meta_shaped_texture_get_punch_hole_view (MetaShapedTexture *stex)
++{
++  g_return_val_if_fail (META_IS_SHAPED_TEXTURE (stex), NULL);
++
++  return stex->punch_hole_view;
++}
 diff --git a/src/compositor/meta-surface-actor-wayland.c b/src/compositor/meta-surface-actor-wayland.c
-index 129783b..2e2c9f5 100644
+index 129783b..15c68ec 100644
 --- a/src/compositor/meta-surface-actor-wayland.c
 +++ b/src/compositor/meta-surface-actor-wayland.c
 @@ -29,11 +29,13 @@
@@ -3259,7 +3426,7 @@ index 129783b..2e2c9f5 100644
    G_OBJECT_CLASS (meta_surface_actor_wayland_parent_class)->dispose (object);
  }
  
-@@ -348,3 +418,31 @@ meta_surface_actor_wayland_get_surface (MetaSurfaceActorWayland *self)
+@@ -348,3 +418,44 @@ meta_surface_actor_wayland_get_surface (MetaSurfaceActorWayland *self)
  {
    return self->surface;
  }
@@ -3271,6 +3438,11 @@ index 129783b..2e2c9f5 100644
 +{
 +  g_return_if_fail (META_IS_SURFACE_ACTOR_WAYLAND (self));
 +
++  if (!active &&
++      self->underlay_stage_view != NULL &&
++      self->underlay_stage_view != stage_view)
++    return;
++
 +  self->underlay_fast_path = active;
 +  if (active && stage_view)
 +    g_set_weak_pointer (&self->underlay_stage_view, stage_view);
@@ -3278,6 +3450,14 @@ index 129783b..2e2c9f5 100644
 +    g_clear_weak_pointer (&self->underlay_stage_view);
 +  if (!active)
 +    self->underlay_dirty = FALSE;
++}
++
++ClutterStageView *
++meta_surface_actor_wayland_get_underlay_stage_view (MetaSurfaceActorWayland *self)
++{
++  g_return_val_if_fail (META_IS_SURFACE_ACTOR_WAYLAND (self), NULL);
++
++  return self->underlay_stage_view;
 +}
 +
 +gboolean
@@ -3292,16 +3472,18 @@ index 129783b..2e2c9f5 100644
 +  return dirty;
 +}
 diff --git a/src/compositor/meta-surface-actor-wayland.h b/src/compositor/meta-surface-actor-wayland.h
-index 50c070a..c31cbb7 100644
+index 50c070a..9b53e8f 100644
 --- a/src/compositor/meta-surface-actor-wayland.h
 +++ b/src/compositor/meta-surface-actor-wayland.h
-@@ -45,4 +45,10 @@ MetaWaylandSurface * meta_surface_actor_wayland_get_surface (MetaSurfaceActorWay
+@@ -45,4 +45,12 @@ MetaWaylandSurface * meta_surface_actor_wayland_get_surface (MetaSurfaceActorWay
  gboolean meta_surface_actor_wayland_is_view_primary (MetaSurfaceActor *actor,
                                                       ClutterStageView *stage_view);
  
 +void meta_surface_actor_wayland_set_underlay_fast_path (MetaSurfaceActorWayland *self,
 +                                                        gboolean                 active,
 +                                                        ClutterStageView        *stage_view);
++
++ClutterStageView * meta_surface_actor_wayland_get_underlay_stage_view (MetaSurfaceActorWayland *self);
 +
 +gboolean meta_surface_actor_wayland_consume_underlay_dirty (MetaSurfaceActorWayland *self);
 +
