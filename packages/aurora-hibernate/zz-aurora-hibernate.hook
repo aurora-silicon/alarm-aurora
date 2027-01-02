@@ -1,0 +1,15 @@
+# Only the kernel that wrote an image can restore it, so after a kernel update nothing may offer hibernation until
+# the restart. aurora-hibernate-setup sees the new kernel and withdraws the offer: Hibernate leaves the menu, and
+# a closed lid sleeps instead of failing to hibernate. A kernel put back is offered again the same way.
+# Named to run after 95-aurora-grub and 99-aurora-limine, which put the new kernel where the next boot takes it.
+[Trigger]
+Operation = Install
+Operation = Upgrade
+Operation = Remove
+Type = Path
+Target = usr/lib/modules/*/vmlinuz
+
+[Action]
+Description = Checking whether the next boot can resume from disk...
+When = PostTransaction
+Exec = /usr/bin/sh -c '[ -d /run/systemd/system ] || exit 0; exec /usr/bin/systemctl try-restart aurora-hibernate-setup.service'

@@ -1,0 +1,22 @@
+post_install() {
+  # On a running Mac with the layout: the swap file and resume target now, not at the next boot.
+  systemctl daemon-reload >/dev/null 2>&1 || :
+  systemctl start aurora-hibernate-setup.service >/dev/null 2>&1 || :
+}
+
+post_upgrade() {
+  systemctl daemon-reload >/dev/null 2>&1 || :
+  # Again, so that a changed setup applies now (it does nothing without the layout).
+  systemctl restart aurora-hibernate-setup.service >/dev/null 2>&1 || :
+}
+
+pre_remove() {
+  # Undo everything the setup wrote: the resume target, the drop-in and the boot loader's resume= words,
+  # and the swap file with its subvolume when the setup made them.
+  systemctl stop aurora-hibernate-setup.service >/dev/null 2>&1 || :
+  /usr/lib/aurora/aurora-hibernate-setup --remove || :
+}
+
+post_remove() {
+  systemctl daemon-reload >/dev/null 2>&1 || :
+}
