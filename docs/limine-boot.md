@@ -131,6 +131,7 @@ transaction, and they go back to `/usr/lib/modules/<release>` without `pkgbase`,
 `update-aura` and `mkinitcpio` do not take them for an installed kernel.
 
 - Only a kernel that is running is kept. After two upgrades without a restart, the entry is still the kernel that runs.
+- Downgrades (`pacman -U` to an older kernel) do not keep the replaced newer kernel or restore its modules to `/usr/lib/modules`, so a later `pacman -Syu` back to it never stops with `exists in filesystem`.
 - The new kernel comes first. When the ESP is short of room, or anything about keeping the old one fails, the old one
   goes, with a message.
 - It needs this version of `aurora-boot` to be installed before the upgrade starts. The first `pacman -Syu` that brings
@@ -147,8 +148,11 @@ from pacman's cache. pacman does not own the kept modules, so it needs to be tol
 ```
 cd /var/cache/pacman/pkg
 sudo pacman -U --overwrite 'usr/lib/modules/*' linux-aurora-<version>-aarch64.pkg.tar.xz \
-  linux-aurora-headers-<version>-aarch64.pkg.tar.xz aurora-userpages-<version>-aarch64.pkg.tar.xz
+  aurora-userpages-<version>-aarch64.pkg.tar.xz
 ```
+
+If `pacman -Q linux-aurora-headers` finds the headers, add `linux-aurora-headers-<version>-aarch64.pkg.tar.xz` to the
+same command; otherwise leave them out.
 
 The next `pacman -Syu` would bring the newer kernel again; `IgnorePkg = linux-aurora linux-aurora-headers aurora-userpages`
 in `/etc/pacman.conf` holds it back until a fixed one is out.

@@ -153,9 +153,85 @@ class PreviousKernelTests(lb.Fixture):
     def small_esp(self, free):
         write(self.bin / 'df', f'#!/bin/sh\necho Avail\necho {free}\n', 0o755)
 
-    def test_a_full_esp_gives_up_the_previous_kernel_not_the_new_one(self):
+    def test_a_failed_initramfs_rename_leaves_a_matching_pair_on_the_menu(self):
         self.update()
-        # Room for one staged file and its margin, not for the kept copy beside it.
+        self.update('--keep-modules')
+        self.remove(OLD)
+        self.install(NEW)
+        write(self.bin / 'mv', '#!/bin/bash\ncase "${!#}" in */linux-aurora/initramfs.img) exit 1;; esac\n'
+              'exec /usr/bin/mv "$@"\n', 0o755)
+        self.assertNotEqual(self.update(check=False).returncode, 0)
+        prefix = 'boot():/Aurora/limine/'
+        files = [self.dir / line.split(prefix)[1] for line in self.conf.read_text().splitlines() if prefix in line]
+        self.assertEqual([f.read_text() for f in files[:2]], [f'IMAGE {NEW}', f'INITRD {NEW}'])
+        self.assertEqual([f.read_text() for f in files[2:]], [f'IMAGE {OLD}', f'INITRD {OLD}'])
+        (self.bin / 'mv').unlink()
+        self.update()
+        self.assertNotIn('.next', self.conf.read_text())
+        self.assertEqual((self.dir / 'linux-aurora/initramfs.img').read_text(), f'INITRD {NEW}')
+        self.assertIn(f'/Aurora Linux (previous kernel {OLD})', self.titles())
+
+    def test_after_a_cut_between_the_two_files_the_next_update_keeps_a_matching_pair(self):
+        self.update()
+        # Power goes when Image is refreshed and initramfs.img is still the old release's.
+        write(self.bin / 'rm', '#!/bin/bash\ncase "$*" in *linux-aurora/initramfs.img) kill -9 $PPID; exit 1;; esac\n'
+              'exec /usr/bin/rm "$@"\n', 0o755)
+        self.assertNotEqual(self.upgrade(OLD, NEW, check=False).returncode, 0)
+        (self.bin / 'rm').unlink()
+        self.assertIn('Image.next', self.conf.read_text())
+        self.assertEqual((self.dir / 'linux-aurora/Image').read_text(), f'IMAGE {NEW}')
+        self.assertEqual((self.dir / 'linux-aurora/initramfs.img').read_text(), f'INITRD {OLD}')
+        self.boot(NEW)
+        self.upgrade(NEW, NEWER)
+        self.assertEqual(self.titles()[1:], [f'/Aurora Linux (previous kernel {NEW})'])
+        self.assertEqual((self.previous / 'Image').read_text(), f'IMAGE {NEW}')
+        self.assertEqual((self.previous / 'initramfs.img').read_text(), f'INITRD {NEW}')
+        self.assertEqual((self.dir / 'linux-aurora/initramfs.img').read_text(), f'INITRD {NEWER}')
+
+    def test_clean_fat_with_truncated_image_fails_the_update(self):
+        self.update()
+        image = self.dir / 'linux-aurora/Image'
+        write(self.bin / 'fsck.vfat', f'#!/bin/sh\nprintf short > "{image}"\nexit 0\n', 0o755)
+        result = self.upgrade(OLD, NEW, check=False)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('changed after the FAT check', result.stderr)
+        write(self.bin / 'fsck.vfat', '#!/bin/sh\nexit 0\n', 0o755)
+        self.update()
+        self.assertEqual(image.read_text(), f'IMAGE {NEW}')
+
+    def test_pair_fits_without_fallback_and_running_modules_stay(self):
+        self.update()
+        self.update('--keep-modules')
+        self.remove(OLD)
+        self.install(NEW)
+        self.small_esp(4194304 + 512)
+        # Make the outgoing image too large for an additional fallback.
+        write(self.dir / 'linux-aurora/Image', b'o' * 1024)
+        self.assertIn('no room to keep', self.update().stdout)
+        self.assertFalse(self.previous.exists())
+        self.assertEqual((self.modules / OLD / 'kernel/wifi.ko').read_text(), f'KO {OLD}')
+        self.assertEqual((self.dir / 'linux-aurora/Image').read_text(), f'IMAGE {NEW}')
+        self.boot(NEW)
+        self.update()
+        self.assertFalse((self.modules / OLD).exists())
+
+    def test_retry_can_reclaim_inactive_copies_before_checking_space(self):
+        self.update()
+        write(self.bin / 'mv', '#!/bin/bash\ncase "${!#}" in */linux-aurora/Image) exit 1;; esac\n'
+              'exec /usr/bin/mv "$@"\n', 0o755)
+        self.assertNotEqual(self.upgrade(OLD, NEW, check=False).returncode, 0)
+        self.assertIn('initramfs.img.next', self.conf.read_text())
+        self.assertEqual((self.dir / 'linux-aurora/initramfs.img').read_text(), f'INITRD {OLD}')
+        (self.bin / 'mv').unlink()
+        write(self.bin / 'df', f'#!/bin/sh\necho Avail\n[ -e "{self.dir}/linux-aurora/initramfs.img" ] && echo 4096 || echo 99999999\n', 0o755)
+        self.update()
+        self.assertNotIn('.next', self.conf.read_text())
+        self.assertEqual((self.dir / 'linux-aurora/initramfs.img').read_text(), f'INITRD {NEW}')
+        self.assertIn(f'/Aurora Linux (previous kernel {OLD})', self.titles())
+
+    def test_a_full_esp_refuses_to_split_the_live_kernel_and_initramfs(self):
+        self.update()
+        # Room for one staged file and its margin, not for both halves of the incoming pair.
         big = 6 * 1024 * 1024
         for f in ('vmlinuz-linux-aurora', 'initramfs-linux-aurora.img'):
             write(self.root / 'boot' / f, b'o' * big)
@@ -167,12 +243,14 @@ class PreviousKernelTests(lb.Fixture):
         for f in ('vmlinuz-linux-aurora', 'initramfs-linux-aurora.img'):
             write(self.root / 'boot' / f, b'n' * big)
         self.small_esp(big + 4194304 + 4096)
-        result = self.update()
-        self.assertIn('no room', result.stdout)
+        result = self.update(check=False)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('needs', result.stderr)
         self.assertEqual(self.titles(), ['/Aurora Linux (linux-aurora)'])
-        self.assertEqual((self.dir / 'linux-aurora/Image').read_bytes(), b'n' * big)
+        self.assertEqual((self.dir / 'linux-aurora/Image').read_bytes(), b'o' * big)
+        self.assertEqual((self.dir / 'linux-aurora/initramfs.img').read_bytes(), b'o' * big)
         self.assertFalse(self.previous.exists())
-        self.assertFalse((self.modules / OLD).exists())
+        self.assertTrue((self.modules / OLD / "modules.dep").exists())
 
     def test_room_lost_to_fat_clusters_gives_up_the_previous_kernel(self):
         self.update()
@@ -186,6 +264,9 @@ class PreviousKernelTests(lb.Fixture):
         self.assertEqual((self.dir / 'linux-aurora/Image').read_text(), f'IMAGE {NEW}')
         self.assertEqual(self.titles(), ['/Aurora Linux (linux-aurora)'])
         self.assertFalse(self.previous.exists())
+        self.assertTrue((self.modules / OLD / 'kernel/wifi.ko').exists())
+        self.boot(NEW)
+        self.update()
         self.assertFalse((self.modules / OLD).exists())
         self.assertFalse(self.kept.exists())
 
@@ -232,7 +313,7 @@ class PreviousKernelTests(lb.Fixture):
         self.update('--keep-modules')
         self.remove(OLD)
         self.install(NEW)
-        write(self.bin / 'install', '#!/bin/sh\ncase "$*" in *linux-aurora/Image.new) exit 1;; esac\n'
+        write(self.bin / 'install', '#!/bin/sh\ncase "$*" in *linux-aurora/Image.next.new) exit 1;; esac\n'
               'exec /usr/bin/install "$@"\n', 0o755)
         self.assertNotEqual(self.update(check=False).returncode, 0)
         self.assertEqual((self.dir / 'linux-aurora/Image').read_text(), f'IMAGE {OLD}')
@@ -270,6 +351,9 @@ class PreviousKernelTests(lb.Fixture):
         self.assertIn(f'cannot keep {OLD}', result.stdout)
         self.assertEqual(len(self.titles()), 1)
         self.assertFalse(self.previous.exists())
+        self.assertTrue((self.modules / OLD / 'kernel/wifi.ko').exists())
+        self.boot(NEW)
+        self.update()
         self.assertFalse((self.modules / OLD).exists())
 
     def test_modules_that_cannot_go_back_do_not_stop_the_new_kernel(self):
@@ -290,6 +374,15 @@ class PreviousKernelTests(lb.Fixture):
         self.assertEqual((self.dir / 'linux-aurora/initramfs.img').read_text(), 'REBUILT')
         self.assertEqual(self.titles(), ['/Aurora Linux (linux-aurora)'])
         self.assertFalse(self.previous.exists())
+
+    def test_a_copy_left_by_a_cut_off_run_does_not_block_later_updates(self):
+        self.update()
+        left = [write(self.dir / f'linux-aurora/{f}.new', b'half') for f in ('Image', 'initramfs.img', 'linux.efi', 'release')]
+        # Short of space for as long as the unfinished copy is there.
+        write(self.bin / 'df', f'#!/bin/sh\necho Avail\n[ -e "{left[0]}" ] && echo 4096 || echo 99999999\n', 0o755)
+        self.upgrade(OLD, NEW)
+        self.assertEqual((self.dir / 'linux-aurora/Image').read_text(), f'IMAGE {NEW}')
+        self.assertEqual([f for f in left if f.exists()], [])
 
     def test_a_stray_file_beside_the_kept_kernel_stops_nothing(self):
         self.update()
@@ -385,6 +478,209 @@ class PreviousKernelTests(lb.Fixture):
         self.assertIn('Exec = /usr/lib/aurora/aurora-limine-update --keep-modules', hook)
         self.assertNotIn('AbortOnFail', hook)
         self.assertIn('aurora-limine-keep.hook "$pkgdir/usr/share/libalpm/hooks/10-aurora-limine-keep.hook"', PKGBUILD)
+
+    def test_downgrade_does_not_keep_newer_kernel_or_block_later_upgrade(self):
+        self.update()
+        self.upgrade(OLD, NEW)
+        self.boot(NEW)
+        result = self.upgrade(NEW, OLD)
+        self.assertIn(f'not keeping {NEW}: downgraded to {OLD}', result.stdout)
+        self.assertEqual(self.titles(), ['/Aurora Linux (linux-aurora)'])
+        self.assertFalse(self.previous.exists())
+        self.assertFalse((self.modules / NEW).exists())
+        self.assertFalse(self.kept.exists())
+        self.assertFalse((self.modules / OLD / '.aurora-previous').exists())
+        # Upgrading back to NEW (both before and after rebooting into OLD) has no stale module directory.
+        self.boot(OLD)
+        self.upgrade(OLD, NEW)
+        self.assertEqual(self.titles(), ['/Aurora Linux (linux-aurora)', f'/Aurora Linux (previous kernel {OLD})'])
+        self.assertTrue((self.modules / NEW / 'pkgbase').exists())
+        self.assertTrue((self.modules / OLD / '.aurora-previous').exists())
+
+    def test_downgrade_with_failed_esp_write_still_restores_running_modules(self):
+        self.update()
+        self.upgrade(OLD, NEW)
+        self.boot(NEW)
+        self.update('--keep-modules')
+        self.remove(NEW)
+        self.install(OLD)
+        write(self.root / 'boot/initramfs-linux-aurora.img', b'o' * (6 * 1024 * 1024))
+        write(self.bin / 'df', f'#!/bin/sh\necho Avail\necho {5 * 1024 * 1024}\n', 0o755)
+        result = self.update(check=False)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn(f'keeps starting {NEW}, and its modules are back', result.stdout)
+        self.assertTrue((self.modules / NEW / 'kernel/wifi.ko').exists())
+        self.assertFalse(self.kept.exists())
+        write(self.bin / 'df', f'#!/bin/sh\necho Avail\necho {500 * 1024 * 1024}\n', 0o755)
+        self.update()
+        self.assertEqual((self.dir / 'linux-aurora/Image').read_text(), f'IMAGE {OLD}')
+        self.boot(OLD)
+        self.update()
+        self.assertFalse((self.modules / NEW).exists())
+
+    def test_stale_newer_previous_kernel_from_earlier_downgrade_is_cleaned(self):
+        self.update()
+        self.upgrade(OLD, NEW)
+        self.boot(NEW)
+        # Simulate an older aurora-boot that left NEW in @previous and /usr/lib/modules/NEW/.aurora-previous
+        # after a downgrade to OLD, then booted OLD and ran aurora-limine-update.
+        write(self.previous / 'release', f'{NEW}\ncmdline\n')
+        write(self.previous / 'Image', f'IMAGE {NEW}')
+        write(self.previous / 'initramfs.img', f'INITRD {NEW}')
+        self.remove(NEW)
+        write(self.modules / NEW / 'modules.dep', f'dep {NEW}')
+        write(self.modules / NEW / '.aurora-previous', '')
+        self.install(OLD)
+        self.boot(OLD)
+        self.update()
+        self.assertEqual(self.titles(), ['/Aurora Linux (linux-aurora)'])
+        self.assertFalse(self.previous.exists())
+        self.assertFalse((self.modules / NEW).exists())
+
+    def test_rc_to_final_upgrade_keeps_rc_and_reverse_downgrade_does_not(self):
+        rc = '7.4.0-rc1-aurora1'
+        final = '7.4.0-aurora1'
+        shutil.rmtree(self.modules)
+        self.boot(rc)
+        self.install(rc)
+        self.update()
+        self.upgrade(rc, final)
+        self.assertEqual(self.titles(), ['/Aurora Linux (linux-aurora)', f'/Aurora Linux (previous kernel {rc})'])
+        self.assertTrue((self.modules / rc / '.aurora-previous').exists())
+        self.boot(final)
+        self.upgrade(final, rc)
+        self.assertEqual(self.titles(), ['/Aurora Linux (linux-aurora)'])
+        self.assertFalse(self.previous.exists())
+        self.assertFalse((self.modules / final).exists())
+
+
+@unittest.skipUnless(
+    lb.LINUX and shutil.which('pacman') and shutil.which('fakeroot') and shutil.which('repo-add'),
+    'end-to-end pacman test requires Linux with pacman, fakeroot, and repo-add',
+)
+class PacmanDowngradeUpgradeTests(lb.Fixture):
+    """Real pacman -U (downgrade) -> pacman -Syu (upgrade) exercising aurora-limine-update hooks."""
+
+    def build_kernel_pkg(self, dest, pkgver, release):
+        import io
+        import tarfile
+
+        pkg = dest / f'linux-aurora-{pkgver}-1-any.pkg.tar'
+        with tarfile.open(pkg, 'w') as tf:
+            def add_dir(name):
+                ti = tarfile.TarInfo(name)
+                ti.type = tarfile.DIRTYPE
+                ti.mode = 0o755
+                tf.addfile(ti)
+
+            def add_bytes(name, data):
+                ti = tarfile.TarInfo(name)
+                ti.size = len(data)
+                ti.mode = 0o644
+                tf.addfile(ti, io.BytesIO(data))
+
+            add_bytes(
+                '.PKGINFO',
+                f'pkgname = linux-aurora\npkgbase = linux-aurora\npkgver = {pkgver}-1\narch = any\nsize = 64\n'.encode(),
+            )
+            for d in ('usr/', 'usr/lib/', 'usr/lib/modules/', f'usr/lib/modules/{release}/', f'usr/lib/modules/{release}/kernel/'):
+                add_dir(d)
+            add_bytes(f'usr/lib/modules/{release}/pkgbase', b'linux-aurora\n')
+            add_bytes(f'usr/lib/modules/{release}/vmlinuz', f'IMAGE {release}'.encode())
+            add_bytes(f'usr/lib/modules/{release}/modules.dep', f'dep {release}\n'.encode())
+            add_bytes(f'usr/lib/modules/{release}/kernel/wifi.ko', f'KO {release}'.encode())
+        return pkg
+
+    def test_pacman_u_downgrade_then_pacman_syu_exits_zero(self):
+        import subprocess
+        import tempfile
+        from pathlib import Path
+
+        rel_old, ver_old = '7.4.0-aurora27', '7.4.0.aurora27'
+        rel_new, ver_new = '7.4.0-aurora29', '7.4.0.aurora29'
+
+        shutil.rmtree(self.root / 'usr/lib/modules')
+        for rel in ('var/lib/pacman', 'var/cache/pacman/pkg', 'usr/lib/modules'):
+            (self.root / rel).mkdir(parents=True, exist_ok=True)
+        for name in ('linux-aurora-trial', 'linux-aurora'):
+            (self.root / f'boot/vmlinuz-{name}').unlink(missing_ok=True)
+            (self.root / f'boot/initramfs-{name}.img').unlink(missing_ok=True)
+
+        write(self.esp / 'Aurora/limine/state', 'native\n')
+
+        with tempfile.TemporaryDirectory() as td:
+            work = Path(td)
+            empty_hooks = work / 'hooks'
+            empty_hooks.mkdir()
+            repo_dir = work / 'repo'
+            repo_dir.mkdir()
+            pkg_old = self.build_kernel_pkg(work, ver_old, rel_old)
+            pkg_new = self.build_kernel_pkg(repo_dir, ver_new, rel_new)
+            subprocess.run(['repo-add', str(repo_dir / 'aurora.db.tar.gz'), str(pkg_new)], check=True, capture_output=True)
+
+            conf = work / 'pacman.conf'
+            write(
+                conf,
+                '[options]\nArchitecture = auto\nSigLevel = Never\n'
+                f'HookDir = {empty_hooks}\n'
+                f'[aurora]\nServer = file://{repo_dir}\n',
+            )
+
+            def sync_boot_from_modules():
+                for p in (self.root / 'usr/lib/modules').glob('*/pkgbase'):
+                    k = p.read_text().strip()
+                    d = p.parent
+                    shutil.copy2(d / 'vmlinuz', self.root / f'boot/vmlinuz-{k}')
+                    write(self.root / f'boot/initramfs-{k}.img', f'INITRD {d.name}')
+
+            def pacman_tx(args, running):
+                env = dict(self.env, AURORA_LIMINE_RUNNING_RELEASE=running)
+                # Mirror real libalpm order: file conflict checks happen inside pacman BEFORE PreTransaction hooks.
+                # Run pacman first to exercise real file-conflict checks; when installing/replacing a kernel,
+                # snapshot modules right before pacman removes the old package, then run PostTransaction update.
+                run([UPDATE, '--keep-modules'], env, check=True)
+                res = subprocess.run(
+                    [
+                        'fakeroot', 'pacman', '--config', str(conf),
+                        '-r', str(self.root), '-b', str(self.root / 'var/lib/pacman'),
+                        '--cachedir', str(self.root / 'var/cache/pacman/pkg'),
+                        '--noconfirm', *args,
+                    ],
+                    env=env, capture_output=True, text=True,
+                )
+                if res.returncode == 0:
+                    sync_boot_from_modules()
+                    run([UPDATE], env, check=True)
+                return res
+
+            # 1. Start with aurora29 installed and running.
+            r1 = pacman_tx(['-U', str(pkg_new)], running=rel_new)
+            self.assertEqual(r1.returncode, 0, r1.stdout + r1.stderr)
+            self.assertTrue((self.root / 'usr/lib/modules' / rel_new / 'pkgbase').exists())
+
+            # 2. Downgrade to aurora27 with pacman -U while running aurora29.
+            r2 = pacman_tx(['-U', str(pkg_old)], running=rel_new)
+            self.assertEqual(r2.returncode, 0, r2.stdout + r2.stderr)
+            self.assertFalse((self.root / 'usr/lib/modules' / rel_new).exists())
+            self.assertFalse((self.esp / 'Aurora/limine/@previous').exists())
+
+            # 3a. Immediate plain pacman -Syu back to aurora29 (without rebooting) exits 0.
+            r3a = pacman_tx(['-Syu'], running=rel_new)
+            self.assertEqual(r3a.returncode, 0, r3a.stdout + r3a.stderr)
+            self.assertNotIn('exists in filesystem', r3a.stderr)
+            self.assertTrue((self.root / 'usr/lib/modules' / rel_new / 'pkgbase').exists())
+
+            # 3b. Downgrade again, boot into aurora27, then plain pacman -Syu back to aurora29 exits 0
+            #     and keeps aurora27 as @previous.
+            r4 = pacman_tx(['-U', str(pkg_old)], running=rel_new)
+            self.assertEqual(r4.returncode, 0, r4.stdout + r4.stderr)
+            self.assertFalse((self.root / 'usr/lib/modules' / rel_new).exists())
+            r5 = pacman_tx(['-Syu'], running=rel_old)
+            self.assertEqual(r5.returncode, 0, r5.stdout + r5.stderr)
+            self.assertNotIn('exists in filesystem', r5.stderr)
+            self.assertTrue((self.root / 'usr/lib/modules' / rel_new / 'pkgbase').exists())
+            self.assertTrue((self.root / 'usr/lib/modules' / rel_old / '.aurora-previous').exists())
+            self.assertTrue((self.esp / 'Aurora/limine/@previous/release').exists())
 
 
 if __name__ == '__main__':

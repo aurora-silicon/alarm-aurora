@@ -7,9 +7,24 @@ set -euo pipefail
 
 checker=${AURORA_INITRD_CHECK:-/usr/libexec/aurora/aurora-initrd-check}
 [[ -x $checker ]] || exit 0
+root=${AURORA_INITRD_CHECK_ROOT:-} # for the tests
+modules=$root/usr/lib/modules
+
+# Omarchy's kernel-modules-hook puts the replaced kernel's directory back under
+# the same package name. /boot has one kernel per package, the installed one:
+# do not look for the replaced kernel's modules in its initramfs.
+replaced() {
+  local f
+  ! pacman -Qqo "$1/pkgbase" >/dev/null 2>&1 || return 1
+  for f in "$modules"/*/pkgbase; do
+    [[ $f != "$1/pkgbase" && $(<"$f") == "$2" ]] || continue
+    ! pacman -Qqo "$f" >/dev/null 2>&1 || return 0
+  done
+  return 1
+}
 
 checked=0
-for pkgbase_file in /usr/lib/modules/*/pkgbase; do
+for pkgbase_file in "$modules"/*/pkgbase; do
   [[ -f $pkgbase_file ]] || continue
   pkgbase=$(cat "$pkgbase_file")
   case $pkgbase in
@@ -17,10 +32,11 @@ for pkgbase_file in /usr/lib/modules/*/pkgbase; do
     *) continue ;;
   esac
   moddir=${pkgbase_file%/pkgbase}
+  ! replaced "$moddir" "$pkgbase" || continue
   kver=${moddir##*/}
-  vmlinuz="/boot/vmlinuz-$pkgbase"
-  initrd="/boot/initramfs-$pkgbase.img"
-  if [[ -f $vmlinuz && -f $initrd && -f /etc/mkinitcpio.d/$pkgbase.preset ]]; then
+  vmlinuz="$root/boot/vmlinuz-$pkgbase"
+  initrd="$root/boot/initramfs-$pkgbase.img"
+  if [[ -f $vmlinuz && -f $initrd && -f $root/etc/mkinitcpio.d/$pkgbase.preset ]]; then
     "$checker" "$kver" "$vmlinuz" "$initrd" \
       --modules-dir "$moddir" \
       --rebuild mkinitcpio -p "$pkgbase"
@@ -30,8 +46,8 @@ done
 
 # Omarchy (limine-mkinitcpio) places kernel + initramfs on the ESP under
 # /boot/efi/<machine-id>/linux-aurora/ or /boot/<machine-id>/linux-aurora/.
-if [[ $checked -eq 0 && -e /var/lib/omarchy/limine.enabled ]] && command -v limine-update >/dev/null 2>&1; then
-  for pkgbase_file in /usr/lib/modules/*/pkgbase; do
+if [[ $checked -eq 0 && -e $root/var/lib/omarchy/limine.enabled ]] && command -v limine-update >/dev/null 2>&1; then
+  for pkgbase_file in "$modules"/*/pkgbase; do
     [[ -f $pkgbase_file ]] || continue
     pkgbase=$(cat "$pkgbase_file")
     case $pkgbase in
@@ -39,8 +55,9 @@ if [[ $checked -eq 0 && -e /var/lib/omarchy/limine.enabled ]] && command -v limi
       *) continue ;;
     esac
     moddir=${pkgbase_file%/pkgbase}
+    ! replaced "$moddir" "$pkgbase" || continue
     kver=${moddir##*/}
-    for base in /boot/efi /boot; do
+    for base in "$root/boot/efi" "$root/boot"; do
       for img_dir in "$base"/*/"$pkgbase"; do
         [[ -d $img_dir ]] || continue
         vmlinuz=$(find "$img_dir" -maxdepth 1 -type f -name 'vmlinuz*' 2>/dev/null | head -n 1 || true)
