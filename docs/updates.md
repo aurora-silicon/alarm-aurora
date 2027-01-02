@@ -46,13 +46,19 @@ live SHA-256 and removes the marker; a failed write or read-back restores the pr
 the candidate. `aurora-stage2-guard.timer` reboots a trial that has not committed after twelve minutes,
 covering a boot that feeds the hardware watchdog but never passes the checks.
 
-After a fallback the commit service logs one line, keeps the working image and leaves `.next` and
-`.next.json` for inspection; the recorded attempt means that exact candidate is never armed again
-automatically. That also happens if a trial boot is powered off or rebooted before root is unlocked
-(for example at the LUKS passphrase prompt), because Stage 1 has already marked `aura-try` `spent`
-before loading the candidate. To try that exact staged candidate again on the next reboot once the
-system is ready, run `sudo update-aura --retry` (it re-verifies the staged candidate, the matching
-kernel, the Stage 1 target proof and the DT ABI guard before rearming `aura-try`). Any change to
+A trial interrupted before the disk is unlocked can start once more automatically. The updater
+records that second try before arming it. A failed check, a guard reboot or a recorded crash stops
+automatic retries. A spent trial inherited from an older package also requires a manual retry,
+since the old guard left no record. After fallback the working image stays in place. To retry a
+spent candidate, run `sudo update-aura --retry` and restart after the updater confirms it is armed.
+
+When a later update replaces a waiting trial, the updater saves the new path and digest under
+`/var/lib/aurora-stage2/replacement` before removing the old marker. If interrupted, the next
+login explains how to finish. Run `sudo update-aura` to stage the update again, or
+`sudo update-aura --retry` if the notice says the new attempt was already recorded. The latter
+rechecks the candidate, receipt, kernel, Stage 1 target and DT ABI before arming it.
+
+Any change to
 the Stage 2 inputs (kernel device trees, aura, U-Boot or `/etc/aura.conf` / `/etc/m1n1.conf`)
 is a new candidate with its own trial, also on the same kernel release, and the previous candidate is
 kept as `.failed-<sha256>`. A commit marks its record `committed`, so reverting to that exact image is

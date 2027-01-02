@@ -1,0 +1,6 @@
+#!/bin/sh
+# SPDX-License-Identifier: MIT
+# Shows what aurora-stage2-commit left when a boot loader update fell back.
+notice=${AURORA_STAGE2_NOTICE:-/run/aurora-stage2-notice}
+[ -r "$notice" ] && command -v notify-send >/dev/null || exit 0
+exec notify-send --app-name='Aurora Linux' --urgency=critical --icon=system-software-update 'Boot loader update not finished' "$(cat "$notice")"

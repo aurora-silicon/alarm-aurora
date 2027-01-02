@@ -1,0 +1,7 @@
+[Desktop Entry]
+Type=Application
+Name=Boot loader update notice
+Comment=Tells you when a boot loader update did not finish
+Exec=/usr/libexec/aurora/stage2-notice
+Icon=system-software-update
+NoDisplay=true

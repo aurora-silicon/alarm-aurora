@@ -7,6 +7,7 @@ repeat the trial transactions on that layout: arm, commit on the trial boot,
 keep the live image after a fallback, the guard's reboot, the DT ABI guard and
 an aura update on the same kernel after a commit.
 """
+from contextlib import contextmanager
 import gzip
 import hashlib
 import importlib.util
@@ -86,6 +87,40 @@ class ArchLayout(unittest.TestCase):
         self.assertEqual(self.target.read_bytes(), b'GOOD-STAGE2')
         self.assertEqual(self.backup.read_bytes(), b'OLDER-STAGE2')
         self.assertFalse((self.root / 'boot/dtb').exists())
+
+    def assert_renamed_image_durable(self, run):
+        """The rename over the live image keeps the old file open, then syncs the directory and the new file."""
+        events, replace, fsync = [], os.replace, os.fsync
+
+        def held(path):
+            for fd in Path('/proc/self/fd').iterdir():
+                try:
+                    if os.path.samestat(fd.stat(), os.stat(path)):
+                        return True
+                except OSError:
+                    continue
+            return False
+
+        def rename(src, dst):
+            event = ('rename', held(dst)) if dst == self.target else None
+            replace(src, dst)
+            if event:
+                events.append(event)
+
+        def sync(fd):
+            fsync(fd)
+            for name, path in (('file', self.target), ('directory', self.target.parent)):
+                if os.path.samestat(os.fstat(fd), os.stat(path)):
+                    events.append(name)
+
+        with patch.object(os, 'replace', rename), patch.object(os, 'fsync', sync):
+            run()
+        start = next(i for i, event in enumerate(events) if event[0] == 'rename')
+        self.assertEqual(events[start:start + 3], [('rename', True), 'directory', 'file'], events)
+
+    def test_direct_update_makes_the_renamed_image_durable(self):
+        self.kernel('7.3.0-1-24-ARCH', pkgbase='linux-aurora')
+        self.assert_renamed_image_durable(self.apply)
 
     def test_newest_kernel_trees_are_written_with_a_backup_and_no_boot_dtb(self):
         self.kernel('7.3.0-1-23-ARCH', pkgbase='linux-aurora-fallback')
@@ -363,6 +398,134 @@ class ArchTrial(unittest.TestCase):
             return original(command, **kwargs)
         patch.object(bootchain.subprocess, 'check_output', side_effect=output).start()
 
+    def test_interrupted_replacement_always_leaves_a_way_forward(self):
+        # Abrupt exit immediately after each publication or removal. No
+        # exception unwinding, and fresh updater instances after the cut.
+        for step in ('intent', 'disarm', 'forget', 'remove receipt', 'remove candidate',
+                     'candidate', 'receipt', 'attempt', 'temporary', 'arm', 'eligible', 'clear'):
+            with self.subTest(step=step), ArchTrial().fixture() as f:
+                f.apply()
+                old = f.candidate.read_bytes()
+                f.put('/usr/lib/asahi-boot/m1n1.bin', b'AURA-2')
+                receipt = f.candidate.with_suffix('.next.json')
+                intent = f.attempts.parent / 'replacement'
+                writes = {intent.parent / 'retry-eligible': 'eligible',
+                          intent: 'intent', f.candidate: 'candidate', receipt: 'receipt',
+                          f.marker.with_suffix('.tmp'): 'temporary', f.marker: 'arm'}
+                removes = {f.marker: 'disarm', receipt: 'remove receipt',
+                           f.candidate: 'remove candidate', intent: 'clear'}
+                rename, unlink = os.replace, Path.unlink
+
+                def publish(src, dst):
+                    rename(src, dst)
+                    if ('attempt' if Path(dst).parent == f.attempts else writes.get(Path(dst))) == step:
+                        os._exit(73)
+
+                def remove(path, *args, **kwargs):
+                    unlink(path, *args, **kwargs)
+                    if ('forget' if path.parent == f.attempts else removes.get(path)) == step:
+                        os._exit(73)
+
+                pid = os.fork()
+                if not pid:
+                    try:
+                        with patch.object(os, 'replace', publish), patch.object(Path, 'unlink', remove):
+                            f.apply()
+                    finally:
+                        os._exit(1)
+                self.assertEqual(os.waitpid(pid, 0)[1], 73 << 8)
+                f.unchanged()
+                if f.marker.exists() and step == 'intent':
+                    self.assertEqual(f.candidate.read_bytes(), old)
+                f.commit()
+                if step not in ('arm', 'eligible', 'clear'):
+                    note = (f.root / 'run/aurora-stage2-notice').read_text()
+                    self.assertIn('sudo update-aura', note)
+                    if step in ('attempt', 'temporary'):
+                        self.assertIn('--retry', note)
+                        arch.ArchUpdate(f.root, f.env).retry_trial()
+                    else:
+                        f.apply()
+                self.assertEqual(f.marker.read_bytes(), b'armed\nm1n1/boot.bin.next\n')
+                self.assertFalse(intent.exists())
+                self.assertTrue(f.candidate.read_bytes().startswith(b'AURA-2'))
+                f.unchanged()
+                payload = f.candidate.read_bytes()
+                f.trial_boot()
+                f.sane()
+                f.commit()
+                self.assertEqual(f.target.read_bytes(), payload)
+                self.assertFalse(f.marker.exists())
+
+    @contextmanager
+    def fixture(self):
+        try:
+            self.setUp()
+            self.trial_setup()
+            yield self
+        finally:
+            self.doCleanups()
+
+    def test_a_spent_trial_from_before_the_upgrade_needs_explicit_retry(self):
+        self.trial_setup()
+        self.apply()
+        (self.attempts.parent / 'retry-eligible').unlink(missing_ok=True)
+        spent = b'spent\nm1n1/boot.bin.next\n'
+        self.marker.write_bytes(spent)
+        self.commit()
+        self.assertEqual(self.marker.read_bytes(), spent)
+        self.assertIn('--retry', (self.root / 'run/aurora-stage2-notice').read_text())
+        arch.ArchUpdate(self.root, self.env).retry_trial()
+        self.assertEqual(self.marker.read_bytes(), b'armed\nm1n1/boot.bin.next\n')
+
+    def test_interruption_before_withdrawal_can_still_boot_the_first_trial(self):
+        self.trial_setup()
+        self.apply()
+        old = self.candidate.read_bytes()
+        self.put('/usr/lib/asahi-boot/m1n1.bin', b'AURA-2')
+        with patch.object(bootchain.Update, 'withdraw_trial', side_effect=KeyboardInterrupt):
+            with self.assertRaises(KeyboardInterrupt):
+                self.apply()
+        self.trial_boot()
+        self.sane()
+        self.commit()
+        self.assertEqual(self.target.read_bytes(), old)
+        self.assertIn('sudo update-aura', (self.root / 'run/aurora-stage2-notice').read_text())
+        self.apply()
+        self.assertTrue(self.candidate.read_bytes().startswith(b'AURA-2'))
+        self.assertFalse((self.attempts.parent / 'replacement').exists())
+
+    def test_unarmed_retry_needs_an_unchanged_replacement_and_no_other_owner(self):
+        self.trial_setup()
+        self.apply()
+        self.put('/usr/lib/asahi-boot/m1n1.bin', b'AURA-2')
+        original = bootchain.replace_file
+
+        def interrupt(path, data):
+            if path == self.marker.with_suffix('.tmp'):
+                raise KeyboardInterrupt
+            original(path, data)
+
+        with patch.object(bootchain, 'replace_file', interrupt):
+            with self.assertRaises(KeyboardInterrupt):
+                self.apply()
+        intent = self.attempts.parent / 'replacement'
+        for path in (intent, self.target, self.candidate, self.candidate.with_suffix('.next.json')):
+            with self.subTest(path=path):
+                original_data = path.read_bytes()
+                path.write_bytes(b'changed')
+                with self.assertRaises(bootchain.Refused):
+                    arch.ArchUpdate(self.root, self.env).retry_trial()
+                self.assertFalse(self.marker.exists())
+                path.write_bytes(original_data)
+        other = b'armed\nm1n1/other.next\n'
+        self.marker.write_bytes(other)
+        with self.assertRaises(bootchain.Refused):
+            arch.ArchUpdate(self.root, self.env).retry_trial()
+        self.assertEqual(self.marker.read_bytes(), other)
+        self.assertTrue(intent.exists())
+        self.unchanged()
+
     def test_arm_keeps_the_live_image(self):
         self.trial_setup()
         self.apply()
@@ -393,12 +556,21 @@ class ArchTrial(unittest.TestCase):
             self.guard()
         command.assert_not_called()
 
-    def test_fallback_keeps_the_live_image_and_never_rearms_this_kernel(self):
+    def second_try_then_spend(self):
+        """The first fallback rearms by itself; that second boot is spent too."""
+        with patch('builtins.print'):
+            self.commit()
+        self.assertEqual(self.marker.read_bytes(), b'armed\nm1n1/boot.bin.next\n')
+        self.assertEqual(self.target.read_bytes(), b'GOOD-STAGE2')
+        self.marker.write_bytes(b'spent\nm1n1/boot.bin.next\n')
+
+    def test_fallback_keeps_the_live_image_and_rearms_this_kernel_only_once(self):
         self.trial_setup()
         self.apply()
         payload = self.candidate.read_bytes()
         # aura spent the try, the candidate failed, the configured image booted.
         self.marker.write_bytes(b'spent\nm1n1/boot.bin.next\n')
+        self.second_try_then_spend()
         with patch('builtins.print') as log:
             self.commit()
         self.assertIn('previous Stage 2 verified on disk', log.call_args[0][0])
@@ -417,6 +589,7 @@ class ArchTrial(unittest.TestCase):
         payload = self.candidate.read_bytes()
         # Trial was spent (e.g. powered off at the LUKS prompt) and booted back into live Stage 2.
         self.marker.write_bytes(b'spent\nm1n1/boot.bin.next\n')
+        self.second_try_then_spend()
         with patch('builtins.print'):
             self.commit()
         with patch('builtins.print') as log:
@@ -435,6 +608,7 @@ class ArchTrial(unittest.TestCase):
         self.trial_setup()
         self.apply()
         self.marker.write_bytes(b'spent\nm1n1/boot.bin.next\n')
+        self.second_try_then_spend()
         with patch('builtins.print'):
             self.commit()
         self.put('/proc/cmdline', ArchLayout.PIN)

@@ -9,6 +9,14 @@
     esac
   fi
 
+  # update-aura leaves this when a boot loader update fell back (gone after a restart).
+  notice="${AURORA_STAGE2_NOTICE:-/run/aurora-stage2-notice}"
+  if [ -r "$notice" ]; then
+    printf '\n'
+    cat "$notice"
+    printf '\n'
+  fi
+
   state_dir="${AURORA_OFFER_STATE_DIR:-/var/lib/aurora-stub}"
   user_defer="${AURORA_OFFER_USER_DEFER:-${HOME:+$HOME/.config/aurora/offer-deferred}}"
   now=$(date +%s 2>/dev/null || echo 0)

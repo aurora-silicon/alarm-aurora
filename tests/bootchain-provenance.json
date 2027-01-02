@@ -1,11 +1,11 @@
 {
   "repository": "https://github.com/aurora-silicon/fedora-aurora",
-  "commit": "31754baca78229d22a5eb61dcd1851c194850002",
+  "commit": "1bebe689cddb150dfabc0b6dd735ad647847619b",
   "source_directory": "packages/update-aura",
   "copy_directory": "packages/update-aura",
   "upstream_files_sha256": {
-    "bootchain.py": "3c830924a063285aaced0f53b172f67b63aaa408f21d0c4dad6925adb0fef7df",
-    "test_bootchain.py": "06996ad502703b6ee92f1b6e1f23867e7b911fe66bf372c71fa8aecfaacc304c"
+    "bootchain.py": "c19a51d0d6c7bdf85223be1f10b4778f0f002e846e4817a374a082ca9e3f35d7",
+    "test_bootchain.py": "cfe1c60fa1b36fdcc7010e2ddf4f40e420d83fd3b7d7541577184950d5011d9f"
   },
-  "adaptations": "None in these files: change them in fedora-aurora first and copy them here. Arch-specific paths are handled in bootchain_arch.py. Vendored from fedora-aurora#1014 (31754baca782, on fedora-aurora main c6883c40): keeps the live Stage 2 when the U-Boot is older than the source the aura release needs (UBOOT_MINIMUMS)."
+  "adaptations": "None in these files: change them in fedora-aurora first and copy them here. Arch-specific paths are handled in bootchain_arch.py. Vendored from fedora-aurora#1176 (1bebe689cddb, on fedora-aurora main): safer Stage 2 renames (#1104, #1135), each distinct device tree checked once (#1109), and no message about the CTXR pin (#1176)."
 }
