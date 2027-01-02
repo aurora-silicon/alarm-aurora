@@ -53,13 +53,13 @@ class MesaStaging(unittest.TestCase):
             pkgdir=$PWD/pkg
             icds=usr/share/vulkan/icd.d
             mkdir -p mesa-stage/usr/lib "mesa-stage/$icds"
-            for drv in asahi aurora radeon intel intel_hasvk nouveau; do
+            for drv in asahi aurora radeon intel intel_hasvk nouveau virtio; do
                 touch "mesa-stage/usr/lib/libvulkan_$drv.so" "mesa-stage/$icds/${drv}_icd.aarch64.json"
             done
             package_vulkan-aurora
             test ! -e "$pkgdir/usr/lib/libvulkan_asahi.so"
             test ! -e "$pkgdir/$icds/asahi_icd.aarch64.json"
-            for drv in aurora radeon intel intel_hasvk nouveau; do
+            for drv in aurora radeon intel intel_hasvk nouveau virtio; do
                 test -f "$pkgdir/usr/lib/libvulkan_$drv.so"
                 test -f "$pkgdir/$icds/${drv}_icd.aarch64.json"
             done
