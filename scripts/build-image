@@ -131,10 +131,10 @@ gnome_apps=(baobab decibels gdm gnome-backgrounds gnome-calculator gnome-calenda
   loupe malcontent nautilus orca papers rygel showtime simple-scan snapshot sushi tecla xdg-desktop-portal-gnome
   xdg-user-dirs-gtk yelp)
 case $profile in
-  arch-kde) packages+=(kwin-aurora iio-sensor-proxy-aurora plasma-meta plasma-workspace-wallpapers kinfocenter plasma-login-manager konsole dolphin plasma-nm firefox xdg-desktop-portal-kde plasma-setup kdialog plymouth plymouth-theme-aurora aurora-camera-denoise-framing);;
+  arch-kde) packages+=(kwin-aurora iio-sensor-proxy-aurora plasma-meta plasma-workspace-wallpapers kinfocenter plasma-login-manager konsole dolphin plasma-nm firefox noto-fonts-cjk xdg-desktop-portal-kde plasma-setup kdialog plymouth plymouth-theme-aurora aurora-camera-denoise-framing);;
   # Nautilus media properties use GStreamer. Firefox pulls in FFmpeg, but
   # pacman does not install the plugin that exposes its H.264 decoder.
-  arch-gnome) packages+=("${gnome_apps[@]}" mutter-aurora gnome-settings-daemon-aurora iio-sensor-proxy-aurora gnome-shell-aurora aurora-gnome-topbar gnome-extensions-app gnome-control-center-aurora fwupd firefox gst-libav gnome-initial-setup zenity plymouth plymouth-theme-aurora aurora-camera-denoise-framing);;
+  arch-gnome) packages+=("${gnome_apps[@]}" mutter-aurora gnome-settings-daemon-aurora iio-sensor-proxy-aurora gnome-shell-aurora aurora-gnome-topbar gnome-extensions-app gnome-control-center-aurora fwupd firefox gst-libav noto-fonts noto-fonts-cjk noto-fonts-emoji gnome-initial-setup zenity plymouth plymouth-theme-aurora aurora-camera-denoise-framing);;
 esac
 # GitHub release downloads sometimes stall, so only downloads are tried
 # again (finished packages stay cached). The package set is resolved once

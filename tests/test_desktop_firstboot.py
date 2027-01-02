@@ -73,6 +73,13 @@ class DesktopFirstBootTests(unittest.TestCase):
         base = re.search(r'(?ms)^packages=\((.*?)\)\n', BUILD_IMAGE).group(1).split()
         self.assertNotIn('gst-libav', base + profile_packages('arch-minimal'))
 
+    def test_desktops_install_noto_and_cjk_fonts(self):
+        gnome = profile_packages('arch-gnome')
+        kde = profile_packages('arch-kde')
+        for font in ('noto-fonts', 'noto-fonts-cjk', 'noto-fonts-emoji'):
+            self.assertIn(font, gnome)
+        self.assertIn('noto-fonts-cjk', kde)
+
     def test_desktop_selects_aurora_xwayland_when_in_the_snapshot(self):
         # Exercise the selection between repository sync and the first transaction.
         start = BUILD_IMAGE.index('\nPY\nfi\n', BUILD_IMAGE.index('pacman -Sy;')) + len('\nPY\nfi\n')
