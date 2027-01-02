@@ -72,6 +72,10 @@ class PinTests(unittest.TestCase):
         self.assertNotIn('install -Dm644 legacy-gate.conf', main)
         self.assertNotRegex(main, r'(speakersafetyd|speakerguardd)\.service\.d')
         self.assertIn('packaging/session/gate.json', main)
+        patch = ROOT / 'packages/speakerguardd-v2/0001-gate-add-J414s-AID14-protected-playback-row.patch'
+        self.assertTrue(patch.is_file())
+        self.assertIn('0001-gate-add-J414s-AID14-protected-playback-row.patch', text)
+        self.assertIn('"AID14": [', patch.read_text())
         # The microphone unit (speakerguardd#362) is installed and enabled,
         # and is the one unit without the speaker gate.
         self.assertIn("'speakerguardd-mic.service'", text)
