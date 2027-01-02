@@ -45,7 +45,7 @@ class ParityTests(unittest.TestCase):
 
     def test_local_source_checksums_are_current(self):
         # Parse through bash so source array ordering and variable expansion match makepkg.
-        names = ('alsa-utils-aurora', 'aurora-audio', 'aurora-system-fixes',
+        names = ('alsa-utils-aurora', 'aurora-audio', 'aurora-firstboot', 'aurora-system-fixes',
                  'aurora-flatpak-gl', 'aurora-flatpak-gl-x86_64', 'mesa-aurora-fex-guest', 'linux-aurora')
         for name in names:
             directory = ROOT / 'packages' / name
@@ -358,6 +358,20 @@ esac
             subprocess.run(['bash', '-ec', 'source ./PKGBUILD; pkgdir=$1; package',
                             'bash', str(stage)], cwd=directory, check=True)
             self.assertTrue((stage / 'usr/lib/udev/rules.d/65-aurora-usb-bdi-strict-limit.rules').is_file())
+
+    def test_firstboot_carries_luks2_reencrypt_resume_fix(self):
+        # alarm-aurora#1071 / aurora-platform#160 (08ee73b90ffa): do not fail
+        # boot resume when LUKS2 metadata shows reencryption already finished.
+        directory = ROOT / 'packages' / 'aurora-firstboot'
+        recipe = (directory / 'PKGBUILD').read_text()
+        patch_name = '0001-omarchy-mac-encrypt-handle-completed-luks2-reencrypt.patch'
+        patch_text = (directory / patch_name).read_text()
+        self.assertIn(patch_name, recipe)
+        self.assertIn('patch -d "aurora-platform-$_commit" -Np1 < ' + patch_name, recipe)
+        self.assertIn('python3 -m unittest tests.test_initrd_handoff', recipe)
+        self.assertIn('omarchy_mac_encrypt_reencrypt_pending()', patch_text)
+        self.assertIn('<<<"$meta"', patch_text)
+        self.assertIn('class ReencryptResumeTests(unittest.TestCase):', patch_text)
 
 
 if __name__ == '__main__':
