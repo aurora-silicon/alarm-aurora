@@ -1,14 +1,26 @@
 pkgbase=aurora-firstboot
 pkgname=(aurora-firstboot aurora-power-budget aurora-gamemode aurora-secboot aurora-attestation-client aurora-attestation-verifier)
 pkgver=0.1.13
-pkgrel=28
+pkgrel=29
 pkgdesc='Aurora per-install root encryption and Linux owner setup'
 arch=('any')
 license=('MIT')
 url='https://github.com/aurora-silicon/aurora-platform'
+makedepends=('make' 'patch')
+checkdepends=('python')
 _commit=94ff350e9f6370fc8ecc8263f1b17cd84c3f77af
-source=("$pkgbase-$_commit.tar.gz::https://codeload.github.com/aurora-silicon/aurora-platform/tar.gz/$_commit")
-sha256sums=('13a9bf807c215b35675a1444269b73904896a67f7dfde0a5daf87b2100badc53')
+source=("$pkgbase-$_commit.tar.gz::https://codeload.github.com/aurora-silicon/aurora-platform/tar.gz/$_commit"
+        0001-omarchy-mac-encrypt-handle-completed-luks2-reencrypt.patch)
+sha256sums=('13a9bf807c215b35675a1444269b73904896a67f7dfde0a5daf87b2100badc53'
+            '09645651660ca12aa9805d161fee339eef1ebaa590b560324c478b0f1b14c42a')
+prepare() {
+  # From aurora-platform#160 (08ee73b90ffa); drop once the pinned commit contains it.
+  patch -d "aurora-platform-$_commit" -Np1 < 0001-omarchy-mac-encrypt-handle-completed-luks2-reencrypt.patch
+}
+check() {
+  cd "aurora-platform-$_commit"
+  python3 -m unittest tests.test_initrd_handoff
+}
 package_aurora-firstboot() {
   depends=('bash' 'cryptsetup>=2.8' 'btrfs-progs' 'util-linux' 'coreutils' 'systemd' 'python' 'shadow' 'sudo' 'kbd' 'procps-ng' 'mkinitcpio')
   install=aurora-firstboot.install
