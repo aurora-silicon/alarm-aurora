@@ -255,6 +255,26 @@ class GhReleasePaced(unittest.TestCase):
         self.assertNotEqual(r.returncode, 0)
         self.assertIn("already published", r.stderr)
 
+    def test_batched_sha256sum_parity_and_single_invocation(self):
+        # Add tricky filenames including leading dash, tilde, plus, and underscore.
+        (self.src / "-dash-1.0-1-aarch64.pkg.tar.zst").write_text("dash\n")
+        (self.src / "aura-1.0.0~b19+git1-1-aarch64.pkg.tar.zst").write_text("tilde-plus\n")
+        real_sha = shutil.which("sha256sum")
+        wrapper = pathlib.Path(f"{self.d}/bin/sha256sum")
+        wrapper.write_text(
+            f"#!/bin/bash\n"
+            f"echo \"$#\" >> \"$FAKE_DIR/sha256sum_calls\"\n"
+            f"exec {real_sha} \"$@\"\n"
+        )
+        wrapper.chmod(wrapper.stat().st_mode | stat.S_IEXEC)
+        r = self.run_it()
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.published_matches_src()
+        # Only gh-release-paced's single batched call (plus calls from FAKE's api --paginate per asset);
+        # verify the first call was batched across all 25 files (args: "--" + 25 files = 26).
+        calls = [int(n) for n in (self.state / "sha256sum_calls").read_text().split()]
+        self.assertEqual(calls[0], 26)
+
 
 class PlanStep(unittest.TestCase):
     """The tag check of publish.yml's plan step, run with a fake gh-retry."""
