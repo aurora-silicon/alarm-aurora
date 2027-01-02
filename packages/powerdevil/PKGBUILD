@@ -1,0 +1,66 @@
+# Maintainer: Felix Yan <felixonmars@archlinux.org>
+# Maintainer: Antonio Rojas <arojas@archlinux.org>
+# Contributor: Andrea Scarpino <andrea@archlinux.org>
+
+pkgname=powerdevil
+pkgver=6.8.4
+_dirver=$(echo $pkgver | cut -d. -f1-3)
+pkgrel=2
+pkgdesc='Manages the power consumption settings of a Plasma Shell'
+arch=(aarch64)
+url='https://kde.org/plasma-desktop/'
+license=(LGPL-2.0-or-later)
+depends=(ddcutil
+         glibc
+         plasma-activities
+         kauth
+         kcmutils
+         kconfig
+         kcoreaddons
+         kcrash
+         kdbusaddons
+         kglobalaccel
+         ki18n
+         kidletime
+         kirigami
+         kitemmodels
+         knotifications
+         kpackage
+         kservice
+         kxmlgui
+         libkscreen
+         libplasma
+         libstdc++
+         plasma-workspace
+         qcoro
+         qt6-base
+         qt6-declarative
+         solid
+         systemd-libs
+         wayland)
+makedepends=(extra-cmake-modules
+             kdoctools
+             plasma-wayland-protocols)
+optdepends=('kinfocenter: for the Energy Information KCM'
+            'power-profiles-daemon: power profiles support'
+            'tlp: alternative power profiles support')
+groups=(plasma)
+source=(https://download.kde.org/stable/plasma/$_dirver/$pkgname-$pkgver.tar.xz
+        0001-external-drm-connector-backlight.patch)
+sha256sums=('a36bac1adc9819a93b8a5dcdb89e9b377c89af95be52012c4c4345a80addb224'
+            'b5712f6b9ae03f2a5519fe32a896a41daf5fdd3298c32716d410da5c0b0f75e1')
+
+prepare() {
+  patch -d $pkgname-$pkgver -p1 < 0001-external-drm-connector-backlight.patch
+}
+
+build() {
+  cmake -B build -S $pkgname-$pkgver \
+    -DKDE_INSTALL_LIBEXECDIR=lib \
+    -DBUILD_TESTING=OFF
+  cmake --build build
+}
+
+package() {
+  DESTDIR="$pkgdir" cmake --install build
+}
