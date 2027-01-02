@@ -127,11 +127,10 @@ jobs:
         run: |
           set -euo pipefail
           if [[ -z $RELEASE_TAG ]]; then
-            # Drafts are left out: a draft is what an interrupted release step leaves, and picking its name
-            # again lets the release step resume it.
-            "$GITHUB_WORKSPACE/scripts/gh-retry" api "repos/$GITHUB_REPOSITORY/releases?per_page=100" \
-              --jq '.[] | select(.draft | not) | .tag_name' > existing-tags
-            RELEASE_TAG=$(python3 scripts/next-tag.py testing- < existing-tags)
+            # Snapshot tags, not the releases list: listing 100 releases with all
+            # of their assets times out (HTTP 504). The release tags are created by
+            # the release step and fetched by the fetch-depth: 0 checkout.
+            RELEASE_TAG=$(git -C "$GITHUB_WORKSPACE" tag --list "testing-*" | python3 scripts/next-tag.py testing-)
           fi
           [[ $RELEASE_TAG =~ ^testing-[A-Za-z0-9._-]+$ ]]
           # The release step resumes a draft (scripts/gh-release-paced). A published release is final.
@@ -243,8 +242,9 @@ jobs:
           # A named base is what the new snapshot replaces, as on Fedora. The newest
           # snapshot may never have been deployed and hold packages main took back.
           previous=$BASE_RELEASE
-          [[ -n $previous ]] || previous=$("$GITHUB_WORKSPACE/scripts/gh-retry" api "repos/$GITHUB_REPOSITORY/releases?per_page=100" \
-            --jq '[.[] | select(.tag_name | startswith("testing-"))] | sort_by(.created_at) | last | .tag_name // ""')
+          [[ -n $previous ]] || previous=$("$GITHUB_WORKSPACE/scripts/gh-retry" release list \
+            --repo "$GITHUB_REPOSITORY" --limit 100 --json tagName,isDraft,createdAt \
+            --jq '[.[] | select((.isDraft | not) and (.tagName | startswith("testing-")))] | sort_by(.createdAt) | last | .tagName // ""')
           if [[ -z $previous ]]; then echo 'No previous snapshot.'; echo 'status=new' >> "$GITHUB_OUTPUT"; exit 0; fi
           "$GITHUB_WORKSPACE/scripts/gh-retry" release download "$previous" --repo "$GITHUB_REPOSITORY" --pattern aurora.db.tar.gz --dir previous-db
           flags=()

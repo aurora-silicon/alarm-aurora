@@ -218,7 +218,8 @@ class AlarmAutoChainTests(unittest.TestCase):
         for cmd in calls:
             self.assertIn('--paginate', cmd)
             self.assertIn('--slurp', cmd)
-            self.assertIn('per_page=100', cmd[-1])
+            expected = 'per_page=20' if '/releases?' in cmd[-1] else 'per_page=100'
+            self.assertIn(expected, cmd[-1])
 
     def test_loading_resolver_leaves_no_scripts_pycache(self):
         self.assertFalse((SCRIPTS / '__pycache__').exists())
