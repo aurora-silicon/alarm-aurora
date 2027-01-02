@@ -2,6 +2,7 @@
 from pathlib import Path
 import shlex
 import subprocess
+import tempfile
 import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -14,6 +15,11 @@ def sourced(array):
                           check=True, text=True, capture_output=True).stdout.split()
 
 
+GUARDED_EXEC = ("Exec = /usr/bin/sh -c 'for preset in /etc/mkinitcpio.d/*.preset; do [ -e \"$preset\" ] && "
+                "exec /usr/bin/mkinitcpio -P; done; echo \"No mkinitcpio presets: this system rebuilds its initramfs "
+                "through its own boot loader hook.\"'")
+
+
 class InitramfsModuleTests(unittest.TestCase):
     def test_usb4_router_comes_with_the_type_c_controllers(self):
         # The asahi hook carries tps6598x and sn201202x but not their router.
@@ -23,7 +29,7 @@ class InitramfsModuleTests(unittest.TestCase):
         self.assertIn("add_module 'thunderbolt_apple?'", hook)
         self.assertIn('install -Dm644 aurora-usb4.install "$pkgdir/usr/lib/initcpio/install/aurora-usb4"',
                       (BOOT/'PKGBUILD').read_text())
-        config = (ROOT/'packages/linux-aurora/config').read_text().splitlines()
+        config = (ROOT/'packages/linux-aurora/required-config').read_text().splitlines()
         self.assertIn('CONFIG_USB4_APPLE_SOC=m', config)
 
     def test_bolt_authorizes_usb4_pcie_tunnels_on_every_install(self):
@@ -49,7 +55,7 @@ class InitramfsModuleTests(unittest.TestCase):
                       (BOOT/'PKGBUILD').read_text())
         self.assertIn('Target = usr/lib/initcpio/install/aurora-display',
                       (BOOT/'aurora-boot.hook').read_text().splitlines())
-        config = (ROOT/'packages/linux-aurora/config').read_text().splitlines()
+        config = (ROOT/'packages/linux-aurora/required-config').read_text().splitlines()
         for option in ('CONFIG_DRM_APPLE=m', 'CONFIG_APPLE_PMP=m'):
             self.assertIn(option, config)
 
@@ -62,11 +68,37 @@ class InitramfsModuleTests(unittest.TestCase):
         hook = (BOOT/'aurora-boot.hook').read_text().splitlines()
         self.assertIn('Target = etc/mkinitcpio.conf.d/90-aurora.conf', hook)
         self.assertIn('Target = usr/lib/initcpio/install/aurora-usb4', hook)
-        self.assertIn('Exec = /usr/bin/mkinitcpio -P', hook)
+        self.assertIn(GUARDED_EXEC, hook)
         pkgbuild = (BOOT/'PKGBUILD').read_text()
         self.assertIn("'aurora-boot.hook'", pkgbuild)
         self.assertIn('install -Dm644 aurora-boot.hook "$pkgdir/usr/share/libalpm/hooks/95-aurora-boot.hook"',
                       pkgbuild)
+
+    def test_rebuild_hooks_skip_systems_without_presets(self):
+        # Omarchy's limine-mkinitcpio has no /etc/mkinitcpio.d presets; a bare
+        # `mkinitcpio -P` there prints "No presets found" and fails the hook.
+        for hook_file in (BOOT/'aurora-boot.hook', ROOT/'packages/aurora-firmware/aurora-firmware.hook'):
+            with self.subTest(hook=hook_file.name):
+                exec_line = next(l for l in hook_file.read_text().splitlines() if l.startswith('Exec = '))
+                self.assertEqual(exec_line, GUARDED_EXEC)
+                argv = shlex.split(exec_line[len('Exec = '):])
+                self.assertEqual(argv[:2], ['/usr/bin/sh', '-c'])
+                with tempfile.TemporaryDirectory() as tmp:
+                    tmp = Path(tmp)
+                    presets, log = tmp/'mkinitcpio.d', tmp/'calls'
+                    presets.mkdir()
+                    fake = tmp/'mkinitcpio'
+                    fake.write_text(f'#!/bin/sh\necho "$@" >> {log}\n')
+                    fake.chmod(0o755)
+                    script = argv[2].replace('/etc/mkinitcpio.d', str(presets)).replace('/usr/bin/mkinitcpio', str(fake))
+                    run = subprocess.run(['/bin/sh', '-c', script], capture_output=True, text=True)
+                    self.assertEqual(run.returncode, 0)
+                    self.assertFalse(log.exists())
+                    self.assertIn('No mkinitcpio presets', run.stdout)
+                    (presets/'linux-aurora.preset').write_text('PRESETS=(default)\n')
+                    run = subprocess.run(['/bin/sh', '-c', script], capture_output=True, text=True)
+                    self.assertEqual(run.returncode, 0)
+                    self.assertEqual(log.read_text(), '-P\n')
 
     def test_static_device_nodes_are_ordered_before_udev_in_initramfs(self):
         # Arch's mkinitcpio systemd hook omits systemd-tmpfiles-setup-dev-early.service,
@@ -96,7 +128,7 @@ class InitramfsModuleTests(unittest.TestCase):
         hook = [line.strip() for line in (BOOT/'aurora-early-kms.install').read_text().splitlines()]
         for module in ('i2c-pasemi-platform?', 'sn201202x?', 'atc-t6050-dp?'):
             self.assertIn(f"add_module '{module}'", hook)
-        config = (ROOT/'packages/linux-aurora/config').read_text().splitlines()
+        config = (ROOT/'packages/linux-aurora/required-config').read_text().splitlines()
         for option in ('CONFIG_TYPEC_SN201202X=m', 'CONFIG_PHY_APPLE_T6050_DP=m'):
             self.assertIn(option, config)
         coldplug = (BOOT/'aurora-early-kms').read_text()

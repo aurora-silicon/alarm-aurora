@@ -5,6 +5,7 @@ import json
 import re
 from pathlib import Path
 import shutil
+import subprocess
 import tempfile
 import unittest
 import sys as _sys
@@ -31,6 +32,11 @@ class PairedSourceTests(unittest.TestCase):
             self.assertEqual(json.loads(updated)['aura']['extra_sources']['aura-stage1'], source)
 
 
+def kernel_payload(release):
+    return {'payload_release': release, 'payload_url': f'https://example.org/kernel-dist-{release}.tar.xz',
+            'payload_sha256': 'e' * 64}
+
+
 class AlarmRecipeTests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
@@ -46,9 +52,9 @@ class AlarmRecipeTests(unittest.TestCase):
         # tracker may already have moved in this checkout.
         item = {'key': key, 'old': self.pins[key]['commit'], 'new': NEW,
                 'new_date': '2099-10-23T02:20:18Z', **extra}
-        if key in ('mesa-aurora', 'kernel-aurora', 'fex-emu', 'aurora-steam-native'):
+        if key in ('mesa-aurora', 'kernel-aurora', 'fex-emu', 'aurora-steam-native', 'aurora-stub-tools') or key in module.SINGLE_ARCHIVE_RECIPES:
             pins = json.loads((self.root / 'sources.json').read_text())
-            pins[key].update(commit=item['new'], sha256='d' * 64)
+            pins[key].update(commit=item['new'], sha256='d' * 64, **extra.get('payload', {}))
             (self.root / 'sources.json').write_text(json.dumps(pins))
         return item
 
@@ -91,9 +97,7 @@ class AlarmRecipeTests(unittest.TestCase):
 
     def test_single_archives_keep_local_sources_and_update_the_checksum(self):
         tracking = module.tl.load_tracking(ROOT)['sources']
-        for name in ('aurora-diag', 'aurora-firstboot', 'aurora-kbd-light',
-                     'aurora-neo-platform-config', 'aurora-xart', 'libva-v4l2-request-avd',
-                     'speakerguardd-v2', 'upower-aurora'):
+        for name in module.SINGLE_ARCHIVE_RECIPES:
             with self.subTest(name=name):
                 directory = self.root / 'packages' / name
                 local_before = module.local_sources(directory)
@@ -184,18 +188,21 @@ class AlarmRecipeTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'would not upgrade'):
             module.update_recipe(self.root, older, TODAY)
 
-    def test_kernel_version_change_resets_pkgrel_and_asks_for_review(self):
-        current = self.field('linux-aurora', '_auroraver')
-        item = self.item('kernel-aurora', version='7.9.0-rc1', upstream_version='7.9.0-rc1')
-        notes = module.update_recipe(self.root, item, TODAY)
-        self.assertEqual(self.field('linux-aurora', '_auroraver'), '7.9.0rc1')
-        self.assertEqual(self.field('linux-aurora', 'pkgrel'), '1')
-        self.assertTrue(any(current in note for note in notes))
-        same = self.item('kernel-aurora', version='7.9.0-rc1', upstream_version='7.9.0-rc1')
-        same['old'] = NEW
-        same['new'] = 'd' * 40
-        module.update_recipe(self.root, same, TODAY)
-        self.assertEqual(self.field('linux-aurora', 'pkgrel'), '2')
+    def test_kernel_follows_the_shared_build(self):
+        old = self.pins['kernel-aurora']['commit']
+        for number, (release, version) in enumerate((('7.9.0-rc1-aurora1', '7.9.0rc1.aurora1-1'),
+                                                     ('7.9.0-rc1-aurora2', '7.9.0rc1.aurora2-1'),
+                                                     ('7.9.0-aurora1', '7.9.0.aurora1-1'))):
+            with self.subTest(release=release):
+                item = self.item('kernel-aurora', payload=kernel_payload(release))
+                item.update(old=old, new=str(number) * 40)
+                self.assertEqual(module.update_recipe(self.root, item, TODAY), [])
+                self.assertEqual(item['package_version'], version)
+                self.assertEqual(self.field('linux-aurora', '_sha256'), 'e' * 64)
+                recipe = self.root / 'packages/linux-aurora/PKGBUILD'
+                self.assertEqual(subprocess.check_output(['bash', '-c', 'source "$1"; echo "$_release"', '-', recipe],
+                                                         text=True).strip(), release)
+                old = item['new']
 
     def test_fex_source_needs_a_manual_proton_release(self):
         sources = module.tl.load_tracking(ROOT)['sources']
@@ -229,7 +236,7 @@ class AlarmRecipeTests(unittest.TestCase):
         self.assertEqual(module.tl.merge_decision(items, None), (True, []))
 
     def test_fex_and_steam_versions_carry_the_commit_time_and_commit(self):
-        for key, base, epoch in (('fex-emu', '2610', ''), ('aurora-steam-native', '0', '1:')):
+        for key, base, epoch in (('fex-emu', '2611.1', ''), ('aurora-steam-native', '0', '1:')):
             with self.subTest(package=key):
                 item = self.item(key)
                 module.update_recipe(self.root, item, TODAY)
@@ -263,11 +270,92 @@ class AlarmRecipeTests(unittest.TestCase):
         tracking = json.loads((ROOT / 'tracking.json').read_text())
         self.assertEqual(tracking['sources']['aurora-speaker-upgrade']['merge'], 'manual')
 
+    def test_aurora_stub_tools_moves_apfs_pin_and_keeps_installer_pin(self):
+        tracking = module.tl.load_tracking(ROOT)['sources']
+        directory = self.root / 'packages/aurora-stub-tools'
+        local_before = module.local_sources(directory)
+        pkgver = self.field('aurora-stub-tools', 'pkgver')
+        before_rel = int(self.field('aurora-stub-tools', 'pkgrel'))
+        installer_commit = self.field('aurora-stub-tools', '_installer_commit')
+        installer_sha256 = self.field('aurora-stub-tools', '_installer_sha256')
+        installer_pin = dict(self.pins['aurora-stub-tools']['extra_sources']['aurora-installer'])
+        raw_sources = (ROOT / 'sources.json').read_text()
+        pins = json.loads(raw_sources)
+        pins['aurora-stub-tools'].update(
+            commit=NEW,
+            source_url=f'https://codeload.github.com/aurora-silicon/apfs/tar.gz/{NEW}',
+            archive_root=f'apfs-{NEW}',
+            sha256='d' * 64,
+        )
+        updated_sources = module.tl.edit_pins_text(raw_sources, pins)
+        self.assertEqual(json.loads(updated_sources)['aurora-stub-tools']['extra_sources']['aurora-installer'],
+                         installer_pin)
+        (self.root / 'sources.json').write_text(updated_sources)
+        item = {'key': 'aurora-stub-tools', 'old': self.pins['aurora-stub-tools']['commit'],
+                'new': NEW, 'new_date': '2099-10-23T02:20:18Z'}
+        module.update_recipe(self.root, item, TODAY)
+        text = (directory / 'PKGBUILD').read_text()
+        self.assertEqual(tracking['aurora-stub-tools']['merge'], 'manual')
+        self.assertEqual(self.field('aurora-stub-tools', '_commit'), NEW)
+        self.assertEqual(self.field('aurora-stub-tools', '_sha256'), 'd' * 64)
+        self.assertEqual(self.field('aurora-stub-tools', '_installer_commit'), installer_commit)
+        self.assertEqual(self.field('aurora-stub-tools', '_installer_sha256'), installer_sha256)
+        self.assertEqual(self.field('aurora-stub-tools', 'pkgver'), pkgver)
+        self.assertEqual(int(self.field('aurora-stub-tools', 'pkgrel')), before_rel + 1)
+        self.assertEqual(item['package_version'], f'{pkgver}-{before_rel + 1}')
+        self.assertNotIn(self.pins['aurora-stub-tools']['commit'], text)
+        self.assertEqual(module.local_sources(directory), local_before)
+        self.assertTrue(any(re.fullmatch(pattern, 'packages/aurora-stub-tools/PKGBUILD')
+                            for pattern in module.PATCH_PATHS))
+
+    def test_aurora_stub_tools_requires_sha256_assignment(self):
+        pkgbuild = self.root / 'packages/aurora-stub-tools/PKGBUILD'
+        pkgbuild.write_text(re.sub(r'^_sha256=.*\n', '', pkgbuild.read_text(), flags=re.M))
+        with self.assertRaisesRegex(ValueError, 'expected one _sha256 assignment'):
+            module.update_recipe(self.root, self.item('aurora-stub-tools'), TODAY)
+
     def test_tracked_sources_have_recipes(self):
         tracking = json.loads((ROOT / 'tracking.json').read_text())
         self.assertEqual(set(tracking['sources']), set(module.RECIPES))
+        self.assertTrue(set(tracking['sources']).issubset(set(self.pins)))
         for name in module.RECIPES.values():
             self.assertTrue((ROOT / 'packages' / name / 'PKGBUILD').is_file())
+
+    def test_every_tracked_source_has_working_recipe_adapter(self):
+        tracking = json.loads((ROOT / 'tracking.json').read_text())['sources']
+        for key in sorted(tracking):
+            with self.subTest(key=key):
+                extra = {}
+                if key == 'mesa-aurora':
+                    extra = self.mesa_release()
+                elif key == 'kernel-aurora':
+                    extra = {'payload': kernel_payload('7.9.0-rc1-aurora1')}
+                item = self.item(key, **extra)
+                module.update_recipe(self.root, item, TODAY)
+                recipe = module.RECIPES[key]
+                self.assertEqual(self.field(recipe, '_commit'), NEW)
+                self.assertTrue(any(re.fullmatch(pattern, f'packages/{recipe}/PKGBUILD')
+                                    for pattern in module.PATCH_PATHS))
+
+    def test_tracker_takes_the_newest_released_kernel_and_no_test_build(self):
+        tags = {'release-7.3.0-aurora9': 'a', 'release-7.3.0-aurora10': 'b', '7.4.0-aurora6': 'd', 'release-7.3.9': 'e'}
+
+        def api(route, paginate=False):
+            if paginate:
+                self.assertTrue(route.endswith('/tags/dist-release-'), route)
+                return [[{'ref': f'refs/tags/dist-{name}', 'object': {'sha': sha * 40}} for name, sha in tags.items()]]
+            if '/releases/tags/' in route:
+                name = f"kernel-dist-{route.rsplit('dist-release-', 1)[1]}.tar.xz"
+                return {'assets': [{'name': name, 'digest': 'sha256:' + 'e' * 64, 'browser_download_url': name}]}
+            return {'sha': route.rsplit('/', 1)[1], 'commit': {'committer': {'date': 'now'}, 'message': 'subject'}}
+
+        self.assertEqual(module.tl.published_kernel('x/linux', api=api)['payload']['payload_release'], '7.3.0-aurora10')
+        tags['release-7.4.0-aurora1'] = 'f'
+        self.assertEqual(module.tl.published_kernel('x/linux', api=api)['sha'], 'f' * 40)
+
+    def test_a_person_decides_about_every_new_kernel(self):
+        kernels = [entry for entry in module.tl.load_tracking(ROOT)['sources'].values() if entry.get('published')]
+        self.assertEqual([entry['merge'] for entry in kernels], ['manual'])
 
 
 if __name__ == '__main__':

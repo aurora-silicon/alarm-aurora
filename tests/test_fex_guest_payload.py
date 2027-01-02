@@ -7,6 +7,7 @@ import os
 from pathlib import Path
 import shutil
 import struct
+import subprocess
 import tempfile
 import unittest
 from unittest import mock
@@ -31,7 +32,7 @@ class FinishedPayloadTests(unittest.TestCase):
         # These fixtures carry only ELF headers. Supply a legacy dynamic import
         # for ordinary layout tests and override it in the import controls.
         reader = mock.patch.object(validator.subprocess, 'run', return_value=mock.Mock(
-            returncode=0, stdout=b'(SONAME) Library soname: [libdisplay-info.so.3]\n'
+            returncode=0, stdout=b'(SONAME) Library soname: [libdisplay-info.so.4]\n'
                                  b'1: 0 0 FUNC GLOBAL DEFAULT UND XML_GetCurrentByteIndex\n'))
         reader.start()
         self.addCleanup(reader.stop)
@@ -39,6 +40,10 @@ class FinishedPayloadTests(unittest.TestCase):
         self.addCleanup(self.tmp.cleanup)
         self.package = Path(self.tmp.name) / 'package'
         self.layer = self.package / validator.LAYER
+        tool = elf(2, 62)
+        struct.pack_into('<Q', tool, 24, 0x1000)
+        self.write('usr/bin/ldconfig', tool)
+        (self.layer / 'usr/bin/ldconfig').chmod(0o755)
         architectures = {}
         for arch, icd_arch, libdir, elf_class, machine in validator.ARCHITECTURES:
             architectures[arch] = {
@@ -46,7 +51,7 @@ class FinishedPayloadTests(unittest.TestCase):
                 'fallback_library_paths': [f'/usr/{libdir}'],
                 'gconv': f'/usr/{libdir}/gconv',
             }
-            for name in ('libvulkan_asahi.so', 'libdisplay-info.so.3', 'libEGL_mesa.so.0.0.0',
+            for name in ('libvulkan_asahi.so', 'libdisplay-info.so.4', 'libEGL_mesa.so.0.0.0',
                          'libGLX_mesa.so.0', 'libgbm.so.1', 'libgallium-26.3.0-devel.so',
                          'gbm/dri_gbm.so', 'dri/asahi_dri.so', 'dri/zink_dri.so', 'dri/swrast_dri.so'):
                 self.write(f'usr/{libdir}/{name}', elf(elf_class, machine))
@@ -77,6 +82,40 @@ class FinishedPayloadTests(unittest.TestCase):
             self.assertEqual((result, err), (0, ''))
             self.assertIn('FEX guest payload: OK', out)
         self.assertEqual(self.errors(), '')
+
+    def test_layer_must_include_executable_ldconfig(self):
+        (self.layer / 'usr/bin/ldconfig').unlink()
+        self.assertIn('usr/bin/ldconfig: missing', self.errors())
+
+    def test_guest_ldconfig_is_checked_separately_from_the_mesa_layer(self):
+        guest = self.package / 'guest'
+        tool = guest / 'usr/bin/ldconfig'
+        tool.parent.mkdir(parents=True)
+        self.assertIn('usr/bin/ldconfig: missing', self.cli('--guest-root', guest)[2])
+        tool.symlink_to('/usr/sbin/ldconfig')
+        self.assertIn('missing packaged path usr/sbin', self.cli('--guest-root', guest)[2])
+        tool.unlink()
+        for kind in (2, 3):
+            header = elf(2, 62)
+            struct.pack_into('<H', header, 16, kind)
+            struct.pack_into('<Q', header, 24, 0x1000)
+            tool.write_bytes(header)
+            tool.chmod(0o644)
+            self.assertIn('not executable', self.cli('--guest-root', guest)[2])
+            tool.chmod(0o755)
+            result, out, err = self.cli('--guest-root', guest)
+            self.assertEqual((result, err), (0, ''))
+            self.assertIn('FEX guest ldconfig: OK', out)
+
+    def test_guest_ldconfig_rejects_foreign_architectures_and_libraries(self):
+        name = 'usr/bin/ldconfig'
+        for header, entry in ((elf(2, 183), 0x1000), (elf(1, 3), 0x1000), (elf(2, 62), 0)):
+            struct.pack_into('<I', header, 24, entry)
+            self.write(name, header)
+            (self.layer / name).chmod(0o755)
+            result, out, err = self.cli('--guest-root', self.layer)
+            self.assertEqual((result, out), (1, ''))
+            self.assertIn('usr/bin/ldconfig: expected little-endian ELF64 executable', err)
 
     def test_i686_locale_archive_is_required(self):
         (self.layer / 'usr/lib32/locale/locale-archive').unlink()
@@ -147,7 +186,7 @@ class FinishedPayloadTests(unittest.TestCase):
 
     def test_final_libraries_required_for_both_architectures(self):
         for libdir in ('lib', 'lib32'):
-            for name in ('libdisplay-info.so.3', 'libEGL_mesa.so.0', 'libGLX_mesa.so.0',
+            for name in ('libdisplay-info.so.4', 'libEGL_mesa.so.0', 'libGLX_mesa.so.0',
                          'libgbm.so.1', 'libgallium-26.3.0-devel.so', 'gbm/dri_gbm.so',
                          'dri/asahi_dri.so', 'dri/zink_dri.so', 'dri/swrast_dri.so'):
                 with self.subTest(libdir=libdir, name=name):
@@ -168,9 +207,9 @@ class FinishedPayloadTests(unittest.TestCase):
             for bad in (b'', b'not ELF', good[:20], elf(elf_class, 183),
                         elf(3 - elf_class, machine), bad_endian, bad_version, bad_size, bad_type):
                 with self.subTest(libdir=libdir, header=bad):
-                    self.write(f'usr/{libdir}/libdisplay-info.so.3', bad)
-                    self.assertIn(f'usr/{libdir}/libdisplay-info.so.3: expected little-endian ELF', self.errors())
-            self.write(f'usr/{libdir}/libdisplay-info.so.3', good)
+                    self.write(f'usr/{libdir}/libdisplay-info.so.4', bad)
+                    self.assertIn(f'usr/{libdir}/libdisplay-info.so.4: expected little-endian ELF', self.errors())
+            self.write(f'usr/{libdir}/libdisplay-info.so.4', good)
 
     def test_icds_must_be_packaged_valid_and_select_exact_arch_driver(self):
         for arch, libdir in (('x86_64', 'lib'), ('i686', 'lib32')):
@@ -240,9 +279,9 @@ class FinishedPayloadTests(unittest.TestCase):
 
     def test_benign_guest_symlinks(self):
         (self.layer / 'usr/lib64').symlink_to('lib')
-        path = self.layer / 'usr/lib/libdisplay-info.so.3'
-        path.rename(path.with_name('libdisplay-info.so.3.0'))
-        path.symlink_to('/usr/lib/libdisplay-info.so.3.0')
+        path = self.layer / 'usr/lib/libdisplay-info.so.4'
+        path.rename(path.with_name('libdisplay-info.so.4.0'))
+        path.symlink_to('/usr/lib/libdisplay-info.so.4.0')
         self.assertEqual(self.errors(), '')
 
     def test_wrong_or_dangling_lib64_alias(self):
@@ -255,13 +294,13 @@ class FinishedPayloadTests(unittest.TestCase):
     def test_file_symlinks_never_validate_host_libraries(self):
         host = Path(self.tmp.name) / 'host.so'
         host.write_bytes(elf(2, 62))
-        path = self.layer / 'usr/lib/libdisplay-info.so.3'
+        path = self.layer / 'usr/lib/libdisplay-info.so.4'
         path.unlink()
         for target in (os.path.relpath(host, path.parent), str(host), '/' + str(host),
                        'missing.so', path.name):
             with self.subTest(target=target):
                 path.symlink_to(target)
-                self.assertIn('usr/lib/libdisplay-info.so.3:', self.errors())
+                self.assertIn('usr/lib/libdisplay-info.so.4:', self.errors())
                 path.unlink()
 
     def test_directory_symlink_escape_is_rejected(self):
@@ -279,7 +318,7 @@ class FinishedPayloadTests(unittest.TestCase):
         self.assertIn('graphics_provider.json: path escapes', self.errors())
 
     def test_non_regular_file_is_rejected_without_reading(self):
-        path = self.layer / 'usr/lib/libdisplay-info.so.3'
+        path = self.layer / 'usr/lib/libdisplay-info.so.4'
         path.unlink()
         os.mkfifo(path)
         self.assertIn('expected a regular packaged file', self.errors())
@@ -289,11 +328,11 @@ class FinishedPayloadTests(unittest.TestCase):
         shutil.copytree(self.layer, build, symlinks=True)
         self.assertEqual(validator.validate_payload(build), [])
         (self.layer / 'graphics_provider.json').unlink()
-        (self.layer / 'usr/lib32/libdisplay-info.so.3').unlink()
+        (self.layer / 'usr/lib32/libdisplay-info.so.4').unlink()
         result, out, err = self.cli('--package-root', self.package)
         self.assertEqual((result, out), (1, ''))
         self.assertIn('graphics_provider.json: missing', err)
-        self.assertIn('usr/lib32/libdisplay-info.so.3: missing', err)
+        self.assertIn('usr/lib32/libdisplay-info.so.4: missing', err)
 
     def test_package_layer_cannot_redirect_to_build_tree(self):
         build = self.package / 'srcdir/layer'
@@ -313,7 +352,7 @@ class FinishedPayloadTests(unittest.TestCase):
                 self.write(name, elf(1, 3))
 
             def inspect(args, **kwargs):
-                output = b'(SONAME) Library soname: [libdisplay-info.so.3]\n'
+                output = b'(SONAME) Library soname: [libdisplay-info.so.4]\n'
                 output += b'1: 0 0 FUNC GLOBAL DEFAULT UND XML_GetCurrentLineNumber\n'
                 output += b'2: 0 0 FUNC GLOBAL DEFAULT 10 XML_GetCurrentByteIndex64\n'
                 if Path(args[-1]) == self.layer / name:
@@ -326,8 +365,8 @@ class FinishedPayloadTests(unittest.TestCase):
     def test_display_info_exports_are_checked_per_architecture(self):
         def inspect(args, **kwargs):
             path = Path(args[-1])
-            if path.name == 'libdisplay-info.so.3':
-                data = b'(SONAME) Library soname: [libdisplay-info.so.3]\n'
+            if path.name == 'libdisplay-info.so.4':
+                data = b'(SONAME) Library soname: [libdisplay-info.so.4]\n'
                 visibility = b'HIDDEN' if path.parent.name == bad else b'DEFAULT'
                 data += b'1: 0 0 FUNC GLOBAL ' + visibility + b' 12 di_info_parse_edid\n'
             else:
@@ -339,23 +378,23 @@ class FinishedPayloadTests(unittest.TestCase):
         with mock.patch.object(validator.subprocess, 'run', inspect):
             for bad in ('lib', 'lib32', None):
                 with self.subTest(bad=bad):
-                    expected = (f'usr/{bad}/libdisplay-info.so.3: missing exports di_info_parse_edid'
+                    expected = (f'usr/{bad}/libdisplay-info.so.4: missing exports di_info_parse_edid'
                                 if bad else '')
                     self.assertEqual(self.errors(), expected)
 
     def test_wrong_display_info_soname_or_dependency(self):
         result = mock.Mock(returncode=0, stdout=b'(SONAME) Library soname: [libdisplay-info.so.2]\n'
-                                               b'(NEEDED) Shared library: [libdisplay-info.so.4]\n')
+                                               b'(NEEDED) Shared library: [libdisplay-info.so.5]\n')
         with mock.patch.object(validator.subprocess, 'run', return_value=result):
             errors = self.errors()
-            self.assertIn('expected SONAME libdisplay-info.so.3', errors)
+            self.assertIn('expected SONAME libdisplay-info.so.4', errors)
             self.assertIn('unsupported libdisplay-info dependency', errors)
 
     def test_display_info_dependency_requires_packaged_name(self):
-        for needed, valid in [('libdisplay-info.so', False), ('libdisplay-info.so.3', True),
-                              ('libdisplay-info.so.3.1', False), ('libdisplay-info.software', True)]:
+        for needed, valid in [('libdisplay-info.so', False), ('libdisplay-info.so.4', True),
+                              ('libdisplay-info.so.4.1', False), ('libdisplay-info.software', True)]:
             with self.subTest(needed=needed):
-                data = (f'(SONAME) Library soname: [libdisplay-info.so.3]\n'
+                data = (f'(SONAME) Library soname: [libdisplay-info.so.4]\n'
                         f'(NEEDED) Shared library: [{needed}]\n').encode()
                 result = mock.Mock(returncode=0, stdout=data)
                 with mock.patch.object(validator.subprocess, 'run', return_value=result):
@@ -379,6 +418,42 @@ class FinishedPayloadTests(unittest.TestCase):
         before = snapshot()
         self.assertEqual(self.errors(), '')
         self.assertEqual(snapshot(), before)
+
+
+class BuildImageVersionLockTests(unittest.TestCase):
+    def test_build_image_allows_fractional_guest_pkgrel_only(self):
+        script = (ROOT / 'scripts/build-image').read_text()
+        start = script.index('mesa_version=$(chroot "$mountroot" pacman -Q mesa-aurora')
+        end = script.index('\nfor branch in ', start)
+        snippet = script[start:end]
+        cases = [
+            ({'mesa-aurora': '1:27.0-1', 'vulkan-aurora': '1:27.0-1',
+              'mesa-aurora-fex-guest': '1:27.0-1', 'aurora-flatpak-gl': '1:27.0-1'}, 0),
+            ({'mesa-aurora': '1:27.0-1', 'vulkan-aurora': '1:27.0-1',
+              'mesa-aurora-fex-guest': '1:27.0-1.1', 'aurora-flatpak-gl': '1:27.0-1'}, 0),
+            ({'mesa-aurora': '1:27.0-1', 'vulkan-aurora': '1:27.0-1',
+              'mesa-aurora-fex-guest': '1:27.0-2.1', 'aurora-flatpak-gl': '1:27.0-1'}, 1),
+            ({'mesa-aurora': '1:27.0-1', 'vulkan-aurora': '1:27.0-1.1',
+              'mesa-aurora-fex-guest': '1:27.0-1.1', 'aurora-flatpak-gl': '1:27.0-1'}, 1),
+            ({'mesa-aurora': '1:27.0-1', 'vulkan-aurora': '1:27.0-1',
+              'mesa-aurora-fex-guest': '1:27.0-1.1', 'aurora-flatpak-gl': '1:27.0-1.1'}, 1),
+        ]
+        for versions, expected_rc in cases:
+            with self.subTest(versions=versions):
+                case_lines = '\n'.join(f'    {k}) printf "%s %s\\n" "$4" "{v}" ;;' for k, v in versions.items())
+                harness = (
+                    'set -euo pipefail\n'
+                    'mountroot=/dummy\n'
+                    'chroot() {\n'
+                    '  case "$4" in\n'
+                    f'{case_lines}\n'
+                    '    *) exit 2 ;;\n'
+                    '  esac\n'
+                    '}\n'
+                    f'{snippet}\n'
+                )
+                proc = subprocess.run(['bash', '-c', harness], capture_output=True, text=True)
+                self.assertEqual(proc.returncode, expected_rc, proc.stderr)
 
 
 if __name__ == '__main__':

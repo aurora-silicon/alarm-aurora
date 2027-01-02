@@ -31,21 +31,47 @@ class DesktopFirstBootTests(unittest.TestCase):
     def test_each_desktop_installs_its_owner_setup_and_the_splash(self):
         self.assertIn('plasma-setup', profile_packages('arch-kde'))
         self.assertIn('gnome-initial-setup', profile_packages('arch-gnome'))
+        # Aurora's recovery key and first-boot questions open in these.
+        self.assertIn('kdialog', profile_packages('arch-kde'))
+        self.assertIn('zenity', profile_packages('arch-gnome'))
         self.assertIn('gnome-extensions-app', profile_packages('arch-gnome'))
         self.assertNotIn('gnome-extensions-app', profile_packages('arch-kde'))
         self.assertNotIn('gnome-extensions-app', re.search(r'(?s)^packages=\((.*?)\)\n', BUILD_IMAGE, re.M).group(1).split())
         for profile in ('arch-kde', 'arch-gnome'):
             self.assertIn('plymouth', profile_packages(profile))
             self.assertIn('plymouth-theme-aurora', profile_packages(profile))
-            # GameMode with Aurora's settings and Center Stage framing: desktops only, not minimal.
-            self.assertIn('gamemode', profile_packages(profile))
-            self.assertIn('aurora-gamemode', profile_packages(profile))
+            # Aurora's steam brings GameMode; the images don't.
+            self.assertFalse({'gamemode', 'aurora-gamemode'} & set(profile_packages(profile)))
+            # Center Stage framing: desktops only, not minimal.
             self.assertIn('aurora-camera-denoise-framing', profile_packages(profile))
         self.assertEqual(profile_packages('arch-minimal'), [])
         self.assertNotIn('plymouth', re.search(r'(?s)^packages=\((.*?)\)\n', BUILD_IMAGE, re.M).group(1).split())
         self.assertFalse({'gamemode', 'aurora-gamemode', 'aurora-camera-denoise-framing'} & set(re.search(r'(?s)^packages=\((.*?)\)\n', BUILD_IMAGE, re.M).group(1).split()))
         self.assertRegex(BUILD_IMAGE, r'(?m)^  arch-kde\) chroot "\$mountroot" systemctl enable plasmalogin\.service plasma-setup\.service;')
         self.assertNotRegex(BUILD_IMAGE, r'(?m)^  arch-gnome\).*plasma-setup')
+
+    def test_gnome_has_the_distributions_own_apps(self):
+        self.assertIn('"${gnome_apps[@]}"', profile_packages('arch-gnome'))
+        apps = re.search(r'(?ms)^gnome_apps=\((.*?)\)\n', BUILD_IMAGE).group(1).split()
+        self.assertEqual(len(apps), len(set(apps)))
+        self.assertLessEqual({'gnome-console', 'gnome-text-editor', 'gnome-calculator', 'gnome-software', 'showtime',
+                              'loupe', 'papers', 'decibels', 'snapshot', 'nautilus', 'gdm', 'yelp'}, set(apps))
+        # Aurora's builds replace these; the stock names would conflict with them.
+        self.assertFalse({'gnome-shell', 'gnome-control-center', 'gnome-settings-daemon'} & set(apps))
+        for name in ('gnome-shell-aurora', 'gnome-control-center-aurora', 'gnome-settings-daemon-aurora'):
+            self.assertIn(name, profile_packages('arch-gnome'))
+        # Firefox is the browser. GNOME's defaults would prefer Web.
+        self.assertIn('firefox', profile_packages('arch-gnome'))
+        self.assertNotIn('epiphany', apps + profile_packages('arch-gnome'))
+        # Left over in Arch Linux ARM's group, and a second terminal.
+        self.assertFalse({'gnome-books', 'gnome-boxes', 'gnome-getting-started-docs', 'gnome-themes-standard',
+                          'vino', 'gnome-terminal'} & set(apps + profile_packages('arch-gnome')))
+
+    def test_gnome_installs_the_gstreamer_ffmpeg_decoder(self):
+        self.assertIn('gst-libav', profile_packages('arch-gnome'))
+        self.assertNotIn('gst-libav', profile_packages('arch-kde'))
+        base = re.search(r'(?ms)^packages=\((.*?)\)\n', BUILD_IMAGE).group(1).split()
+        self.assertNotIn('gst-libav', base + profile_packages('arch-minimal'))
 
     def test_desktop_selects_aurora_xwayland_when_in_the_snapshot(self):
         # Exercise the selection between repository sync and the first transaction.
@@ -76,11 +102,33 @@ snapshot=$2
         self.assertLess(hook, initramfs)
         self.assertIn('if [[ $profile != arch-minimal ]]; then\n  # The splash theme', BUILD_IMAGE)
 
-    def test_desktop_initramfs_compression(self):
+    def test_aurora_boot_initramfs_compression(self):
         common = ROOT/'packages/aurora-boot/90-aurora.conf'
-        dropin = heredoc('etc/mkinitcpio.conf.d/95-aurora-plymouth.conf')
-        show = 'source "$1"; eval "$2"; printf "%s\\n" "$COMPRESSION" "${COMPRESSION_OPTIONS[@]}"'
-        self.assertEqual(bash(show, str(common), dropin).splitlines(), ['zstd', '-12', '-T2'])
+        show = 'source "$1"; printf "%s\\n" "$COMPRESSION" "${COMPRESSION_OPTIONS[@]}"'
+        self.assertEqual(bash(show, str(common)).splitlines(), ['zstd', '-12', '-T2'])
+
+    def test_all_images_override_older_aurora_boot_compression(self):
+        # Run the builder's drop-in setup, then read the files in mkinitcpio order.
+        start = BUILD_IMAGE.index('\nfi\n', BUILD_IMAGE.index('plymouth-quit.service.d/aurora-firstboot.conf')) + 4
+        end = BUILD_IMAGE.index('root_uuid=$(blkid', start)
+        self.assertLess(end, BUILD_IMAGE.index('chroot "$mountroot" mkinitcpio -P'))
+        setup = """
+set -euo pipefail
+profile=$1
+mountroot=$2
+chroot() { [[ $* == "$mountroot plymouth-set-default-theme aurora" ]]; }
+""" + BUILD_IMAGE[start:end] + """
+for conf in "$mountroot"/etc/mkinitcpio.conf.d/*.conf; do source "$conf"; done
+printf '%s\\n' "$COMPRESSION" "${COMPRESSION_OPTIONS[@]}"
+"""
+        for profile in PROFILES:
+            with self.subTest(profile=profile), tempfile.TemporaryDirectory() as mountroot:
+                configs = Path(mountroot, 'etc/mkinitcpio.conf.d')
+                configs.mkdir(parents=True)
+                (configs/'90-aurora.conf').write_text(
+                    'HOOKS=(base systemd block)\nCOMPRESSION=zstd\nCOMPRESSION_OPTIONS=(-1 -T0)\n')
+                self.assertEqual(bash(setup, profile, mountroot).splitlines(), ['zstd', '-12', '-T2'])
+                self.assertEqual((configs/'95-aurora-plymouth.conf').exists(), profile != 'arch-minimal')
 
     def test_plymouth_follows_systemd_and_keeps_the_aurora_hook_order(self):
         common = ROOT/'packages/aurora-boot/90-aurora.conf'
@@ -149,13 +197,6 @@ snapshot=$2
         self.assertNotEqual(run('enabled', 'enabled', 'plasmalogin.service'), 0)
         self.assertNotEqual(run('disabled', 'disabled', 'plasmalogin.service'), 0)
         self.assertNotEqual(run('enabled', 'disabled', 'sddm.service'), 0)
-
-    def test_plasma_login_keeps_the_splash_until_the_greeter_like_gdm(self):
-        unit = heredoc('etc/systemd/system/plasmalogin.service.d/10-aurora-plymouth.conf')
-        self.assertIn('Conflicts=plymouth-quit.service\n', unit)
-        self.assertIn('OnFailure=plymouth-quit.service\n', unit)
-        self.assertIn('\nExecStartPre=-/usr/bin/timeout --kill-after=2 20 /usr/bin/plymouth quit\n', unit)
-        self.assertIn('if [[ $profile == arch-kde ]]; then\n  # GDM replaces plymouth-quit.service', BUILD_IMAGE)
 
     def test_desktops_boot_to_the_greeter_and_minimal_to_the_console(self):
         for profile, target in [('arch-kde', 'graphical'), ('arch-gnome', 'graphical'), ('*', 'multi-user')]:

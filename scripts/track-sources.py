@@ -83,16 +83,18 @@ def update_recipe(root, item, today):
     pkgbuild = directory / 'PKGBUILD'
     before = local_sources(directory)
     previous = full_version(pkgbuild.read_text())
-    if key in SINGLE_ARCHIVE_RECIPES + GIT_RECIPES:
+    if key in SINGLE_ARCHIVE_RECIPES + GIT_RECIPES + ('aurora-stub-tools',):
         recipe_files = (pkgbuild,)
     else:
         recipe_files = sorted(p for p in directory.iterdir() if p.is_file())
     for path in recipe_files:
         text = path.read_text()
         # Comments may cite earlier commits; only assignments and data move.
-        # Stage 1 stays separately pinned and never auto-tracks Stage 2 commits.
+        # Stage 1 and aurora-installer stay separately pinned.
         updated = ''.join(
-            line if (line.lstrip().startswith('#') or (key == 'aura' and line.startswith('_stage1_commit=')))
+            line if (line.lstrip().startswith('#')
+                     or (key == 'aura' and line.startswith('_stage1_commit='))
+                     or (key == 'aurora-stub-tools' and line.startswith('_installer_commit=')))
             else tl.replace_commit(line, item['old'], item['new'])
             for line in text.splitlines(keepends=True)
         )
@@ -116,12 +118,13 @@ def update_recipe(root, item, today):
         text, _, _ = tl.bump_assignment(
             text, 'pkgver', lambda _: f'{upstream}.{stamp}.{item["new"][:11]}')
     elif key == 'kernel-aurora':
-        pin = json.loads((root / 'sources.json').read_text())[key]
+        # The version is the shared build's release: 7.3.0-aurora2 -> 7.3.0.aurora2.
+        payload = item['payload']
+        version, build = payload['payload_release'].split('-aurora')
         old_sha = re.search(r'^_sha256=(.*)$', text, re.M)[1]
-        text = text.replace(old_sha, pin['sha256'])
-        text, old_ver, new_ver = tl.bump_assignment(text, '_auroraver', lambda _: tl.pacman_version(item['version']))
-        if old_ver != new_ver:
-            notes.append(f'kernel version {old_ver} -> {new_ver}: review the configuration fragments')
+        text = text.replace(old_sha, payload['payload_sha256'])
+        text, _, _ = tl.bump_assignment(text, '_auroraver', lambda _: tl.pacman_version(version))
+        text, _, _ = tl.bump_assignment(text, '_aurorarel', lambda _: build)
     elif key in ('fex-emu', 'aurora-steam-native'):
         # <base>.r<upstream commit time>.<commit>: 2610.r202611030240.3f4ee4277f1.
         pin = json.loads((root / 'sources.json').read_text())[key]
@@ -130,6 +133,11 @@ def update_recipe(root, item, today):
         stamp = ''.join(ch for ch in item['new_date'] if ch.isdigit())[:12]
         text, _, _ = tl.bump_assignment(
             text, 'pkgver', lambda value: f'{value.split(".r")[0]}.r{stamp}.{item["new"][:11]}')
+    elif key == 'aurora-stub-tools':
+        digest = tl.load_pins(root)[key]['sha256']
+        text, matches = re.subn(r'^_sha256=[0-9a-f]{64}$', f'_sha256={digest}', text, flags=re.M)
+        if matches != 1:
+            raise ValueError(f'{key}: expected one _sha256 assignment in PKGBUILD')
     elif key in SINGLE_ARCHIVE_RECIPES:
         digest = tl.load_pins(root)[key]['sha256']
         text, matches = re.subn(r"^sha256sums=\('[0-9a-f]{64}'(?=\s|\))",

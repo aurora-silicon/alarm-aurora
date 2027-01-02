@@ -42,7 +42,13 @@ concurrency:
 
 jobs:
   checks:
-    runs-on: ubuntu-24.04
+    # Trusted main pushes and dispatches use the idle aurora-buildbox x64 runners
+    # (runner group pinned to this file on main); PRs, forks and bots stay hosted.
+    runs-on: >-
+      ${{ vars.AURORA_SELF_HOSTED == 'on' && github.repository == 'aurora-silicon/alarm-aurora' &&
+          github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') &&
+          (!endsWith(github.triggering_actor, '[bot]') || github.triggering_actor == 'github-actions[bot]' || startsWith(github.triggering_actor, 'aurora-silicon-')) &&
+          fromJSON('["self-hosted","linux","x64","aurora-buildbox"]') || 'ubuntu-24.04' }}
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5

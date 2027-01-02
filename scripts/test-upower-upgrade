@@ -1,5 +1,5 @@
 #!/bin/bash
-# Disposable CI chroot only. Replace stock upower 1.91.5 with upower-aurora,
+# Disposable CI chroot only. Replace stock upower with upower-aurora,
 # then go back to stock; the edited configuration stays active and saved state
 # survives both, as dnf keeps them on Fedora.
 set -euo pipefail
@@ -11,7 +11,7 @@ conf=/etc/UPower/UPower.conf
 mkdir -p "$proof"
 pacman -S --noconfirm --needed upower
 pacman -Q upower | tee "$proof/stock.txt"
-[[ $(pacman -Q upower | cut -d' ' -f2) == 1.91.5-* ]]
+[[ $(pacman -Q upower | cut -d' ' -f2) == 1.91.[56]-* ]]
 candidate=("$packages"/upower-aurora-[0-9]*.pkg.tar.*)
 keeper=("$packages"/aurora-keep-config-[0-9]*.pkg.tar.*)
 [[ ${#candidate[@]} == 1 && -f ${candidate[0]} && ${#keeper[@]} == 1 && -f ${keeper[0]} ]]

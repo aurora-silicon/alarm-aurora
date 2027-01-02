@@ -72,6 +72,10 @@ To return to the default \fBspeakerguardd v2\fR stack at any time:
 sudo aurora-speaker-stack select sgv2
 .fi
 .RE
+With either selection, \fB\-\-no\-switch\fR stages the configuration and unit
+files for the next boot. The command does not stop the current daemon,
+reload systemd, or switch the kernel interlock. Reboot before restarting
+audio services so the new configuration takes effect together.
 .SH COMMANDS
 .TP
 .B status [\-\-json]

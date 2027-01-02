@@ -24,12 +24,26 @@ python3 scripts/check-fex-guest-payload.py \
   --layer-root /usr/share/guestos/aurora-fex-mesa-layer
 ```
 
+To check only the mounted Arch guest's `ldconfig`, run this as the Steam user.
+The base image supplies this tool. If it is missing, Steam can select the
+host's Arm tool and build a cache that mislabels x86-64 libraries. FEX can
+then stop at startup with `libstdc++.so.6: wrong ELF class: ELFCLASS32`.
+
+```sh
+python3 scripts/check-fex-guest-payload.py \
+  --guest-root /usr/share/guestos/aurora-fex-mesa
+```
+
+This mode checks execute access and the x86-64 ELF header and entry point of
+`usr/bin/ldconfig`. Success prints `FEX guest ldconfig: OK (...)`. Run Steam
+separately to test cache generation.
+
 The checker requires Python 3 and GNU readelf (binutils) on AArch64 or x86_64.
 It reads JSON, ELF headers and dynamic symbols without installing the package,
 executing guest code, mounting anything or changing the input. Keep the input tree
-quiescent during the check. Success prints `FEX guest payload: OK (...)` and exits
-zero. Failure prints paths and expected layouts/architectures to stderr and exits
-one (invalid CLI arguments exit two).
+quiescent during the check. A successful package or layer check prints
+`FEX guest payload: OK (...)` and exits zero. Failure prints paths and expected
+layouts/architectures to stderr and exits one (invalid CLI arguments exit two).
 
 The contract is the Arch guest layout proposed in
 [#344](https://github.com/aurora-silicon/alarm-aurora/pull/344), addressing the
@@ -43,11 +57,11 @@ packaging report in [#335](https://github.com/aurora-silicon/alarm-aurora/issues
   from a Mesa before the rename) selects `/usr/lib/libvulkan_aurora.so` (x86_64) or
   `/usr/lib32/libvulkan_aurora.so` (i686), or the matching `libvulkan_asahi.so`,
   with its target present in this payload.
-- Both architectures have `libdisplay-info.so.3`, versioned `libgallium-*.so`,
+- Both architectures have `libdisplay-info.so.4`, versioned `libgallium-*.so`,
   EGL, GLX, GBM, its DRI backend, and the Asahi, Zink and software DRI libraries.
   Required files have little-endian ELF shared-object headers of the correct
   class and machine (`EM_X86_64` or `EM_386`).
-- Each bundled display-info library must declare SONAME `libdisplay-info.so.3`
+- Each bundled display-info library must declare SONAME `libdisplay-info.so.4`
   and export the strong `di_*` imports required by libraries of its architecture.
   The check compares symbol names and rejects a dependency on another SONAME.
   It does not verify symbol versions or execute the guest loader.

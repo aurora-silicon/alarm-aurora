@@ -1,8 +1,14 @@
 """Authenticate native ALARM packages before signing and verify their recorded GCP producer."""
+import atexit
 import json
+import os
 import re
+import shutil
 import subprocess
 import sys
+import tempfile
+import threading
+from pathlib import Path
 
 sys.dont_write_bytecode = True
 
@@ -13,8 +19,61 @@ WORKFLOW_ID = 388352247
 GCP_LABEL = 'aurora-gcp-arm64'
 GCP_PACKAGES = frozenset({'aura', 'linux-aurora', 'mesa-aurora'})
 NAMESPACE_ARM64_LABEL = 'namespace-profile-linux-arm64-8x16'
+# Mesa uses the 32-vCPU size when Ubicloud is switched off. The kernel did until
+# aurora-silicon/linux built it once for every distribution. Both sizes stay valid
+# for the packages in older snapshots.
+NAMESPACE_KERNEL_LABEL = 'nscloud-ubuntu-24.04-arm64-32x64'
+NAMESPACE_LARGE_PACKAGES = frozenset({'linux-aurora', 'mesa-aurora'})
 NAMESPACE_AMD64_LABEL = 'namespace-profile-linux-amd64-build'
 NAMESPACE_AMD64_PACKAGES = frozenset({'mesa-aurora-fex-guest', 'aurora-flatpak-gl-x86_64'})
+# Ubicloud registers one just-in-time runner per job in the repository's
+# Default group, named after its runner id and labelled with the requested size.
+UBICLOUD_ARM64_LABELS = frozenset({'ubicloud-standard-16-arm', 'ubicloud-standard-30-arm'})
+UBICLOUD_RUNNER = re.compile(r'gr[0-9a-z]{24}')
+
+_THREAD_CACHE = threading.local()
+_CACHE_LOCK = threading.Lock()
+_TEMP_CACHES = []
+
+
+def _cleanup_temp_caches():
+    with _CACHE_LOCK:
+        caches = list(_TEMP_CACHES)
+        _TEMP_CACHES.clear()
+    for temp_dir in caches:
+        temp_dir.cleanup()
+
+
+atexit.register(_cleanup_temp_caches)
+
+
+def _gh_verify_env():
+    """Return an isolated per-thread XDG_CACHE_HOME env for worker threads.
+
+    gh attestation verify initializes and updates sigstore-go's TUF cache under
+    $XDG_CACHE_HOME/gh/.sigstore/root without inter-process locking; concurrent
+    verifications sharing one cache race and fail to initialize the public-good
+    Sigstore verifier. Main-thread calls use the inherited environment so the
+    first serial verification warms the cache once and worker threads clone it.
+    """
+    if threading.current_thread() is threading.main_thread():
+        return None
+    cache_dir = getattr(_THREAD_CACHE, 'dir', None)
+    if cache_dir is None or not Path(cache_dir).is_dir():
+        temp_dir = tempfile.TemporaryDirectory(prefix='aurora-gh-cache-')
+        with _CACHE_LOCK:
+            _TEMP_CACHES.append(temp_dir)
+        cache_dir = temp_dir.name
+        seed_base = Path(os.environ.get('XDG_CACHE_HOME') or (Path.home() / '.cache'))
+        seed_sigstore = seed_base / 'gh' / '.sigstore'
+        if seed_sigstore.is_dir():
+            target = Path(cache_dir) / 'gh' / '.sigstore'
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copytree(seed_sigstore, target, dirs_exist_ok=True)
+        _THREAD_CACHE.dir = cache_dir
+    env = os.environ.copy()
+    env['XDG_CACHE_HOME'] = cache_dir
+    return env
 
 
 def _package_name(name):
@@ -59,8 +118,9 @@ def gcp_build_invocations(metadata, repository, package, *, jobs=None, api=None,
         pages = fetch(f'repos/{repository}/actions/runs/{run}/{route}', paginate=True)
         jobs = (job for page in pages for job in page['jobs'])
     job_name = f'build ({pkg})'
-    expected_ns_label = (NAMESPACE_AMD64_LABEL if pkg in NAMESPACE_AMD64_PACKAGES
-                         else NAMESPACE_ARM64_LABEL)
+    ns_labels = [NAMESPACE_AMD64_LABEL if pkg in NAMESPACE_AMD64_PACKAGES else NAMESPACE_ARM64_LABEL]
+    if pkg in NAMESPACE_LARGE_PACKAGES:
+        ns_labels.append(NAMESPACE_KERNEL_LABEL)
     return {
         f'https://github.com/{repository}/actions/runs/{run}/attempts/{job["run_attempt"]}': job['id']
         for job in jobs
@@ -73,8 +133,12 @@ def gcp_build_invocations(metadata, repository, package, *, jobs=None, api=None,
               and GCP_LABEL in (job.get('labels') or ()))
              or (not staging
                  and job.get('runner_group_name') == 'Default' and job.get('runner_group_id') == 1
-                 and job.get('labels') == [expected_ns_label]
-                 and (job.get('runner_name') or '').startswith('nsc-runner-')))
+                 and len(job.get('labels') or ()) == 1 and job['labels'][0] in ns_labels
+                 and (job.get('runner_name') or '').startswith('nsc-runner-'))
+             or (not staging and pkg not in NAMESPACE_AMD64_PACKAGES
+                 and job.get('runner_group_name') == 'Default' and job.get('runner_group_id') == 1
+                 and len(job.get('labels') or ()) == 1 and job['labels'][0] in UBICLOUD_ARM64_LABELS
+                 and UBICLOUD_RUNNER.fullmatch(job.get('runner_name') or '') is not None))
         and type(job.get('run_attempt')) is int and job['run_attempt'] > 0
         and type(job.get('id')) is int and job['id'] > 0
     }
@@ -88,11 +152,15 @@ def verify_package(path, repository, commit, gcp_invocations=None, *, source_ref
     command = ['gh', 'attestation', 'verify', str(path), '--repo', repository,
                '--signer-workflow', f'{repository}/{WORKFLOW}', '--source-digest', commit,
                '--limit', '1000']
+    kwargs = {}
+    env = _gh_verify_env()
+    if env is not None:
+        kwargs['env'] = env
     if not gcp_invocations:
-        subprocess.run([*command, '--deny-self-hosted-runners'], check=True, stdout=subprocess.DEVNULL)
+        subprocess.run([*command, '--deny-self-hosted-runners'], check=True, stdout=subprocess.DEVNULL, **kwargs)
         return None
     verified = subprocess.check_output([*command, '--source-ref', source_ref,
-                                        '--signer-digest', commit, '--format', 'json'], text=True)
+                                        '--signer-digest', commit, '--format', 'json'], text=True, **kwargs)
     hosted = False
     for entry in json.loads(verified):
         certificate = entry['verificationResult']['signature']['certificate']
