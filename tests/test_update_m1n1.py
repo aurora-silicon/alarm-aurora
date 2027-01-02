@@ -80,6 +80,9 @@ class UpdateM1n1(unittest.TestCase):
                                f'apple,{name.split("-", 1)[0]}', f'fixture,{name}']) for name in NAMES}
 
     def setUp(self):
+        self.make_fixture()
+
+    def make_fixture(self):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         self.root = root = Path(temp.name)
@@ -158,6 +161,80 @@ class UpdateM1n1(unittest.TestCase):
         self.assertFalse(self.ctxr.exists())
         self.assertNotIn('WARNING', result.stderr)
         self.assertIn('m1n1/boot.bin', result.stdout)
+
+    def test_recovery_after_each_kernel_update_step(self):
+        steps = ['"$1" --mark', 'echo partial > boot/initramfs',
+                 'echo complete > boot/initramfs', 'echo new > boot/menu',
+                 'update-aura', '"$1" --clear']
+        for i, step in enumerate(steps):
+            with self.subTest(after=step):
+                self.check_recovery(steps[:i + 1], cleared=i == len(steps) - 1)
+
+    def check_recovery(self, steps, *, cleared):
+        self.make_fixture()
+        # Run the real due helper and Arch planner. Substitute only the
+        # updater's mount/lock wrapper so all writes stay in this test root.
+        due = SCRIPT.with_name('aurora-stage2-due')
+        mark = self.root / 'var/lib/update-aura/stage2-due'
+        release = self.root / 'proc/sys/kernel/osrelease'
+        release.parent.mkdir(parents=True)
+        chosen = self.root / 'proc/device-tree/chosen'
+        chosen.mkdir(parents=True)
+        (chosen / 'aura,stage1-version').write_bytes(b'1.0.0b8\0')
+        self.on('j274', 't8103')
+        updater = self.root / 'update-aura'
+        updater.write_text(f"""#!{sys.executable}
+import os, sys
+from pathlib import Path
+from unittest.mock import patch
+sys.path.insert(0, {str(HELPER.parent)!r})
+from bootchain_arch import ArchUpdate, Refused
+with patch.object(ArchUpdate, 'check_esp'), patch.object(ArchUpdate, 'flush_esp'):
+    try:
+        ArchUpdate(Path.cwd(), os.environ).apply()
+    except Refused as error:
+        sys.exit(str(error))
+""")
+        updater.chmod(0o755)
+        env = dict(os.environ, PATH=f'{self.root}:{os.environ["PATH"]}',
+                   AURORA_STAGE2_DUE=str(mark), AURORA_DEVICE_TREE_COMPATIBLE='/compatible',
+                   TARGET='/esp/m1n1/boot.bin', ESP_ROOT='/esp', ESP_DEVICE='/dev/test',
+                   ESP_FSTYPE='vfat', M1N1='/m1n1.bin', U_BOOT='/u-boot-nodtb.bin')
+        menu = self.root / 'boot/menu'
+        menu.write_text('old')
+        cut = subprocess.run(['sh', '-ec', '\n'.join(steps + ['kill -KILL $$']),
+                              'sh', due], cwd=self.root, env=env)
+        self.assertEqual(cut.returncode, -9)
+        self.assertEqual(mark.exists(), not cleared)
+        old = menu.read_text().strip() == 'old'
+        release.write_text('old' if old else '7.3.0-1-24-ARCH')
+        if mark.exists():
+            result = subprocess.run([due], cwd=self.root, env=env, capture_output=True, text=True)
+            if old:
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn('pacman -S', result.stderr)
+                self.assertTrue(mark.exists())
+                self.assertFalse((self.esp / 'aura-try').exists())
+                self.assertFalse((self.esp / 'm1n1/boot.bin.next').exists())
+                self.assertFalse((self.root / 'var/lib/aurora-stage2/attempts').exists())
+                release.write_text('7.3.0-1-24-ARCH')
+                result = subprocess.run([due], cwd=self.root, env=env, capture_output=True, text=True)
+            self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertFalse(mark.exists())
+        self.assertTrue((self.esp / 'aura-try').read_text().startswith('armed\n'))
+        self.assertEqual(self.boot.read_bytes(), FROZEN)
+
+    def test_recovery_rechecks_ctxr_release_at_apply(self):
+        self.on('j713', 't8132')
+        self.monitor_free()
+        self.ctxr.write_bytes(FROZEN)
+        release = self.root / 'proc/sys/kernel/osrelease'
+        release.parent.mkdir(parents=True)
+        release.write_text('old')
+        result = self.run_update(AURORA_STAGE2_RECOVERY='1', DTBS=None)
+        self.assertIn('running kernel old differs from selected kernel 7.3.0-1-24-ARCH', result.stderr)
+        self.assertEqual(self.ctxr.read_bytes(), FROZEN)
+        self.assertFalse((self.esp / 'aura-try').exists())
 
     def test_macho_without_the_marker_keeps_updating_boot_bin(self):
         for chip in MACHO_CHIPS:
@@ -491,7 +568,7 @@ class Recipes(unittest.TestCase):
         self.assertIn('vercmp "$2" 20261023-4', install)
         self.assertRegex(PKGBUILD.read_text(), r'(?m)^pkgname=update-aura$')
         self.assertRegex(PKGBUILD.read_text(), r'(?m)^pkgver=20261023$')
-        self.assertRegex(PKGBUILD.read_text(), r'(?m)^pkgrel=33$')
+        self.assertRegex(PKGBUILD.read_text(), r'(?m)^pkgrel=35$')
         self.assertIn("depends+=('aurora-stub-tools>=0.1.0-1')", PKGBUILD.read_text())
         self.assertIn("aurora-upgrade-offer.sh", PKGBUILD.read_text())
         self.assertRegex(PKGBUILD.read_text(), r"(?m)^conflicts=\('asahi-scripts' 'aurora-sep<1-33'\)$")
@@ -511,8 +588,9 @@ class Recipes(unittest.TestCase):
         for line in ('Operation = Install', 'Operation = Upgrade', 'Operation = Remove',
                      'Target = usr/lib/modules/*/dtbs/*', 'Target = usr/lib/modules/*/dtb-abi',
                      'Target = usr/lib/aurora-boot/*', 'Target = usr/lib/asahi-boot/*',
-                     'When = PostTransaction', 'Exec = /usr/bin/update-aura'):
+                     'When = PostTransaction'):
             self.assertIn(line + '\n', hook)
+        self.assertIn("\nExec = /usr/bin/sh -c '/usr/bin/update-aura; ", hook)
 
     def test_aura_needs_the_capability_only_this_package_provides(self):
         self.assertRegex(

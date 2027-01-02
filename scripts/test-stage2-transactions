@@ -33,6 +33,8 @@ pac() {
   local rc=0
   pacman --config "$proof/pacman.conf" --noconfirm "$@" || rc=$?
   echo "pacman exit status $rc"
+  # Written or refused: a transaction that ran to its end leaves nothing due.
+  [[ ! -e /var/lib/update-aura/stage2-due ]]
 }
 
 # Kernel fixtures install their trees and DT ABI marker with linux-aurora's own
@@ -94,6 +96,7 @@ kernel_fixture b 7.3.0-2-ARCH 1 2
 kernel_fixture c 7.3.0-3-ARCH 2 3
 inputs_fixture 1
 inputs_fixture 2
+inputs_fixture 3
 mkdir -p "$fixtures/stub-tools"
 cat > "$fixtures/stub-tools/PKGBUILD" <<'EOF'
 pkgname=aurora-stub-tools
@@ -135,9 +138,9 @@ cmp /usr/share/libalpm/hooks/95-update-aura-install.hook /src/packages/update-au
 [[ ! -e /usr/lib/systemd/system/first-boot.service ]]
 [[ -f /usr/lib/udev/hwdb.d/65-autosuspend-override-aurora-sdhci.hwdb ]]
 [[ ! -e /usr/lib/udev/hwdb.d/65-autosuspend-override-asahi-sdhci.hwdb ]]
-systemctl --root=/ is-enabled aurora-stage2-commit.service aurora-stage2-guard.timer | tee "$proof/units-enabled.txt"
+systemctl --root=/ is-enabled aurora-stage2-commit.service aurora-stage2-guard.timer aurora-stage2-due.service | tee "$proof/units-enabled.txt"
 [[ $(sort -u "$proof/units-enabled.txt") == enabled ]]
-systemd-analyze verify /usr/lib/systemd/system/aurora-stage2-commit.service \
+systemd-analyze verify /usr/lib/systemd/system/aurora-stage2-commit.service /usr/lib/systemd/system/aurora-stage2-due.service \
   /usr/lib/systemd/system/aurora-stage2-guard.service /usr/lib/systemd/system/aurora-stage2-guard.timer \
   > "$proof/units-verify.log" 2>&1
 log 'updater installed; units enabled by preset and verified'
@@ -191,6 +194,30 @@ pacman -Q stage2-inputs-fixture | grep -Fx 'stage2-inputs-fixture 1-2'
 starts "$stage2" aura-2
 contains "$stage2" "$fixtures/c/t8112-j413.dtb"
 log 'aura input upgrade: Stage 2 rebuilt through the hook'
+
+# The power goes while the hook runs update-aura: pacman and the updater die,
+# and the next boot runs what aurora-stage2-due.service runs.
+due=/var/lib/update-aura/stage2-due
+cp "$stage2" "$proof/stage2-before-cut.bin"
+mv /usr/bin/update-aura /usr/bin/update-aura.real
+cat > /usr/bin/update-aura <<'CUT'
+#!/bin/bash
+pkill -KILL -x pacman
+kill -KILL "$PPID" $$
+CUT
+chmod 755 /usr/bin/update-aura
+rc=0
+pacman --config "$proof/pacman.conf" --noconfirm -U "$(fixture inputs-3)" > "$proof/cut.log" 2>&1 || rc=$?
+[[ $rc == 137 ]]
+mv /usr/bin/update-aura.real /usr/bin/update-aura
+rm -f /var/lib/pacman/db.lck
+pacman -Q stage2-inputs-fixture | grep -Fx 'stage2-inputs-fixture 1-3'
+[[ -e $due ]]
+cmp "$proof/stage2-before-cut.bin" "$stage2"
+/usr/libexec/aurora/aurora-stage2-due > "$proof/after-cut.log" 2>&1
+[[ ! -e $due ]]
+starts "$stage2" aura-3
+log 'power loss during update-aura: the old Stage 2 stays, and the boot-time unit writes the new one'
 
 # The installed helper against synthetic trial, fallback and guard boots.
 export BOOTCHAIN_MODULE=/usr/libexec/aurora/bootchain.py BOOTCHAIN_ARCH_MODULE=/usr/libexec/aurora/bootchain_arch.py

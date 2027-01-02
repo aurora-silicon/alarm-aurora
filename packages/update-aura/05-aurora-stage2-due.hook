@@ -1,0 +1,17 @@
+# First after the packages are unpacked, before any hook gives the new kernel
+# to the boot loader: Stage 2 is due until 95-update-aura-install.hook is
+# through. After a power loss in between, aurora-stage2-due.service finishes it.
+[Trigger]
+Type = Path
+Operation = Install
+Operation = Upgrade
+Operation = Remove
+Target = usr/lib/modules/*/dtbs/*
+Target = usr/lib/modules/*/dtb-abi
+Target = usr/lib/aurora-boot/*
+Target = usr/lib/asahi-boot/*
+
+[Action]
+Description = Noting that Stage 2 (aura) is due...
+When = PostTransaction
+Exec = /usr/libexec/aurora/aurora-stage2-due --mark

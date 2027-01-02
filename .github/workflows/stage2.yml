@@ -69,6 +69,7 @@ jobs:
           sudo apt-get update -o APT::Update::Error-Mode=any
           sudo apt-get install -y device-tree-compiler shellcheck
           shellcheck packages/update-aura/update-aura packages/update-aura/aurora-stage2-commit \
+            packages/update-aura/aurora-stage2-due \
             scripts/test-stage2-transactions
           shellcheck -s sh packages/update-aura/update-aura.install
           python3 -m unittest -v tests.test_bootchain tests.test_update_m1n1 2>&1 | tee unittest.log
