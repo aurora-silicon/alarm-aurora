@@ -6,7 +6,7 @@ bootchain.py is fedora-aurora's packages/update-aura/bootchain.py, unchanged.
 It owns the DT ABI generation guard, the aura-try trial, the boot-time commit,
 the guard, and the checks that Stage 2 goes only to the file this boot's Stage 1
 loads and is never an older aura than the running one (fedora-aurora#452).
-This file only says where Arch keeps things:
+This file handles interrupted replacements and the Arch layout:
 
 - a kernel package installs /usr/lib/modules/<release>/{vmlinuz,dtbs/,dtb-abi}
   and mkinitcpio copies its image to /boot/vmlinuz-<pkgbase>;
@@ -14,6 +14,7 @@ This file only says where Arch keeps things:
   link or /boot/dtb-<release> copy to keep;
 - pacman removes packages, so the refusal names `pacman -R`.
 """
+import hashlib
 import importlib.util
 import os
 from pathlib import Path
@@ -159,6 +160,94 @@ class ArchUpdate(bootchain.Update):
             message = (message[:match.start()] + f'`sudo pacman -R $(pacman -Qqo {paths})`' +
                        message[match.end():]).replace('Stage 2 and /boot/dtb are kept', 'Stage 2 is kept')
             raise Refused(message) from None
+
+    @property
+    def replacement(self):
+        return self.attempts().parent / 'replacement'
+
+    def withdraw_trial(self, paths, details, reason):
+        # The shared updater has validated the waiting trial and is about to
+        # remove its marker. Record the intended successor on the root disk
+        # first. Withdrawing a stale trial without a successor needs no retry.
+        if self._successor and self._successor != details['sha256']:
+            bootchain.replace_file(self.replacement, f'{paths[-1]}\n{self._successor}\n'.encode())
+        super().withdraw_trial(paths, details, reason)
+
+    _successor = None
+
+    def stage_trial(self, selected, payload):
+        digest = hashlib.sha256(payload).hexdigest()
+        _, prior = self.attempt(digest)
+        self._successor = digest
+        try:
+            super().stage_trial(selected, payload)
+        finally:
+            self._successor = None
+        if self.held:
+            return
+        if prior is None or prior.get('result') == 'committed':
+            # A spent marker inherited from the old package may already
+            # have hit its guard. Opt only newly armed trials into retry.
+            bootchain.replace_file(self.attempts().parent / 'retry-eligible', digest.encode())
+        self.clear_replacement()
+
+    def rearm_interrupted_trial(self, digest):
+        eligible = self.attempts().parent / 'retry-eligible'
+        return (eligible.is_file() and eligible.read_bytes() == digest.encode()
+                and super().rearm_interrupted_trial(digest))
+
+    def clear_replacement(self):
+        if self.replacement.exists():
+            self.replacement.unlink()
+            bootchain.sync_dir(self.replacement.parent)
+
+    def replacement_ready(self, paths):
+        target, candidate, receipt, _, relative = paths
+        details = self.armed_trial(candidate, receipt, relative)
+        return (details and details.get('result') is None
+                and self.replacement.read_text() == f"{relative}\n{details['sha256']}\n"
+                and self.file_hash(target) == details.get('previous_sha256'))
+
+    def commit(self):
+        super().commit()
+        if not self.replacement.exists():
+            return
+        paths = self.trial_paths()
+        target, _, _, marker, relative = paths
+        if self.replacement.read_text() == f'{relative}\n{self.file_hash(target)}\n':
+            self.clear_replacement()
+            return
+        ready = self.replacement_ready(paths)
+        if ready and self.marker(marker) in (('armed', relative), ('spent', relative)):
+            self.clear_replacement()
+            return
+        command = self.retry_command if ready and not marker.exists() else 'sudo update-aura'
+        self.notice('A boot loader update was interrupted while replacing a waiting update.\n'
+                    f'Run {command} to finish staging it before restarting.\n')
+
+    _unarmed_retry = None
+
+    def marker(self, path):
+        current = super().marker(path)
+        if current is None and self._unarmed_retry:
+            # Only the explicit retry below may use a fully recorded but
+            # never armed replacement as a spent attempt. Never write a
+            # synthetic spent marker to the ESP or grant an automatic retry.
+            return 'spent', self._unarmed_retry
+        return current
+
+    def retry_trial(self):
+        if self.replacement.exists():
+            paths = self.trial_paths()
+            if not paths[3].exists() and self.replacement_ready(paths):
+                self._unarmed_retry = paths[-1]
+        try:
+            # Keep all shared ownership, receipt, kernel and CTXR checks.
+            super().retry_trial()
+            if self._unarmed_retry:
+                self.clear_replacement()
+        finally:
+            self._unarmed_retry = None
 
     def apply(self):
         selected, _source, _own, payload = self.plan()
