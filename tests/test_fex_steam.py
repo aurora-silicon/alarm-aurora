@@ -139,9 +139,16 @@ class FexSteamTests(unittest.TestCase):
         # The Asahi ALARM `steam` is 20241231-4; the epoch keeps ours newer.
         self.assertEqual(field('aurora-steam-native', None, 'epoch'), ['1'])
         depends = field('aurora-steam-native', 'package_aurora-steam-native', 'depends')
-        self.assertIn('mesa-aurora-fex-guest', depends)
-        for name in ('aurora-userpages', 'fex-emu', 'gtk2', 'python'):
+        for name in (
+            'aurora-userpages', 'aurora-proton', 'fex-emu', 'fex-emu-steam',
+            'gtk2', 'mesa-aurora-fex-guest', 'python', 'vulkan-aurora',
+        ):
             self.assertIn(name, depends)
+        steam_fn = text.split('\npackage_steam() {', 1)[1].split('\n}', 1)[0]
+        self.assertIn('org.aurorasilicon.steam.metainfo.xml', steam_fn)
+        metainfo = (d / 'org.aurorasilicon.steam.metainfo.xml').read_text()
+        self.assertIn('<id>org.aurorasilicon.steam</id>', metainfo)
+        self.assertIn('<launchable type="desktop-id">steam.desktop</launchable>', metainfo)
         self.assertIn("'s,@USERPAGES@,/usr/bin/userpages,'", text)
         for source, digest in sources('aurora-steam-native'):
             if '://' not in source:
