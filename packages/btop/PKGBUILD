@@ -7,7 +7,7 @@ _patches="https://raw.githubusercontent.com/omacom/omarchy-pkgs/${_omarchy}/pkgb
 
 pkgname=btop
 pkgver=1.4.8
-pkgrel=1.9
+pkgrel=1.10
 pkgdesc='A monitor of system resources, bpytop ported to C++'
 arch=('aarch64')
 url="https://github.com/aristocratos/${pkgname}"
@@ -40,6 +40,8 @@ source=(
     '0007-linux-dram-bandwidth-meter.patch'
     '0008-linux-dram-bandwidth-rated.patch'
     '0009-linux-dram-perf-pmu.patch'
+    '0010-linux-pmp-gpu-busy.patch'
+    '0011-linux-apple-dashboard.patch'
 )
 sha256sums=(
     '67e07c21b770a6d884c5e50ba1d2cfc90732ea57459367d8732ec7ecbeb3be5f'
@@ -52,6 +54,8 @@ sha256sums=(
     '4071a6908e0236e346f4555cdc04c63c2afecf6340d90837d13996949737b920'
     'd5ed39f63cb15f3b6a4d85df85249c7523293fd15827d27c69ca0b94b71cf6db'
     '42adccc91349f5ecfa9ad70cbb009f97e4b9595a5e36b817b34f5f4163d102e6'
+    '2b6539690aa1a15215ce664cfc1cd06b20c735b5bbb005895c45c43d015a15af'
+    'be8a1e0503d42981a33640896664604b5e3ae33131a74fac17cb7cf27188a900'
 )
 
 prepare() {

@@ -1,0 +1,138 @@
+diff --git a/src/linux/agx_stats.hpp b/src/linux/agx_stats.hpp
+index 58e9edf..d9bf2d5 100644
+--- a/src/linux/agx_stats.hpp
++++ b/src/linux/agx_stats.hpp
+@@ -189,6 +189,43 @@ namespace Gpu::Agx {
+ 		return sample;
+ 	}
+ 
++	// PMP tracks the union of GPU busy intervals across the system. Never
++	// attribute that counter to one of several devices or mix it with AGX time.
++	inline auto pmp_sample(std::string_view text) -> StatsSample {
++		std::optional<std::uint64_t> busy, percent;
++		bool enabled = false, healthy = false, running = false, awake = false;
++		while (not text.empty()) {
++			const auto token = text.substr(0, text.find_first_of(" \t\r\n"));
++			text = trim_ws(text.substr(token.size()));
++			if (token == "enabled=1") enabled = true;
++			else if (token == "faulted=0") healthy = true;
++			else if (token == "stopped=0") running = true;
++			else if (token == "suspended=0") awake = true;
++			else if (token.starts_with("gpu_busy_ms=")) busy = parse_u64(token.substr(12));
++			else if (token.starts_with("gpu_pct=")) percent = parse_u64(token.substr(8));
++		}
++		if (not enabled or not healthy or not running or not awake or not busy
++			or *busy > std::numeric_limits<std::uint64_t>::max() / 1'000'000)
++			return StatsSample::unsupported();
++		StatsSample out{};
++		out.busy_ns = *busy * 1'000'000;
++		if (percent and *percent <= 100) out.util_device_percent = percent;
++		return out;
++	}
++
++	inline auto find_pmp_status(const std::filesystem::path& root = "/sys/bus/platform/drivers/apple-pmp-report")
++		-> std::filesystem::path {
++		std::error_code ec;
++		std::filesystem::path found;
++		for (std::filesystem::directory_iterator it(root, ec), end; not ec and it != end; it.increment(ec)) {
++			const auto path = it->path() / "cpu_memory_floor/status";
++			if (not std::filesystem::is_regular_file(path, ec)) continue;
++			if (not found.empty()) return {};
++			found = path;
++		}
++		return found;
++	}
++
+ 	//? Tracks monotonic busy_ns deltas for interval-accurate utilization, with fallback to util_device_percent.
+ 	struct BusyTracker {
+ 		static constexpr std::int64_t max_delta_ns = 300'000'000'000LL; //? 5 min guard against pause/jump
+@@ -438,6 +475,8 @@ namespace Gpu::Agx {
+ 	struct DeviceState {
+ 		std::filesystem::path device_dir;
+ 		BusyTracker busy_tracker;
++		BusyTracker pmp_tracker;
++		std::filesystem::path pmp_status;
+ 		HwmonTempSensors temp_sensors;
+ 		bool has_util = false;
+ 		bool has_mem_used = false;
+@@ -466,6 +505,8 @@ namespace Gpu::Agx {
+ 		void collect_into(Gpu::gpu_info& gpu, long long& pwr_total_max, bool is_init,
+ 			std::optional<std::int64_t> sample_time = std::nullopt) {
+ 			const auto stats = read_stats();
++			const bool use_pmp = not pmp_status.empty() and not stats.has_utilization();
++			const auto fallback = use_pmp ? pmp_sample(slurp_file(pmp_status).value_or("")) : StatsSample::unsupported();
+ 			const auto mono_ns = sample_time.value_or(std::chrono::duration_cast<std::chrono::nanoseconds>(
+ 				std::chrono::steady_clock::now().time_since_epoch()).count());
+ 
+@@ -475,7 +516,7 @@ namespace Gpu::Agx {
+ 			std::optional<long long> sampled_temp;
+ 
+ 			if (is_init) {
+-				has_util = stats.has_utilization();
++				has_util = stats.has_utilization() or fallback.has_utilization();
+ 				has_mem_used = mem.present;
+ 				has_mem_total = mem.present and mem.limit > 0;
+ 				has_clock = stats.has_clock();
+@@ -513,7 +554,9 @@ namespace Gpu::Agx {
+ 				}
+ 			}
+ 
+-			const auto percent = busy_tracker.update(stats, mono_ns);
++			const auto native = busy_tracker.update(stats, mono_ns);
++			const auto pmp = pmp_tracker.update(fallback, mono_ns);
++			const auto percent = use_pmp ? pmp : native;
+ 			if (has_util) {
+ 				auto& totals = gpu.gpu_percent.at("gpu-totals");
+ 				if (percent) {
+diff --git a/src/linux/btop_collect.cpp b/src/linux/btop_collect.cpp
+index 1966261..9a2fc72 100644
+--- a/src/linux/btop_collect.cpp
++++ b/src/linux/btop_collect.cpp
+@@ -2442,6 +2442,7 @@ namespace Gpu {
+ 
+ 				DeviceState state{};
+ 				state.device_dir = dev;
++				if (card_devices.size() == 1 and not stats.has_utilization()) state.pmp_status = find_pmp_status();
+ 				state.temp_sensors = hwmon;
+ 				devices.push_back(std::move(state));
+ 			}
+diff --git a/tests/agx_gpu.cpp b/tests/agx_gpu.cpp
+index 0dd390d..5bc71ba 100644
+--- a/tests/agx_gpu.cpp
++++ b/tests/agx_gpu.cpp
+@@ -562,3 +562,35 @@ TEST(agx_gpu, clock_without_engine_samples_does_not_imply_idle) {
+ 	EXPECT_FALSE(gpu.is_idle());
+ }
+ #endif
++
++#if defined(GPU_SUPPORT)
++TEST(agx_gpu, pmp_busy_time_only_when_native_utilization_is_unsupported) {
++	TempDir tmp;
++	const std::string ok = "enabled=1 faulted=0 stopped=0 suspended=0\n";
++	const auto path = "pmp/cpu_memory_floor/status";
++	tmp.write(path, ok + "gpu_pct=30 gpu_busy_ms=100");
++	tmp.write("gpu/agx_stats", "utilisation_status unsupported\n");
++	Gpu::Agx::DeviceState state{};
++	state.device_dir = tmp.path / "gpu";
++	state.pmp_status = Gpu::Agx::find_pmp_status(tmp.path);
++	ASSERT_EQ(state.pmp_status, tmp.path / path);
++	Gpu::gpu_info gpu{};
++	long long power = 0;
++	state.collect_into(gpu, power, true, 0);
++	ASSERT_TRUE(gpu.gpu_utilization_valid);
++	EXPECT_EQ(gpu.gpu_percent.at("gpu-totals").back(), 30);
++	tmp.write(path, ok + "gpu_pct=10 gpu_busy_ms=600");
++	state.collect_into(gpu, power, false, 1'000'000'000);
++	EXPECT_EQ(gpu.gpu_percent.at("gpu-totals").back(), 50);
++	tmp.write(path, "enabled=0 faulted=0 stopped=0 suspended=0 gpu_busy_ms=601");
++	state.collect_into(gpu, power, false, 2'000'000'000);
++	EXPECT_FALSE(gpu.gpu_utilization_valid);
++	tmp.write(path, ok + "gpu_pct=70 gpu_busy_ms=999");
++	tmp.write("gpu/agx_stats", "utilisation_status valid\nutil_device_percent 22\n");
++	state.collect_into(gpu, power, false, 3'000'000'000);
++	EXPECT_EQ(gpu.gpu_percent.at("gpu-totals").back(), 22);
++	tmp.write("other/cpu_memory_floor/status", ok);
++	EXPECT_TRUE(Gpu::Agx::find_pmp_status(tmp.path).empty());
++	EXPECT_FALSE(Gpu::Agx::pmp_sample(ok + "gpu_busy_ms=18446744073709551615").has_utilization());
++}
++#endif
