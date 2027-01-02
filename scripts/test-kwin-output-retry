@@ -2,7 +2,7 @@
 # Host regression test for the prepared KWin tree. Needs Qt 6 Core + D-Bus and a C++23 compiler.
 set -euo pipefail
 src=$(realpath "${1:?usage: test-kwin-output-retry prepared-kwin-directory}/src")
-fixture=$(realpath "$(dirname "$0")/kwin-output-retry.cpp")
+fixture=$(realpath "$(dirname "$0")/../tests/kwin-output-retry.cpp")
 dir=$(mktemp -d)
 trap 'rm -r -- "$dir"' EXIT
 cd "$dir"
