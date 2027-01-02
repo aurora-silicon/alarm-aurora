@@ -554,6 +554,38 @@ class Recipes(unittest.TestCase):
                 self.assertEqual(git_blob(PKGBUILD.parent / name), blob)
         self.assertEqual(git_blob(ROOT / 'packages/linux-aurora/dtb-abi'), FEDORA_DTB_ABI)
 
+    def test_stage2_due_preset_reports_failure_once(self):
+        script = PKGBUILD.parent / 'update-aura.install'
+        # Exercise the install hooks without accessing the host's services.
+        harness = r"""
+            . "$1"
+            _remove_obsolete_vendor_firmware() { :; }
+            _offer_boot_upgrade() { :; }
+            vercmp() {
+                case "$1 $2" in
+                    '20261023-34 20261023-35') echo -1 ;;
+                    '20261023-35 20261023-35') echo 0 ;;
+                    *) echo 1 ;;
+                esac
+            }
+            systemctl() {
+                case "$*" in
+                    *aurora-stage2-due.service)
+                        echo 'cannot create wants link' >&2
+                        return 1 ;;
+                esac
+            }
+            "$2" 20261023-35 20261023-34 || exit 1
+            post_upgrade 20261023-36 20261023-35
+        """
+        retry = 'systemctl --preset-mode=enable-only preset aurora-stage2-due.service'
+        for hook in ('post_install', 'post_upgrade'):
+            with self.subTest(hook=hook):
+                result = subprocess.run(['sh', '-c', harness, 'sh', str(script), hook],
+                                        capture_output=True, text=True, check=True)
+                self.assertEqual(result.stderr.count('cannot create wants link'), 1)
+                self.assertEqual(result.stderr.count(retry), 1)
+
     def test_units_run_the_arch_commit_helper(self):
         units = PKGBUILD.parent
         self.assertIn('ExecStart=/usr/libexec/aurora/aurora-stage2-commit\n',
