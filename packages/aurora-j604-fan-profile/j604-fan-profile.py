@@ -31,6 +31,7 @@ CAP_RELEASE_SECONDS = 30
 CPUFREQ = Path("/sys/devices/system/cpu/cpufreq")
 CAP_STATE = Path("/run/j604-fan-profile/cpu-caps.json")
 CPU_CAPS = {"policy0": (4_464_000, 3_096_000), "policy1": (2_892_000, 2_496_000)}
+GUARD_BUSY_ERRNOS = (errno.EBUSY, errno.EAGAIN)
 
 
 def read_int(path):
@@ -73,7 +74,7 @@ def release(target):
     try:
         write_int(target, 0)
     except OSError as error:
-        if error.errno != errno.EAGAIN:
+        if error.errno not in GUARD_BUSY_ERRNOS:
             raise
         # A hot guard owns the fan and will return it directly to firmware.
 
@@ -228,7 +229,7 @@ def run():
                         try:
                             write_int(target_path, target)
                         except OSError as error:
-                            if error.errno != errno.EAGAIN:
+                            if error.errno not in GUARD_BUSY_ERRNOS:
                                 raise
                             speed = None
                         else:
