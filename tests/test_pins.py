@@ -61,7 +61,8 @@ class PinTests(unittest.TestCase):
         self.assertRegex(text, r"(?m)^pkgver=1\.0\.0alpha\.2$")
         self.assertRegex(text, r"(?m)^pkgrel=\d+$")
         self.assertEqual(pins['version'], '1.0.0-alpha.2')
-        self.assertNotRegex(text, r'(?m)^\s*(conflicts|replaces|provides)=')
+        self.assertNotRegex(text, r'(?m)^\s*(replaces|provides)=')
+        self.assertEqual(re.findall(r'(?m)^\s*conflicts=(.+)$', text), ["('aurora-speaker-upgrade<0.1-0.64')"])
         main = text.split('package_speakerguardd-v2() {', 1)[1].split('\n}', 1)[0]
         # The gate in every unit decides. No other speaker daemon exists to gate:
         # no drop-in for speakersafetyd.service or speakerguardd.service.
@@ -155,6 +156,8 @@ class PinTests(unittest.TestCase):
         self.assertEqual([l for l in (up / '90-aurora-speaker-upgrade.preset').read_text().splitlines()
                           if l and not l.startswith('#')], ['enable aurora-speaker-upgrade.service'])
         self.assertIn('install=aurora-speaker-upgrade.install', upgrade)
+        self.assertIn("conflicts=('aurora-speaker-upgrade<0.1-0.64')", main)
+        self.assertIn("conflicts=('speakerguardd-v2<1.0.0alpha.2-49')", upgrade)
         self.assertIn('/usr/lib/systemd/system-preset/90-aurora-speaker-upgrade.preset', upgrade)
         self.assertIn('systemctl --preset-mode=enable-only preset aurora-speaker-upgrade.service',
                       (up / 'aurora-speaker-upgrade.install').read_text())

@@ -236,7 +236,7 @@ class AlarmRecipeTests(unittest.TestCase):
         self.assertEqual(module.tl.merge_decision(items, None), (True, []))
 
     def test_fex_and_steam_versions_carry_the_commit_time_and_commit(self):
-        for key, base, epoch in (('fex-emu', '2610', ''), ('aurora-steam-native', '0', '1:')):
+        for key, base, epoch in (('fex-emu', '2611.1', ''), ('aurora-steam-native', '0', '1:')):
             with self.subTest(package=key):
                 item = self.item(key)
                 module.update_recipe(self.root, item, TODAY)
@@ -336,6 +336,26 @@ class AlarmRecipeTests(unittest.TestCase):
                 self.assertEqual(self.field(recipe, '_commit'), NEW)
                 self.assertTrue(any(re.fullmatch(pattern, f'packages/{recipe}/PKGBUILD')
                                     for pattern in module.PATCH_PATHS))
+
+    def test_tracker_takes_the_newest_released_kernel_and_no_test_build(self):
+        tags = {'release-7.3.0-aurora9': 'a', 'release-7.3.0-aurora10': 'b', '7.4.0-aurora6': 'd', 'release-7.3.9': 'e'}
+
+        def api(route, paginate=False):
+            if paginate:
+                self.assertTrue(route.endswith('/tags/dist-release-'), route)
+                return [[{'ref': f'refs/tags/dist-{name}', 'object': {'sha': sha * 40}} for name, sha in tags.items()]]
+            if '/releases/tags/' in route:
+                name = f"kernel-dist-{route.rsplit('dist-release-', 1)[1]}.tar.xz"
+                return {'assets': [{'name': name, 'digest': 'sha256:' + 'e' * 64, 'browser_download_url': name}]}
+            return {'sha': route.rsplit('/', 1)[1], 'commit': {'committer': {'date': 'now'}, 'message': 'subject'}}
+
+        self.assertEqual(module.tl.published_kernel('x/linux', api=api)['payload']['payload_release'], '7.3.0-aurora10')
+        tags['release-7.4.0-aurora1'] = 'f'
+        self.assertEqual(module.tl.published_kernel('x/linux', api=api)['sha'], 'f' * 40)
+
+    def test_a_person_decides_about_every_new_kernel(self):
+        kernels = [entry for entry in module.tl.load_tracking(ROOT)['sources'].values() if entry.get('published')]
+        self.assertEqual([entry['merge'] for entry in kernels], ['manual'])
 
 
 if __name__ == '__main__':
