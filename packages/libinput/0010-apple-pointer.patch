@@ -1,0 +1,259 @@
+diff --git a/src/apple-pointer.h b/src/apple-pointer.h
+new file mode 100644
+index 0000000..11ea657
+--- /dev/null
++++ b/src/apple-pointer.h
+@@ -0,0 +1,89 @@
++/* SPDX-License-Identifier: MIT */
++#pragma once
++
++#include <math.h>
++#include <stdint.h>
++
++/* Policy in logical units per mm. A slow quarter mm moves about one
++ * pixel, 10 mm at 40 mm/s moves about 60, and a 78 mm sweep at
++ * 320 mm/s covers about 1730. Fit a shallow quadratic to those aims.
++ * Above the sweep speed continue output speed along the tangent.
++ * Beyond an 80 mm stroke in 100 ms, soften extreme reports with a
++ * square root. Both joins preserve output speed and its derivative.
++ */
++static inline double
++apple_pointer_curve(double speed)
++{
++	const double sweep = 320.0, fast = 800.0;
++	const double floor_gain = 3.625, rise = 0.05725, bend = 0.000003;
++
++	if (speed <= sweep)
++		return floor_gain + speed * (rise + speed * bend);
++
++	const double gain = floor_gain + sweep * (rise + sweep * bend);
++	const double slope = gain + sweep * (rise + 2 * sweep * bend);
++	const double offset = (gain - slope) * sweep;
++	if (speed <= fast)
++		return slope + offset / speed;
++
++	const double at_fast = slope * fast + offset;
++	return sqrt(at_fast * (at_fast + 2 * slope * (speed - fast))) / speed;
++}
++
++/* Two prior reports suppress sensor quantization at targeting speeds.
++ * Only velocity uses history. Never buffer or round the displacement. */
++struct apple_pointer {
++	uint64_t time;
++	double dx, dy;
++	double mm[3], us[3];
++	unsigned int next, count;
++};
++
++static inline double
++apple_pointer_gain(struct apple_pointer *p, double dx, double dy, uint64_t now)
++{
++	/* Limit the rate used to infer speed from a burst. Use actual
++	 * elapsed time for slower reports. Reset on a pause, timestamp
++	 * discontinuity or turn of more than 60 degrees. */
++	const double period = 1e6 / 120.0;
++	const double length = hypot(dx, dy);
++	const double dot = dx * p->dx + dy * p->dy;
++	double dt = period;
++	if (!p->count || now <= p->time || now - p->time > 45000 ||
++	    dot < 0 ||
++	    4 * dot * dot < length * length * (p->dx * p->dx + p->dy * p->dy)) {
++		p->next = p->count = 0;
++	} else {
++		dt = now - p->time;
++	}
++	p->time = now;
++	p->dx = dx;
++	p->dy = dy;
++	p->mm[p->next] = length;
++	p->us[p->next] = dt;
++	p->next = (p->next + 1) % 3;
++	if (p->count < 3)
++		p->count++;
++
++	double distance = 0, elapsed = 0, largest = 0;
++	for (unsigned int i = 0; i < p->count; i++) {
++		distance += p->mm[i];
++		elapsed += p->us[i];
++		largest = fmax(largest, p->mm[i]);
++	}
++
++	/* Smooth arrival jitter even at sweep speeds. A gap long enough
++	 * to contain a missed report gets its own elapsed time. Do not
++	 * let it slow down the two regular reports that follow it. */
++	double interval = fmax(period, elapsed / p->count);
++	double mean = distance * 1e6 / (interval * p->count);
++	double report = dt >= 1.5 * period ? dt : fmax(period, fmin(dt, interval));
++	double current = length * 1e6 / report;
++
++	/* Blend from precise targeting to current-report speed. Use the
++	 * peak so braking out of a sweep immediately regains precision. */
++	double peak = largest * 1e6 / interval;
++	double mix = fmin(1.0, fmax(0.0, (peak - 45.0) / (120.0 - 45.0)));
++	mix = mix * mix * (3 - 2 * mix);
++	return apple_pointer_curve(mean + mix * (current - mean));
++}
+diff --git a/src/evdev-mt-touchpad-gestures.c b/src/evdev-mt-touchpad-gestures.c
+index 717a2d7..3add5fb 100644
+--- a/src/evdev-mt-touchpad-gestures.c
++++ b/src/evdev-mt-touchpad-gestures.c
+@@ -216,13 +216,34 @@ tp_has_pending_pointer_motion(struct tp_dispatch *tp,
+ 	return !device_float_is_zero(raw);
+ }
+ 
++/* Keep swipe, pinch and unaccelerated motion on the standard path. */
++static inline struct normalized_coords
++tp_filter_pointer(struct tp_dispatch *tp,
++		  const struct device_float_coords *raw,
++		  usec_t time)
++{
++	if (!tp->accel.use_mtp_motion)
++		return tp_filter_motion(tp, raw, time);
++
++	struct phys_coords mm = tp_phys_delta(tp, *raw);
++	double gain = apple_pointer_gain(&tp->accel.mtp_pointer,
++					 mm.x, mm.y, usec_as_uint64_t(time));
++	double setting = filter_get_speed(tp->device->pointer.filter);
++
++	/* Two octaves either side of the midpoint, independent of speed. */
++	if (setting != 0)
++		gain *= exp2(2.0 * setting);
++
++	return (struct normalized_coords){ mm.x * gain, mm.y * gain };
++}
++
+ static void
+ tp_gesture_post_pointer_motion(struct tp_dispatch *tp, usec_t time)
+ {
+ 	struct device_float_coords raw;
+ 
+ 	if (tp_has_pending_pointer_motion(tp, time, &raw)) {
+-		struct normalized_coords delta = tp_filter_motion(tp, &raw, time);
++		struct normalized_coords delta = tp_filter_pointer(tp, &raw, time);
+ 		struct device_float_coords unaccel;
+ 
+ 		unaccel = tp_scale_to_xaxis(tp, raw);
+@@ -2095,6 +2116,7 @@ tp_gesture_stop_twofinger_scroll(struct tp_dispatch *tp, usec_t time)
+ static void
+ tp_gesture_end(struct tp_dispatch *tp, usec_t time, enum gesture_cancelled cancelled)
+ {
++	tp->accel.mtp_pointer.count = 0;
+ 	switch (tp->gesture.state) {
+ 	case GESTURE_STATE_NONE:
+ 	case GESTURE_STATE_UNKNOWN:
+diff --git a/src/evdev-mt-touchpad.c b/src/evdev-mt-touchpad.c
+index d3d88bc..cef0a1c 100644
+--- a/src/evdev-mt-touchpad.c
++++ b/src/evdev-mt-touchpad.c
+@@ -1759,6 +1759,7 @@ tp_process_msc_timestamp(struct tp_dispatch *tp, usec_t time)
+ 			 * only ever see those jumps over the first three events it
+ 			 * doesn't matter.
+ 			 */
++			tp->accel.mtp_pointer.count = 0;
+ 			filter_restart(tp->device->pointer.filter,
+ 				       tp,
+ 				       usec_sub(time, tdelta));
+@@ -2038,8 +2039,10 @@ tp_process_state(struct tp_dispatch *tp, usec_t time)
+ 	if (tp->thumb.detect_thumbs && have_new_touch && tp->nfingers_down >= 2)
+ 		tp_thumb_update_multifinger(tp);
+ 
+-	if (restart_filter)
++	if (restart_filter) {
++		tp->accel.mtp_pointer.count = 0;
+ 		filter_restart(tp->device->pointer.filter, tp, time);
++	}
+ 
+ 	tp_button_handle_state(tp, time);
+ 	tp_edge_scroll_handle_state(tp, time);
+@@ -3403,6 +3406,14 @@ tp_init_accel(struct tp_dispatch *tp, enum libinput_config_accel_profile which)
+ 	if (!filter)
+ 		return false;
+ 
++	tp->accel.use_mtp_motion =
++		which == LIBINPUT_CONFIG_ACCEL_PROFILE_ADAPTIVE &&
++		(device->tags & EVDEV_TAG_INTERNAL_TOUCHPAD) &&
++		libevdev_get_id_bustype(device->evdev) == BUS_HOST &&
++		libevdev_get_id_vendor(device->evdev) == VENDOR_ID_APPLE &&
++		evdev_device_has_model_quirk(device, QUIRK_MODEL_APPLE_TOUCHPAD) &&
++		res_x > 0 && res_y > 0;
++	tp->accel.mtp_pointer.count = 0;
+ 	evdev_device_init_pointer_acceleration(tp->device, filter);
+ 
+ 	device->pointer.config.set_profile = tp_accel_config_set_profile;
+diff --git a/src/evdev-mt-touchpad.h b/src/evdev-mt-touchpad.h
+index 911f209..524d97c 100644
+--- a/src/evdev-mt-touchpad.h
++++ b/src/evdev-mt-touchpad.h
+@@ -27,6 +27,7 @@
+ #include <stdbool.h>
+ 
+ #include "apple-landing.h"
++#include "apple-pointer.h"
+ #include "evdev.h"
+ #include "timer.h"
+ 
+@@ -397,6 +398,8 @@ struct tp_dispatch {
+ 		double x_scale_coeff;
+ 		double y_scale_coeff;
+ 		double xy_scale_coeff;
++		bool use_mtp_motion;
++		struct apple_pointer mtp_pointer;
+ 	} accel;
+ 
+ 	struct {
+diff --git a/test/test-touchpad.c b/test/test-touchpad.c
+index 1a4e0a2..3b4b0b1 100644
+--- a/test/test-touchpad.c
++++ b/test/test-touchpad.c
+@@ -5933,6 +5933,41 @@ apple_replacement_pad(int profile)
+ 	return pad;
+ }
+ 
++START_TEST(touchpad_apple_pointer_correction)
++{
++	struct litest_device *pad = apple_replacement_pad(_i);
++	struct libinput *li = pad->libinput;
++	struct libinput_event *event;
++	struct libinput_event_pointer *p;
++	double mm;
++
++	/* Finish a sweep with one fine correction in the same direction.
++	 * The correction must be delivered immediately, at targeting gain.
++	 * Use the raw distance so the two sensor sizes need no tuning. */
++	litest_touch_down(pad, 0, 40, 50);
++	for (int i = 1; i <= 6; i++) {
++		litest_touch_move(pad, 0, 40 + 2 * i, 50);
++		litest_dispatch(li);
++	}
++	litest_assert_only_typed_events(li, LIBINPUT_EVENT_POINTER_MOTION);
++	litest_touch_move(pad, 0, 52.1, 50);
++	litest_dispatch(li);
++	event = libinput_get_event(li);
++	litest_assert_notnull(event);
++	p = litest_is_motion_event(event);
++	mm = libinput_event_pointer_get_dx_unaccelerated(p) / replacement_axes[_i].xres;
++	litest_assert_double_gt(mm, 0.05);
++	litest_assert_double_lt(mm, 0.25);
++	litest_assert_double_gt(libinput_event_pointer_get_dx(p), mm * 3.5);
++	litest_assert_double_lt(libinput_event_pointer_get_dx(p), mm * 5.5);
++	litest_assert_double_eq(libinput_event_pointer_get_dy(p), 0);
++	libinput_event_destroy(event);
++	litest_touch_up(pad, 0);
++	litest_assert_empty_queue(li);
++	litest_device_destroy(pad);
++}
++END_TEST
++
+ static void
+ apple_wide_down(struct litest_device *pad, int slot, int x, int y)
+ {
+@@ -9475,6 +9510,9 @@ TEST_COLLECTION(touchpad_dwt)
+ 	litest_add_no_device(touchpad_apple_palm_button);
+ 	litest_add_no_device(touchpad_apple_rest_resume);
+ 	litest_add_no_device(touchpad_apple_rest_scroll_tail);
++	/* Both host-bus sensor sizes, excluding the SPI fixture. */
++	struct range host = range_init_exclusive(1, ARRAY_LENGTH(replacement_axes));
++	litest_add_ranged_no_device(touchpad_apple_pointer_correction, &host);
+ 	struct range profiles = range_init_exclusive(0, ARRAY_LENGTH(replacement_axes));
+ 	litest_add_ranged_no_device(touchpad_apple_replace_swipe_control, &profiles);
+ 	litest_add_ranged_no_device(touchpad_apple_replace_swipe, &profiles);

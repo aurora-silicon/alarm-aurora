@@ -9,7 +9,7 @@ pkgname=(
   libinput-tools
 )
 pkgver=1.33.1
-pkgrel=1.3
+pkgrel=1.4
 pkgdesc="Input device management and event handling library"
 url="https://wayland.freedesktop.org/libinput/doc/latest/"
 arch=(aarch64)
@@ -53,7 +53,9 @@ source=(
   0007-apple-gesture-replacement.patch
   0008-apple-j813-touch-size-range.patch
   0009-apple-j815-touch-size-range.patch
+  0010-apple-pointer.patch
   test-apple-landing.c
+  test-apple-pointer.c
 )
 sha256sums=(
   '28271ee02b397b438153aae2e27f0c4e025b7951aa5a2e303b9e8e8e306accb7'
@@ -66,7 +68,9 @@ sha256sums=(
   'd667c95c444dddac6743f032d4c493c1d4e7511fed9f6f94445e12107c98ec74'
   'b62da7e90909a144883b7d595ffad06aff778fd3a48aa80119e25b5402d510f9'
   '17c11296752dc7f777e08682fea8fa3e95c98253e8da229014349b0a0d12a786'
+  'ad22822f7aa0d3b8c7edad6c9e48c2da7696a68d83bbdd87f9219ce571f013f1'
   '68c448f9abef834c8c354f96c047196da426e7d151984ad6a1c76277514b7ad5'
+  '4540ec379f20c302aebdb3fc336ae7edb16a4c8b560d8c106ddc676244a86526'
 )
 
 prepare() {
@@ -79,6 +83,7 @@ prepare() {
   patch -d "libinput-$pkgver" -Np1 --fuzz=0 < 0007-apple-gesture-replacement.patch
   patch -d "libinput-$pkgver" -Np1 --fuzz=0 < 0008-apple-j813-touch-size-range.patch
   patch -d "libinput-$pkgver" -Np1 --fuzz=0 < 0009-apple-j815-touch-size-range.patch
+  patch -d "libinput-$pkgver" -Np1 --fuzz=0 < 0010-apple-pointer.patch
 }
 
 build() {
@@ -94,6 +99,8 @@ build() {
 check() {
   cc -std=c11 -Wall -Wextra -Werror -I"libinput-$pkgver/src" test-apple-landing.c -lm -o test-apple-landing
   ./test-apple-landing
+  cc -std=c11 -Wall -Wextra -Werror -I"libinput-$pkgver/src" test-apple-pointer.c -lm -o test-apple-pointer
+  ./test-apple-pointer
   meson test -C build --print-errorlogs
 }
 
