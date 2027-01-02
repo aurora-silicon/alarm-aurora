@@ -169,11 +169,11 @@
   },
   "avd-fw": {
     "repository": "https://github.com/aurora-silicon/avd-fw",
-    "commit": "23240ad07345073ae6e12a0323a23418e0664fe2",
+    "commit": "f51f487e97bf4af47eb609c5ef9a379b6104664b",
     "version": "0.1",
-    "source_url": "https://codeload.github.com/aurora-silicon/avd-fw/tar.gz/23240ad07345073ae6e12a0323a23418e0664fe2",
-    "archive_root": "avd-fw-23240ad07345073ae6e12a0323a23418e0664fe2",
-    "sha256": "1b5535108e8c68280f22bd8c805a2ed84d3dd914daeebb62c65260e28101db0c"
+    "source_url": "https://codeload.github.com/aurora-silicon/avd-fw/tar.gz/f51f487e97bf4af47eb609c5ef9a379b6104664b",
+    "archive_root": "avd-fw-f51f487e97bf4af47eb609c5ef9a379b6104664b",
+    "sha256": "62e64480b6e9174018f5804e536d258787b944a6b692ce781a9bb90947701dd4"
   },
   "upower-aurora": {
     "repository": "https://github.com/aurora-silicon/upower",

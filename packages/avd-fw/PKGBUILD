@@ -2,9 +2,9 @@
 # Built from the pinned Aurora source, without extracting proprietary firmware.
 
 pkgname=avd-fw
-pkgver=0.1.aurora4
-_commit=23240ad07345073ae6e12a0323a23418e0664fe2
-pkgrel=3
+pkgver=0.1.aurora5
+_commit=f51f487e97bf4af47eb609c5ef9a379b6104664b
+pkgrel=1
 pkgdesc='Open replacement firmware for the Apple Video Decoder (AVD) on Apple Silicon'
 # This recipe uses the native ARM linker and serves Apple Silicon systems.
 # Restrict both builds and publication to aarch64.
@@ -22,7 +22,7 @@ makedepends=('meson' 'clang22' 'llvm22' 'lld22' 'python')
 # from running the host strip over raw firmware images.
 options=('!strip' '!debug' '!buildflags' '!lto')
 source=("$pkgname-$_commit.tar.gz::https://codeload.github.com/aurora-silicon/avd-fw/tar.gz/$_commit")
-sha256sums=('1b5535108e8c68280f22bd8c805a2ed84d3dd914daeebb62c65260e28101db0c')
+sha256sums=('62e64480b6e9174018f5804e536d258787b944a6b692ce781a9bb90947701dd4')
 
 build() {
   export PATH="/usr/lib/llvm22/bin:$PATH"
@@ -46,14 +46,14 @@ import hashlib
 import struct
 # clang 22, upstream Make and Meson defaults must produce these exact images.
 expected = [
-    ('v2-t0', 0xc000, '0db99c023d91e89e866d763229912e373cb0cfd5b91f46603df9d926ce036967'),
-    ('v3-t0', 0x10000, 'fc5219b2166e114fcd88898a8b2fb93fadfa8406dfb2c63c4d48c1b75adb49a9'),
-    ('v3-t1', 0x10000, '6d7f74406e93b9e0b6b6cf7bd630b5669a2e8b43a143d6abaaa85c1f93b02e34'),
-    ('v3-t2', 0x10000, '7bc2f5a30543331be6050ed2bb68198139e905b42c4622724b50cf8bf59e531a'),
-    ('v4-t0', 0x10000, '92d30e532e9c9d0f3dcd0c8d689aec474696106b28338d5b5b4e127caec88c6f'),
-    ('v5-t0', 0x10000, 'aaa50276a9cc2320cb0ee6633319e82a54cf339018c03e22f33961a336bc61d1'),
-    ('v5-t1', 0x12000, 'a506e4ea075efbc5e1c5b044da3cc5ed024c2bec8afc4b56f587d8cc065cf25e'),
-    ('v5-t2', 0x12000, '585f0a54c47078cb1c8c5928d7937dbcb99391aab53cec8f712af30c15071d5f'),
+    ('v2-t0', 0xc000, 'ab0891951f60101c2daefe90b060b5cd9f0d38818c87e7f650dc0bf5aacb7823'),
+    ('v3-t0', 0x10000, '634a6df4a970a77e0bcdf1d0120e55ec92fcd26edf109604550785655cc0b373'),
+    ('v3-t1', 0x10000, 'bdade4e7c75486f4334e79363324ae0812ee00e587bf06eb4e32adfdffbeb391'),
+    ('v3-t2', 0x10000, 'ba80d73a6278625d5cd1af9c650cec62053705d069c8ad5ddd803a93cbf36d00'),
+    ('v4-t0', 0x10000, '6e67c62fd8d812671d724230ee67c91423fc3bb81a4c2a2005c13da7afffcf3a'),
+    ('v5-t0', 0x10000, '58c36bd55c03466045659e5b99259e69daedc0ef537873895179ed17d51685aa'),
+    ('v5-t1', 0x12000, '8758f70037516c16d8bb65b1de68277861a29cbf39450f22ba5c0d7ea4250162'),
+    ('v5-t2', 0x12000, '4d5a773c45dc79afae7a6279f0fea4b37e77650ebb33d54326f8e006d22c76fb'),
 ]
 for name, size, expected_hash in expected:
     files = list(Path('build').rglob('avd-fw-' + name + '.bin'))
