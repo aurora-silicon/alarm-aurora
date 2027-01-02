@@ -17,6 +17,7 @@
 # planned for 6.9; drop 0014 when it is in the release).
 # Drag with three or four fingers (KDE's plasma/kwin!9598, planned for 6.9 as well: 0015).
 # Survive a graphics reset that leaves KWin without a shader (0016).
+# Require an enabled full-output primary plane during pending DRM modesets (0017, KDE 528906).
 # Maintainer: Felix Yan <felixonmars@archlinux.org>
 # Maintainer: Antonio Rojas <arojas@archlinux.org>
 # Contributor: Andrea Scarpino <andrea@archlinux.org>
@@ -26,7 +27,7 @@ _pkgname=kwin
 _tag=6.8.4
 pkgver=6.8.4.aurora1
 _dirver=$(echo $_tag | cut -d. -f1-3)
-pkgrel=13
+pkgrel=14
 pkgdesc='An easy to use, but flexible, Wayland compositor, with an ambient white point'
 arch=(aarch64)
 url='https://kde.org/plasma-desktop/'
@@ -135,6 +136,7 @@ source=(
   0014-libinput-custom-acceleration-profiles.patch
   0015-libinput-multi-finger-drag.patch
   0016-opengl-guard-null-shader-after-reset.patch
+  0017-drm-require-full-output-primary-plane-on-modesets.patch
 )
 sha256sums=('f5aab060c861f0961b747585da631d7bd781052d5096335af2afbec535daad2b'
             '82e522e47e8eb316a6a4c75c602c32226687678d21267889bf6066900022c8f2'
@@ -154,7 +156,8 @@ sha256sums=('f5aab060c861f0961b747585da631d7bd781052d5096335af2afbec535daad2b'
             '13a7e6fc0257130212a6f02b204aaa519b0aaa8e7b37eea138c20b2dfa5b78ea'
             '781f859f34c34cdfa544b8855db6e124b5ea00c326b985b30a038df5a53febeb'
             '126cfa2249007a1a6c8347b0f885d80706518af15fdb260898773f1dc3e830bb'
-            'abed693f0e7b012f156de87e2c3bd6b0dbe6b91276c8eba1c6c9a6b3a632a433')
+            'abed693f0e7b012f156de87e2c3bd6b0dbe6b91276c8eba1c6c9a6b3a632a433'
+            'a9a737faeada1ab33a244423dda9a84ef1a0dc7630909ae9ecb6095280aa7f0f')
 prepare() {
   cd $_pkgname-$_tag
   patch -Np1 -i ../610e4f3b0fa4c97838f28c981321e8ec2068aef2.patch
@@ -175,6 +178,7 @@ prepare() {
   patch -Np1 -F0 -i ../0014-libinput-custom-acceleration-profiles.patch
   patch -Np1 -F0 -i ../0015-libinput-multi-finger-drag.patch
   patch -Np1 -F0 -i ../0016-opengl-guard-null-shader-after-reset.patch
+  patch -Np1 -F0 -i ../0017-drm-require-full-output-primary-plane-on-modesets.patch
 }
 
 build() {
