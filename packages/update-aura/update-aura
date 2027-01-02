@@ -10,6 +10,7 @@ set -euo pipefail
 if [[ -n ${AURA_UPDATE_DISABLED+x} ]]; then
     [[ -z $AURA_UPDATE_DISABLED ]] || exit 0
 elif [[ -n ${M1N1_UPDATE_DISABLED:-} ]]; then
+    echo 'update-aura: M1N1_UPDATE_DISABLED is deprecated and still blocks Stage 2 updates. Set AURA_UPDATE_DISABLED in /etc/default/update-aura to 1 to keep them disabled or to an empty value to resume.' >&2
     exit 0
 fi
 
