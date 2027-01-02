@@ -1,0 +1,14 @@
+# Apply the shipped preset, as Fedora's systemd_post does. A unit already
+# enabled or disabled stays as it is.
+post_install() {
+  systemctl --preset-mode=enable-only preset aurora-qos.service >/dev/null 2>&1 || :
+}
+
+post_upgrade() {
+  systemctl try-restart aurora-qos.service >/dev/null 2>&1 || :
+}
+
+# Stopping the service gives every app its own scheduling values back.
+pre_remove() {
+  systemctl disable --now aurora-qos.service >/dev/null 2>&1 || :
+}
