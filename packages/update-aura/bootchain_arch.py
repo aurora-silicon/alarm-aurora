@@ -147,7 +147,7 @@ class ArchUpdate(bootchain.Update):
         if missing:
             raise Refused(self.without_dtbs_message(missing, images))
         try:
-            return super().plan()
+            plan = super().plan()
         except Refused as error:
             message = str(error)
             if 'sudo dnf remove ' not in message:
@@ -159,6 +159,20 @@ class ArchUpdate(bootchain.Update):
             message = (message[:match.start()] + f'`sudo pacman -R $(pacman -Qqo {paths})`' +
                        message[match.end():]).replace('Stage 2 and /boot/dtb are kept', 'Stage 2 is kept')
             raise Refused(message) from None
+
+        # Only the boot-time repair needs this check. During a normal
+        # package transaction we are still running the previous kernel.
+        # Image builds have no live device tree and cannot arm a trial.
+        if self.env.get('AURORA_STAGE2_RECOVERY') == '1' and self.board() is not None:
+            selected = plan[0]
+            running = self.path('/proc/sys/kernel/osrelease').read_text().strip()
+            if running != selected:
+                raise Refused(
+                    f'running kernel {running} differs from selected kernel {selected}. '
+                    'The initramfs or boot menu may be incomplete. Reinstall the kernel '
+                    f'with `sudo pacman -S "$(pacman -Qqo /usr/lib/modules/{selected}/vmlinuz)"` '
+                    'and restart into that kernel')
+        return plan
 
     def apply(self):
         selected, _source, _own, payload = self.plan()

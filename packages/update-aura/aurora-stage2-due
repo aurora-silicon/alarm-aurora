@@ -19,7 +19,7 @@ case "${1:-}" in
     '')
         echo "update-aura: the last update stopped before Stage 2 was refreshed; finishing it" >&2
         # A failure keeps the mark: the next boot tries again.
-        update-aura || exit
+        AURORA_STAGE2_RECOVERY=1 update-aura || exit
         rm -f -- "$due"
         ;;
     *)

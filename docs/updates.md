@@ -22,6 +22,10 @@ U-Boot hands it, so there is no `/boot/dtb` link to keep.
 If the power goes before that hook is through, the new kernel boots with the old Stage 2. `05-aurora-stage2-due.hook`
 therefore writes `/var/lib/update-aura/stage2-due` before any hook touches the boot loader, and the `95-` hook removes it.
 While it is there, `aurora-stage2-due.service` runs `update-aura` at the next boot.
+If the update stopped during initramfs or boot menu generation, the Mac may still start the older
+kernel. In that case the service keeps the mark and leaves the trial untouched. Check
+`journalctl -u aurora-stage2-due.service` for the command to reinstall the selected kernel and
+rebuild its boot files. Boot that kernel to finish the repair.
 
 The updater is fedora-aurora's (aurora-silicon/fedora-aurora#193): `packages/update-aura/bootchain.py`,
 its test suite, the units and the preset are Fedora's `packages/update-aura` files byte for byte
