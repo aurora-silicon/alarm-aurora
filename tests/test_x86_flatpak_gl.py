@@ -309,6 +309,11 @@ class HelperTests(unittest.TestCase):
         for name in ('FEX', 'FEXServer', 'ld-linux-aarch64.so.1', 'libc.so.6', 'GuestThunks/libVDSO-guest.so'):
             (self.fex / name).touch(mode=0o755)
 
+    def assert_no_x86_extension_paths(self):
+        # Fedora's own lavapipe manifest is independent of the FEX export.
+        text = self.overrides.read_text()
+        self.assertNotIn('x86_64', text.replace('/usr/lib64/GL/vulkan/icd.d/lvp_icd.x86_64.json', ''))
+
     def test_incomplete_bundle_cannot_replace_an_installed_extension(self):
         self.make_bundle()
         for name in ('FEXServer', 'ld-linux-aarch64.so.1', 'libc.so.6'):
@@ -316,7 +321,7 @@ class HelperTests(unittest.TestCase):
                 (self.fex / name).unlink()
                 self.assertNotEqual(self.run_helper('enable'), 0)
                 self.assertNotIn('build-export', self.log.read_text())
-                self.assertNotIn('x86_64', self.overrides.read_text())
+                self.assert_no_x86_extension_paths()
                 (self.fex / name).touch(mode=0o755)
 
     def test_failed_refresh_never_installs_stale_refs(self):
@@ -332,7 +337,7 @@ class HelperTests(unittest.TestCase):
                 self.env['TEST_FAIL'] = failure
                 self.assertNotEqual(self.run_helper('enable'), 0)
                 self.assertNotIn('--or-update aurora-gl-x86_64', self.log.read_text())
-                self.assertNotIn('x86_64', self.overrides.read_text())
+                self.assert_no_x86_extension_paths()
                 self.assertIn('aarch64-linux-gnu', self.overrides.read_text())
                 self.assertFalse(list(self.root.glob('aurora-flatpak-gl.*')))
 
@@ -356,14 +361,17 @@ class HelperTests(unittest.TestCase):
             '/usr/lib/aarch64-linux-gnu/GL/vulkan/icd.d/asahi_icd.aarch64.json',
             '/usr/lib/aarch64-linux-gnu/GL/vulkan/icd.d/lvp_icd.aarch64.json',
             '/usr/lib/x86_64-linux-gnu/GL/vulkan/icd.d/asahi_icd.x86_64.json',
-            '/usr/lib/x86_64-linux-gnu/GL/vulkan/icd.d/lvp_icd.x86_64.json'])
+            '/usr/lib/x86_64-linux-gnu/GL/vulkan/icd.d/lvp_icd.x86_64.json',
+            '/usr/lib64/GL/vulkan/icd.d/lvp_icd.aarch64.json',
+            '/usr/lib64/GL/vulkan/icd.d/lvp_icd.x86_64.json'])
         self.assertEqual(values['__EGL_VENDOR_LIBRARY_FILENAMES'],
                          '/usr/lib/aarch64-linux-gnu/GL/glvnd/egl_vendor.d/50_mesa.json:'
-                         '/usr/lib/x86_64-linux-gnu/GL/glvnd/egl_vendor.d/50_mesa.json')
+                         '/usr/lib/x86_64-linux-gnu/GL/glvnd/egl_vendor.d/50_mesa.json:'
+                         '/usr/lib64/GL/glvnd/egl_vendor.d/50_mesa.json')
         self.assertEqual(values['LIBGL_DRIVERS_PATH'],
                          '/usr/lib/aarch64-linux-gnu/GL/aurora/lib/dri:'
                          '/usr/lib/aarch64-linux-gnu/GL/lib/dri:'
-                         '/usr/lib/x86_64-linux-gnu/GL/lib/dri')
+                         '/usr/lib/x86_64-linux-gnu/GL/lib/dri:/usr/lib64/GL/lib/dri')
         self.assertEqual(values['FEX_THUNKGUESTLIBS'], '/usr/lib/x86_64-linux-gnu/GL/aurora/fex/GuestThunks')
         self.assertEqual(self.overrides.read_text().count('VK_DRIVER_FILES='), 1)
         self.assertEqual(self.run_helper('disable'), 0)
@@ -373,6 +381,25 @@ class HelperTests(unittest.TestCase):
             self.assertIn(f'uninstall --system --noninteractive -y runtime/org.freedesktop.Platform.GL.aurora/{ref}/26.08', calls)
         self.assertIn('remote-delete --system --force aurora-gl-x86_64', calls)
         self.assertFalse((self.root / 'state/repo').exists())
+
+    def test_upgrade_dual_arch_overrides_with_only_the_fedora_arm_icd(self):
+        self.make_bundle()
+        arm = '/usr/lib/aarch64-linux-gnu/GL'
+        x86 = '/usr/lib/x86_64-linux-gnu/GL'
+        fedora = '/usr/lib64/GL'
+        vk = (f'VK_DRIVER_FILES={arm}/vulkan/icd.d/asahi_icd.aarch64.json:{arm}/vulkan/icd.d/lvp_icd.aarch64.json:'
+              f'{x86}/vulkan/icd.d/asahi_icd.x86_64.json:{x86}/vulkan/icd.d/lvp_icd.x86_64.json:'
+              f'{fedora}/vulkan/icd.d/lvp_icd.aarch64.json')
+        dri = f'LIBGL_DRIVERS_PATH={arm}/aurora/lib/dri:{arm}/lib/dri:{x86}/lib/dri'
+        custom = f'__EGL_VENDOR_LIBRARY_FILENAMES={fedora}/glvnd/egl_vendor.d/custom.json'
+        self.overrides.write_text(f'{vk}\n{dri}\n{custom}\n')
+        self.assertEqual(self.run_helper('enable'), 0)
+        lines = self.overrides.read_text().splitlines()
+        self.assertIn(f'{vk}:{fedora}/vulkan/icd.d/lvp_icd.x86_64.json', lines)
+        self.assertIn(f'{dri}:{fedora}/lib/dri', lines)
+        self.assertIn(custom, lines)
+        self.assertEqual(self.run_helper('disable'), 0)
+        self.assertEqual(self.overrides.read_text(), custom + '\n')
 
     def test_native_rename_mask_and_x86_legacy_icd_coexist(self):
         self.make_bundle()
@@ -385,7 +412,8 @@ class HelperTests(unittest.TestCase):
         self.assertEqual([Path(path).name for path in values['VK_DRIVER_FILES'].split(':')],
                          ['aurora_icd.aarch64.json', 'asahi_icd.aarch64.json',
                           'lvp_icd.aarch64.json', 'asahi_icd.x86_64.json',
-                          'lvp_icd.x86_64.json'])
+                          'lvp_icd.x86_64.json',
+                          'lvp_icd.aarch64.json', 'lvp_icd.x86_64.json'])
         self.assertEqual(self.run_helper('disable'), 0)
         self.assertFalse(self.overrides.exists())
 
@@ -404,7 +432,8 @@ class HelperTests(unittest.TestCase):
         self.assertEqual([Path(path).name for path in values['VK_DRIVER_FILES'].split(':')],
                          ['aurora_icd.aarch64.json', 'asahi_icd.aarch64.json',
                           'lvp_icd.aarch64.json', 'aurora_icd.x86_64.json',
-                          'asahi_icd.x86_64.json', 'lvp_icd.x86_64.json'])
+                          'asahi_icd.x86_64.json', 'lvp_icd.x86_64.json',
+                          'lvp_icd.aarch64.json', 'lvp_icd.x86_64.json'])
         # Unmasked x86_64 aurora_icd omits asahi_icd.x86_64.json so GL.default is not duplicated.
         x86_legacy.unlink()
         self.assertEqual(self.run_helper('enable'), 0)
@@ -412,7 +441,8 @@ class HelperTests(unittest.TestCase):
         self.assertEqual([Path(path).name for path in values['VK_DRIVER_FILES'].split(':')],
                          ['aurora_icd.aarch64.json', 'asahi_icd.aarch64.json',
                           'lvp_icd.aarch64.json', 'aurora_icd.x86_64.json',
-                          'lvp_icd.x86_64.json'])
+                          'lvp_icd.x86_64.json',
+                          'lvp_icd.aarch64.json', 'lvp_icd.x86_64.json'])
         self.assertEqual(self.run_helper('disable'), 0)
         self.assertFalse(self.overrides.exists())
 
@@ -422,8 +452,9 @@ class HelperTests(unittest.TestCase):
         self.assertNotEqual(self.run_helper('enable'), 0)
         current = self.overrides.read_text()
         self.assertIn(admin, current)
-        self.assertIn('LIBGL_DRIVERS_PATH=/usr/lib/aarch64-linux-gnu/GL/aurora/lib/dri:/usr/lib/aarch64-linux-gnu/GL/lib/dri\n', current)
-        self.assertNotIn('x86_64', current)
+        self.assertIn('LIBGL_DRIVERS_PATH=/usr/lib/aarch64-linux-gnu/GL/aurora/lib/dri:'
+                      '/usr/lib/aarch64-linux-gnu/GL/lib/dri:/usr/lib64/GL/lib/dri\n', current)
+        self.assert_no_x86_extension_paths()
 
     def test_failed_refresh_drops_only_the_managed_x86_paths(self):
         self.make_bundle()
@@ -434,7 +465,7 @@ class HelperTests(unittest.TestCase):
         self.assertNotEqual(self.run_helper('enable'), 0)
         current = self.overrides.read_text()
         self.assertNotIn('FEX_THUNKGUESTLIBS=', current)
-        self.assertNotIn('x86_64', current)
+        self.assert_no_x86_extension_paths()
         self.assertIn('VK_DRIVER_FILES=/usr/lib/aarch64-linux-gnu/', current)
 
     def test_trees_without_fex_install_no_x86_extension(self):
@@ -442,7 +473,7 @@ class HelperTests(unittest.TestCase):
         calls = self.log.read_text()
         self.assertNotIn('--arch=x86_64', calls)
         self.assertIn('aarch64/26.08', calls)
-        self.assertNotIn('x86_64', self.overrides.read_text())
+        self.assert_no_x86_extension_paths()
         self.assertNotIn('FEX_THUNKGUESTLIBS=', self.overrides.read_text())
         # FEX without its guest vDSO thunk is also incomplete and rejected.
         self.fex.mkdir()

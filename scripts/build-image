@@ -225,7 +225,7 @@ done
 # Check activation too. Installed refs alone do not affect app library lookup.
 grep -Fxq 'LD_LIBRARY_PATH=/usr/lib/aarch64-linux-gnu/GL/aurora/lib/mesa:/app/lib' \
   "$mountroot/var/lib/flatpak/overrides/global"
-grep -Fxq 'LIBGL_DRIVERS_PATH=/usr/lib/aarch64-linux-gnu/GL/aurora/lib/dri:/usr/lib/aarch64-linux-gnu/GL/lib/dri' \
+grep -Fxq 'LIBGL_DRIVERS_PATH=/usr/lib/aarch64-linux-gnu/GL/aurora/lib/dri:/usr/lib/aarch64-linux-gnu/GL/lib/dri:/usr/lib64/GL/lib/dri' \
   "$mountroot/var/lib/flatpak/overrides/global"
 # Stock upower is gone; upower-aurora (which provides upower) replaced it.
 refute installed "$mountroot" upower
