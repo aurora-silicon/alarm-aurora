@@ -1,0 +1,13 @@
+#!/bin/bash
+# Trim initramfs payloads not needed to unlock or mount the root filesystem.
+#
+# Arch's systemd/udev mkinitcpio hooks copy usr/lib/udev/hwdb.bin (~14 MiB),
+# which only supplies human-readable PCI/USB database strings and runtime
+# autosuspend hints. Nothing in the initrd uses it, systemd-udevd handles
+# its absence cleanly, and the real root loads the full hwdb after
+# switch-root.
+build() {
+  [[ -n ${BUILDROOT:-} ]] || return 0
+  rm -f -- "$BUILDROOT/usr/lib/udev/hwdb.bin" "$BUILDROOT/etc/udev/hwdb.bin"
+}
+help() { echo 'Remove hwdb.bin from the initramfs to shrink the image and speed up unpack.'; }

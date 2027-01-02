@@ -160,6 +160,37 @@ class InitramfsModuleTests(unittest.TestCase):
                 self.assertEqual(argc, '1', f'{name}: nullglob dropped argument in {line}')
                 self.assertTrue(mod.endswith('?') and len(mod) > 1, f'{name}: bad module {mod!r}')
 
+    def test_initrd_trim_removes_hwdb_and_snd_seq_stays_in_real_root(self):
+        hooks = sourced('HOOKS')
+        self.assertEqual(hooks[-1], 'aurora-initrd-trim')
+        self.assertIn('install -Dm644 aurora-initrd-trim.install "$pkgdir/usr/lib/initcpio/install/aurora-initrd-trim"',
+                      (BOOT / 'PKGBUILD').read_text())
+        self.assertIn('Target = usr/lib/initcpio/install/aurora-initrd-trim',
+                      (BOOT / 'aurora-boot.hook').read_text().splitlines())
+        with tempfile.TemporaryDirectory() as tmp:
+            br = Path(tmp)
+            for rel in ('usr/lib/udev/hwdb.bin', 'etc/udev/hwdb.bin'):
+                p = br / rel
+                p.parent.mkdir(parents=True, exist_ok=True)
+                p.write_bytes(b'hwdb')
+            keep = br / 'usr/lib/udev/rules.d/50-udev-default.rules'
+            keep.parent.mkdir(parents=True, exist_ok=True)
+            keep.write_text('keep\n')
+            subprocess.run(['bash', '-c', 'source "$1"; build', 'test', str(BOOT / 'aurora-initrd-trim.install')],
+                           env={'PATH': '/usr/bin:/bin', 'BUILDROOT': str(br)}, check=True)
+            self.assertFalse((br / 'usr/lib/udev/hwdb.bin').exists())
+            self.assertFalse((br / 'etc/udev/hwdb.bin').exists())
+            self.assertTrue(keep.is_file())
+
+        audio = ROOT / 'packages/aurora-audio'
+        self.assertFalse((audio / '90-aurora-audio.conf').exists())
+        self.assertFalse((audio / 'aurora-audio.hook').exists())
+        self.assertEqual((audio / 'aurora-audio-modules.conf').read_text().strip(), 'snd-seq')
+        audio_pkg = (audio / 'PKGBUILD').read_text()
+        self.assertIn('install -Dm644 aurora-audio-modules.conf "$pkgdir/usr/lib/modules-load.d/aurora-audio.conf"',
+                      audio_pkg)
+        self.assertNotIn('90-aurora-audio.conf', audio_pkg)
+
 
 if __name__ == '__main__':
     unittest.main()

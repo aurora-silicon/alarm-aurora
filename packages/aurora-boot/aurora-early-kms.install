@@ -30,11 +30,56 @@ build() {
   add_file /usr/libexec/aurora/aurora-early-kms
   add_file /usr/lib/aurora/initrd/aurora-early-kms.service /usr/lib/systemd/system/aurora-early-kms.service
   add_symlink /usr/lib/systemd/system/sysinit.target.wants/aurora-early-kms.service ../aurora-early-kms.service
-  # Wait (bounded) for appledrm's card before the pivot, so Plymouth takes it
-  # over while the initramfs udevd runs (aurora-kms-handover.service).
+  # Wait (bounded) for appledrm's card before the pivot on encrypted roots, so
+  # Plymouth takes it over while the initramfs udevd runs (aurora-kms-handover.service).
   add_binary sleep
+  add_binary findmnt
   add_file /usr/libexec/aurora/aurora-early-kms-wait
   add_file /usr/lib/aurora/initrd/aurora-kms-handover.service /usr/lib/systemd/system/aurora-kms-handover.service
   add_symlink /usr/lib/systemd/system/initrd.target.wants/aurora-kms-handover.service ../aurora-kms-handover.service
+
+  # Mark finalized unencrypted plaintext roots so aurora-early-kms skips the
+  # full platform/supplier crawl before systemd-udev-trigger.
+  if [[ -n ${BUILDROOT:-} ]]; then
+    local fb_state=${AURORA_FIRSTBOOT_STATE:-/var/lib/aurora/firstboot}
+    local layout=${AURORA_IMAGE_LAYOUT:-/etc/aurora/image-layout}
+    local enc_state=${AURORA_ENCRYPT_STATE:-/boot/omarchy/encrypt.state}
+    local crypttab=${AURORA_CRYPTTAB_INITRAMFS:-/etc/crypttab.initramfs}
+    local has_crypt=0 line='' key value st_fmt='' st_phase='' src='' ok=1
+    if [[ -r $crypttab ]]; then
+      while IFS= read -r line || [[ -n $line ]]; do
+        line=${line#"${line%%[![:space:]]*}"}
+        [[ -n $line && $line != \#* ]] && { has_crypt=1; break; }
+      done < "$crypttab"
+    fi
+    if (( has_crypt )) || [[ -e $fb_state/pending || -e $fb_state/ids-changed ]]; then
+      ok=0
+    fi
+    if (( ok )) && [[ -e $layout ]]; then
+      ok=0
+      if [[ -f $enc_state && ! -L $enc_state && -r $enc_state ]]; then
+        while IFS='=' read -r key value || [[ -n $key ]]; do
+          case $key in
+            format) st_fmt=$value ;;
+            phase) st_phase=$value ;;
+          esac
+        done < "$enc_state"
+        [[ $st_fmt == 1 && $st_phase == declined ]] && ok=1
+      fi
+    fi
+    if (( ok )); then
+      src=${AURORA_ROOT_SOURCE:-$(findmnt -no SOURCE / 2>/dev/null || true)}
+      src=${src%%\[*}
+      case $src in
+        /dev/mapper/*|/dev/dm-*|/dev/loop*|'') ok=0 ;;
+        /dev/*) ;;
+        *) ok=0 ;;
+      esac
+    fi
+    if (( ok )); then
+      mkdir -p "$BUILDROOT/etc/aurora"
+      printf 'format=1\n' > "$BUILDROOT/etc/aurora/initrd-plaintext-root"
+    fi
+  fi
 }
 help() { echo 'Coldplug the Apple display and its DRM cards before the other devices in the systemd initrd.'; }

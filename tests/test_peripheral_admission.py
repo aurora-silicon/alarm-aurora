@@ -1,6 +1,7 @@
 import hashlib
 import os
 from pathlib import Path
+import signal
 import subprocess
 import tempfile
 import time
@@ -109,13 +110,14 @@ class PeripheralAdmissionTests(unittest.TestCase):
             root = Path(temporary)
             self.neo(root)
             self.firmware(root, 'apple/tpmtfw-j700.bin', 'apple/j700-aop-als-cal.bin', *MT7932_FIRMWARE)
+            # In initrd (bluetooth=False), Wi-Fi and Bluetooth are deferred to real root.
             calls, stderr = self.admit(root, NEO)
-            self.assertEqual(calls, ['xhci-pci', 'dockchannel-hid', 'aop', 'mt7932-fullmac'], stderr)
+            self.assertEqual(calls, ['xhci-pci', 'dockchannel-hid', 'aop'], stderr)
             calls, stderr = self.admit(root, NEO, bluetooth=True)
             self.assertEqual(calls, ['xhci-pci', 'dockchannel-hid', 'aop', 'mt7932-fullmac', 'mt7932_bt_pcie'], stderr)
 
             (root / 'firmware' / MT7932_FIRMWARE[0]).unlink()
-            calls, stderr = self.admit(root, NEO)
+            calls, stderr = self.admit(root, NEO, bluetooth=True)
             self.assertEqual(calls, ['xhci-pci', 'dockchannel-hid', 'aop'])
             self.assertIn(b'required firmware is missing: ' + MT7932_FIRMWARE[0].encode(), stderr)
 
@@ -172,12 +174,13 @@ class PeripheralAdmissionTests(unittest.TestCase):
             root = Path(temporary)
             calls, stderr = self.admit(root, NEO)
             self.assertEqual(calls, ['xhci-pci', 'dockchannel-hid', 'aop'], stderr)
-        # An MT7932 behind wifi0 on another board is admitted as on the Neo.
+        # An MT7932 behind wifi0 on another board is admitted in real root as on the Neo.
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             self.firmware(root, 'apple/tpmtfw-j413.bin', *MT7932_FIRMWARE)
-            calls, stderr = self.admit(root, M2, radio='pci14c3,7932', trackpad_firmware='apple/tpmtfw-j413.bin')
-            self.assertEqual(calls, ['xhci-pci', 'dockchannel-hid', 'aop', 'mt7932-fullmac'], stderr)
+            calls, stderr = self.admit(root, M2, radio='pci14c3,7932', trackpad_firmware='apple/tpmtfw-j413.bin',
+                                       bluetooth=True)
+            self.assertEqual(calls, ['xhci-pci', 'dockchannel-hid', 'aop', 'mt7932-fullmac', 'mt7932_bt_pcie'], stderr)
 
     def test_other_macs_keep_their_keyboard_driver(self):
         # M2 and later MacBooks use the same driver; desktops only load it.
@@ -316,18 +319,38 @@ class PeripheralAdmissionTests(unittest.TestCase):
         self.assertIn('udevadm wait --timeout=60 "$device"', script)
         self.assertNotIn('udevadm settle', script)
         # The keyboard is admitted before the disk unlock prompt, and the ESP
-        # wait (60 s) ends inside systemd's default start timeout (90 s), so a
-        # missing ESP cannot get the unit killed before admission.
+        # wait is bounded to 60 s instead of settling all of udev.
         self.assertIn('cryptsetup-pre.target', unit.split('Before=', 1)[1].splitlines()[0].split())
         self.assertNotIn('TimeoutStartSec', unit)
 
-    def esp_wait(self, root, appears_after, mode='initrd'):
+    def esp_wait(self, root, appears_after, mode='initrd', cmdline=None):
         """Run the handoff while the ESP's device node shows up late or never.
 
         The fake udevadm honours --timeout in 50 ms ticks, so the 60 s bound
-        is 3 s here; findmnt reports the ESP only once its node exists.
+        is 3 s here; findmnt reports the ESP only once its node exists. With a
+        command line, the handoff also sees an initrd whose only root is the
+        LUKS partition AURORA_ROOT, so it first looks for a plaintext root.
         """
         node = root / 'esp-node'
+        initrd = {}
+        if cmdline is not None:
+            node = root / 'dev/disk/by-partuuid/5a1e0001-0000-4000-8000-00000000e5b0'
+            node.parent.mkdir(parents=True)
+            (root / 'dev/disk/by-partlabel').mkdir()
+            (root / 'dev/disk/by-partlabel/AURORA_ROOT').touch()
+            (root / 'cmdline').write_text(cmdline + '\n')
+            (root / 'initrd-release').touch()
+            (root / 'blkid').write_text('#!/bin/sh\necho crypto_LUKS\n')
+            (root / 'blkid').chmod(0o755)
+            initrd = dict(
+                AURORA_INITRD_RELEASE=str(root / 'initrd-release'),
+                AURORA_INITRD_FIRSTBOOT=str(root / 'initrd-firstboot'),
+                AURORA_CRYPTTAB_INITRAMFS=str(root / 'crypttab.initramfs'),
+                AURORA_DECLINED_STAMP=str(root / 'initrd-root-declined'),
+                AURORA_IMAGE_LAYOUT=str(root / 'image-layout'),
+                AURORA_KERNEL_CMDLINE=str(root / 'cmdline'),
+                AURORA_DEV_ROOT=str(root / 'dev'),
+                AURORA_BLKID=str(root / 'blkid'))
         esp = root / 'esp'
         (esp / 'vendorfw').mkdir(parents=True)
         (esp / 'vendorfw/firmware.cpio').write_bytes(b'fixture')
@@ -364,6 +387,7 @@ class PeripheralAdmissionTests(unittest.TestCase):
             AURORA_FIRMWARE_SEARCH_PATH=str(root / 'search-path'),
             AURORA_TEST_ESP_NODE=str(node),
             AURORA_TEST_CALLS=str(root / 'calls'),
+            **initrd,
         )
         start = time.monotonic()
         handoff = subprocess.Popen(['bash', str(PACKAGE / 'load-vendor-firmware'), mode], env=env,
@@ -405,19 +429,43 @@ class PeripheralAdmissionTests(unittest.TestCase):
                 self.assertGreaterEqual(elapsed, 2.5)
                 self.assertLess(elapsed, 10)
 
-    def test_initrd_bundles_wireless_regulatory_db_and_rebuilds_on_upgrade(self):
+    def test_missing_esp_is_waited_for_once_before_an_encrypted_root(self):
+        # can_defer_initrd_handoff and the extraction both need the ESP. Avoid
+        # running two 60 s waits on the same missing ESP before admitting the
+        # keyboard for a disk unlock prompt.
+        cmdline = 'root=UUID=424a4a29-3396-479d-85d8-f61b6e2755b8 rw quiet splash'
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            status, stderr, calls, elapsed = self.esp_wait(root, appears_after=None, cmdline=cmdline)
+            self.assertEqual(status, 0, stderr)
+            self.assertIn(b'handoff failed; the real root will retry it', stderr)
+            self.assertEqual([c.split()[:3] for c in calls if c.startswith('udevadm wait')],
+                             [['udevadm', 'wait', '--timeout=60']])
+            self.assertEqual(calls[1:], ['modprobe xhci-pci', 'modprobe dockchannel-hid', 'modprobe aop'])
+            self.assertFalse((root / 'destination/.initrd-stage').exists())
+            # One bound of 60 ticks (3 s here), well short of a second one.
+            self.assertGreaterEqual(elapsed, 2.5)
+            self.assertLess(elapsed, 5.5)
+        # An ESP that shows up during that one wait is still used.
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            status, stderr, calls, elapsed = self.esp_wait(root, appears_after=0.5, cmdline=cmdline)
+            self.assertEqual(status, 0, stderr)
+            self.assertEqual(calls[1:], ['cpio', 'modprobe xhci-pci', 'modprobe dockchannel-hid', 'modprobe aop'])
+            self.assertLess(elapsed, 2.5)
+
+    def test_initrd_omits_radio_modules_and_keeps_wireless_regdb_for_real_root(self):
         install_hook = (PACKAGE / 'aurora-vendor.install').read_text().splitlines()
-        self.assertIn("  add_module 'mt7932-fullmac?'", install_hook)
-        self.assertIn("  add_module 'mt7932_bt_pcie?'", install_hook)
+        self.assertNotIn("  add_module 'mt7932-fullmac?'", install_hook)
+        self.assertNotIn("  add_module 'mt7932_bt_pcie?'", install_hook)
         self.assertNotIn('  add_module mt7932-fullmac', install_hook)
         self.assertNotIn('  add_module mt7932_bt_pcie', install_hook)
-        self.assertIn('  add_file /usr/lib/firmware/regulatory.db', install_hook)
-        self.assertIn('  add_file /usr/lib/firmware/regulatory.db.p7s', install_hook)
+        self.assertNotIn('  add_file /usr/lib/firmware/regulatory.db', install_hook)
+        self.assertNotIn('  add_file /usr/lib/firmware/regulatory.db.p7s', install_hook)
         alpm_hook = (PACKAGE / 'aurora-firmware.hook').read_text().splitlines()
-        for target in ('usr/lib/initcpio/install/aurora-vendor',
-                       'usr/lib/firmware/regulatory.db',
-                       'usr/lib/firmware/regulatory.db.p7s'):
-            self.assertIn(f'Target = {target}', alpm_hook)
+        self.assertIn('Target = usr/lib/initcpio/install/aurora-vendor', alpm_hook)
+        self.assertNotIn('Target = usr/lib/firmware/regulatory.db', alpm_hook)
+        self.assertNotIn('Target = usr/lib/firmware/regulatory.db.p7s', alpm_hook)
         self.assertTrue(any(l.startswith("Exec = /usr/bin/sh -c 'for preset in /etc/mkinitcpio.d/*.preset") and 'exec /usr/bin/mkinitcpio -P' in l for l in alpm_hook))
         pkgbuild = (PACKAGE / 'PKGBUILD').read_text()
         self.assertIn("'wireless-regdb'", pkgbuild)
@@ -521,7 +569,7 @@ class PeripheralAdmissionTests(unittest.TestCase):
             (root / 'esp/vendorfw/firmware.cpio').write_bytes(b'fixture')
             result, calls = self.firmware_handoff(root, root / 'esp')
             self.assertEqual(result.returncode, 0, result.stderr)
-            self.assertEqual(calls, ['cpio --quiet --extract --unconditional --no-absolute-filenames', 'admit 1'])
+            self.assertEqual(calls, ['cpio --quiet --extract --unconditional --no-absolute-filenames --io-size=131072', 'admit 1'])
             self.assertEqual((root / 'destination/vendorfw/.vendorfw.manifest').read_bytes(), b'fixture')
             self.assertEqual((root / 'search-path').read_text(), str(root / 'destination/vendorfw'))
 
@@ -549,7 +597,7 @@ class PeripheralAdmissionTests(unittest.TestCase):
                 self.assertEqual(result.returncode, status, result.stderr)
                 self.assertFalse((destination / '.vendorfw.cpio').exists(), 'the private copy is removed')
                 if status == 0:
-                    self.assertEqual(calls, ['cpio --quiet --extract --unconditional --no-absolute-filenames',
+                    self.assertEqual(calls, ['cpio --quiet --extract --unconditional --no-absolute-filenames --io-size=131072',
                                              'admit 1'])
                     self.assertEqual((destination / 'vendorfw/.vendorfw.manifest').read_bytes(), b'fixture')
                     self.assertEqual((root / 'search-path').read_text(), str(destination / 'vendorfw'))
@@ -654,6 +702,436 @@ class PeripheralAdmissionTests(unittest.TestCase):
                 )
                 self.assertEqual(res.returncode, 0, res.stderr)
                 self.assertEqual(res.stdout.strip(), good)
+
+    def initrd_defer_run(self, root, cmdline, *, fstypes=None, root_present=True,
+                         esp_present=True, sysfs_esp=None, blkid_partuuid_dev=None,
+                         aurora_root_present=False, crypttab=None,
+                         firstboot_pending=False, declined_uuid=None, mode='initrd',
+                         real_admission=False, cpio_body=None, image_layout=False):
+        """Run load-vendor-firmware in an initrd-like environment."""
+        fstypes = fstypes or {}
+        dev = root / 'dev'
+        (dev / 'disk/by-uuid').mkdir(parents=True, exist_ok=True)
+        (dev / 'disk/by-partuuid').mkdir(parents=True, exist_ok=True)
+        (dev / 'disk/by-partlabel').mkdir(parents=True, exist_ok=True)
+        sys_block = root / 'sys/class/block'
+        sys_block.mkdir(parents=True, exist_ok=True)
+        esp_uuid = '5a1e0001-0000-4000-8000-00000000e5b0'
+        root_uuid = '424a4a29-3396-479d-85d8-f61b6e2755b8'
+        if esp_present:
+            (dev / 'disk/by-partuuid' / esp_uuid).write_text('')
+        if sysfs_esp is not None:
+            (dev / sysfs_esp).write_text('')
+            blk = sys_block / sysfs_esp
+            blk.mkdir(parents=True, exist_ok=True)
+            (blk / 'uevent').write_text(
+                f'MAJOR=259\nMINOR=1\nDEVNAME={sysfs_esp}\nDEVTYPE=partition\nPARTUUID={esp_uuid.upper()}\n'
+            )
+        if blkid_partuuid_dev is not None:
+            (dev / blkid_partuuid_dev).write_text('')
+        if root_present:
+            (dev / 'disk/by-uuid' / root_uuid).write_text('')
+        if aurora_root_present:
+            (dev / 'disk/by-partlabel/AURORA_ROOT').write_text('')
+        esp = root / 'esp'
+        (esp / 'vendorfw').mkdir(parents=True, exist_ok=True)
+        (esp / 'vendorfw/firmware.cpio').write_bytes(b'fixture')
+        (root / 'cmdline').write_text(cmdline + '\n')
+        (root / 'initrd-release').write_text('ID=aurora\n')
+        (root / 'property').write_bytes(esp_uuid.encode() + b'\0')
+        crypttab_path = root / 'crypttab.initramfs'
+        if crypttab is not None:
+            crypttab_path.write_text(crypttab)
+        firstboot_path = root / 'initrd-firstboot'
+        if firstboot_pending:
+            firstboot_path.write_text('')
+        declined_path = root / 'initrd-root-declined'
+        if declined_uuid is not None:
+            declined_path.write_text(f'format=1\nphase=declined\nroot_uuid={declined_uuid}\n')
+        if image_layout:
+            (root / 'image-layout').write_text('format=1\n')
+        tools = root / 'bin'
+        tools.mkdir(exist_ok=True)
+        blkid_cases = '\n'.join(f'  *{k}) printf "%s\\n" "{v}" ;;' for k, v in fstypes.items())
+        blkid_partuuid_line = (
+            f'if [[ "$*" == *"-t PARTUUID={esp_uuid}"* ]]; then printf "%s\\n" "{dev / blkid_partuuid_dev}"; exit 0; fi\n'
+            if blkid_partuuid_dev is not None else ''
+        )
+        cpio_script = cpio_body or 'echo cpio >> "$AURORA_TEST_CALLS"; mkdir -p vendorfw; cat > vendorfw/.vendorfw.manifest'
+        for name, body in (
+            ('udevadm', 'echo "udevadm $*" >> "$AURORA_TEST_CALLS"\nexit 0'),
+            ('findmnt', f'echo "{esp}"'),
+            ('mount', 'echo "mount $*" >> "$AURORA_TEST_CALLS"; exit 32'),
+            ('cpio', cpio_script),
+            ('modprobe', 'echo "modprobe $1" >> "$AURORA_TEST_CALLS"'),
+            ('blkid', f'{blkid_partuuid_line}target="${{@: -1}}"\ncase "$target" in\n{blkid_cases}\nesac\n'),
+        ):
+            (tools / name).write_text(f'#!/bin/bash\n{body}\n')
+            (tools / name).chmod(0o755)
+        if real_admission:
+            self.neo(root)
+            self.firmware(root, 'apple/tpmtfw-j700.bin', 'apple/j700-aop-als-cal.bin', *MT7932_FIRMWARE)
+            admit = root / 'admit'
+            admit.write_text(f'#!/bin/sh\nexec sh "{PACKAGE / "aurora-peripheral-firmware.sh"}"\n')
+            admit.chmod(0o755)
+        else:
+            admit = root / 'admit'
+            admit.write_text(
+                '#!/bin/sh\n'
+                'echo "admit bt=${AURORA_ADMIT_BLUETOOTH:-0} input=${AURORA_ADMIT_INPUT_ONLY:-0}" >> "$AURORA_TEST_CALLS"\n'
+            )
+            admit.chmod(0o755)
+        calls = root / 'calls'
+        env = dict(
+            os.environ,
+            PATH=f'{tools}:{os.environ["PATH"]}',
+            AURORA_INITRD_RELEASE=str(root / 'initrd-release'),
+            AURORA_INITRD_FIRSTBOOT=str(firstboot_path),
+            AURORA_CRYPTTAB_INITRAMFS=str(crypttab_path),
+            AURORA_DECLINED_STAMP=str(declined_path),
+            AURORA_IMAGE_LAYOUT=str(root / 'image-layout'),
+            AURORA_DEV_ROOT=str(dev),
+            AURORA_SYS_BLOCK=str(sys_block),
+            AURORA_BLKID=str(tools / 'blkid'),
+            AURORA_DT_ROOT=str(root / 'dt'),
+            AURORA_MODPROBE=str(tools / 'modprobe'),
+            AURORA_SYS_MODULE=str(root / 'sys-module'),
+            AURORA_PCI_ROOT=str(root / 'pci'),
+            AURORA_ESP_PROPERTY=str(root / 'property'),
+            AURORA_KERNEL_CMDLINE=str(root / 'cmdline'),
+            AURORA_PERIPHERAL_ADMISSION=str(admit),
+            AURORA_FIRMWARE_DESTINATION=str(root / 'destination'),
+            AURORA_FIRMWARE_SEARCH_PATH=str(root / 'search-path'),
+            AURORA_TEST_CALLS=str(calls),
+        )
+        res = subprocess.run(['bash', str(PACKAGE / 'load-vendor-firmware'), mode],
+                             env=env, capture_output=True)
+        recorded = calls.read_text().splitlines() if calls.exists() else []
+        return res, recorded
+
+    def test_initrd_defers_vendor_firmware_and_admission_on_plaintext_root(self):
+        root_uuid = '424a4a29-3396-479d-85d8-f61b6e2755b8'
+        unit = (PACKAGE / 'aurora-vendor-firmware.service').read_text()
+        before_tokens = unit.split('Before=', 1)[1].splitlines()[0].split()
+        self.assertNotIn('sysroot.mount', before_tokens)
+        self.assertIn('cryptsetup-pre.target', before_tokens)
+        self.assertIn('aurora-initrd-root.service', before_tokens)
+        self.assertIn('initrd-cleanup.service', before_tokens)
+        install = (PACKAGE / 'aurora-vendor.install').read_text()
+        self.assertRegex(install, r'for binary in [^;]*\bmv\b')
+        self.assertIn('add_file /usr/lib/systemd/system/aurora-emergency-input.service', install)
+        self.assertIn(
+            'add_symlink /usr/lib/systemd/system/emergency.target.wants/aurora-emergency-input.service ../aurora-emergency-input.service',
+            install,
+        )
+
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            res, calls = self.initrd_defer_run(
+                root,
+                f'root=UUID={root_uuid} rw quiet splash',
+                fstypes={root_uuid: 'btrfs'},
+                crypttab='# comment-only crypttab\n\n',
+            )
+            self.assertEqual(res.returncode, 0, res.stderr)
+            self.assertIn(b'plaintext root detected; deferring', res.stderr)
+            self.assertEqual(calls, [])
+            self.assertFalse((root / 'destination/vendorfw').exists())
+            self.assertFalse((root / 'search-path').exists())
+
+    def test_initrd_runs_vendor_firmware_for_encrypted_and_special_boots(self):
+        root_uuid = '424a4a29-3396-479d-85d8-f61b6e2755b8'
+        cases = (
+            ('rd.luks.name', f'root=UUID={root_uuid} rd.luks.name={root_uuid}=root',
+             dict(fstypes={root_uuid: 'btrfs'})),
+            ('cryptdevice', f'cryptdevice=UUID={root_uuid}:root root=UUID={root_uuid}',
+             dict(fstypes={root_uuid: 'btrfs'})),
+            ('mapper root', 'root=/dev/mapper/root rw',
+             dict(fstypes={root_uuid: 'btrfs'})),
+            ('rd.break', f'root=UUID={root_uuid} rd.break',
+             dict(fstypes={root_uuid: 'btrfs'})),
+            ('emergency', f'root=UUID={root_uuid} emergency',
+             dict(fstypes={root_uuid: 'btrfs'})),
+            ('active crypttab', f'root=UUID={root_uuid} rw',
+             dict(fstypes={root_uuid: 'btrfs'}, crypttab=f'root UUID={root_uuid} none luks\n')),
+            ('firstboot marker', f'root=UUID={root_uuid} rw',
+             dict(fstypes={root_uuid: 'btrfs'}, firstboot_pending=True)),
+            ('crypto_LUKS root', f'root=UUID={root_uuid} rw',
+             dict(fstypes={root_uuid: 'crypto_LUKS'})),
+            ('aurora LUKS partition', f'root=UUID={root_uuid} rw',
+             dict(root_present=False, aurora_root_present=True,
+                  fstypes={'AURORA_ROOT': 'crypto_LUKS'})),
+            ('offline-encrypted despite stale stamp', f'root=UUID={root_uuid} rw',
+             dict(root_present=False, declined_uuid=root_uuid)),
+        )
+        for name, cmdline, kwargs in cases:
+            with self.subTest(name), tempfile.TemporaryDirectory() as temporary:
+                root = Path(temporary)
+                res, calls = self.initrd_defer_run(root, cmdline, **kwargs)
+                self.assertEqual(res.returncode, 0, res.stderr)
+                self.assertIn('cpio', calls, f'{name}: {calls}')
+                self.assertIn('admit bt=0 input=0', calls, f'{name}: {calls}')
+                self.assertEqual((root / 'search-path').read_text(), str(root / 'destination/vendorfw'))
+
+    def test_plaintext_root_extracts_beside_its_mount(self):
+        root_uuid = '424a4a29-3396-479d-85d8-f61b6e2755b8'
+        unit = (PACKAGE / 'aurora-vendor-firmware-stage.service').read_text().splitlines()
+        self.assertIn('ConditionPathExists=/run/aurora-firmware/.initrd-stage', unit)
+        self.assertIn('After=systemd-udevd.service aurora-vendor-firmware.service', unit)
+        # The pivot waits for it; the root's mount does not.
+        self.assertIn('Before=initrd-cleanup.service', unit)
+        self.assertEqual(len([line for line in unit if line.startswith('Before=')]), 1)
+        self.assertIn('SuccessExitStatus=143 SIGTERM', unit)
+        install = (PACKAGE / 'aurora-vendor.install').read_text()
+        self.assertIn('initrd.target.wants/aurora-vendor-firmware-stage.service', install)
+        self.assertIn('Target = usr/lib/aurora/initrd/aurora-vendor-firmware-stage.service',
+                      (PACKAGE / 'aurora-firmware.hook').read_text().splitlines())
+
+        # aurora-initrd-root's full path may mount the ESP read-write, so with an
+        # image layout only a root its fast path accepts is staged beside it.
+        for name, staged, kwargs in (
+                ('no aurora-initrd-root', True, {}),
+                ('finalized root', True, dict(image_layout=True, declined_uuid=root_uuid)),
+                ('no stamp', False, dict(image_layout=True)),
+                ("another root's stamp", False, dict(
+                    image_layout=True, declined_uuid='11111111-1111-1111-1111-111111111111'))):
+            with self.subTest(name), tempfile.TemporaryDirectory() as temporary:
+                root = Path(temporary)
+                res, calls = self.initrd_defer_run(root, f'root=UUID={root_uuid} rw',
+                                                   fstypes={root_uuid: 'btrfs'}, **kwargs)
+                self.assertEqual(res.returncode, 0, res.stderr)
+                self.assertIn(b'plaintext root detected; deferring', res.stderr)
+                self.assertEqual(calls, [])
+                self.assertEqual((root / 'destination/.initrd-stage').exists(), staged)
+
+        # Stage extracts without waiting on udev and without probing any device.
+        for name, kwargs in (('udev link', {}),
+                             ('sysfs only', dict(esp_present=False, sysfs_esp='nvme0n1p1'))):
+            with self.subTest(name), tempfile.TemporaryDirectory() as temporary:
+                root = Path(temporary)
+                res, calls = self.initrd_defer_run(root, f'root=UUID={root_uuid} rw', mode='stage', **kwargs)
+                self.assertEqual(res.returncode, 0, res.stderr)
+                self.assertEqual(calls, ['cpio'])
+                self.assertEqual((root / 'search-path').read_text(), str(root / 'destination/vendorfw'))
+
+        # The unlock path never leaves the flag: it extracts before the prompt.
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            self.initrd_defer_run(root, f'root=UUID={root_uuid} rw', fstypes={root_uuid: 'crypto_LUKS'})
+            self.assertFalse((root / 'destination/.initrd-stage').exists())
+
+    def test_stopped_extraction_releases_the_esp(self):
+        # systemd signals the whole control group. The mount must go, whether the
+        # signal lands in the extraction or while mount itself is finishing.
+        for name, slow in (('extracting', 'cpio'), ('mounting', 'mount')):
+            for sig in (signal.SIGTERM, signal.SIGINT):
+                with self.subTest(name, signal=sig), tempfile.TemporaryDirectory() as temporary:
+                    root = Path(temporary)
+                    tools = root / 'bin'
+                    tools.mkdir()
+                    esp_uuid = '5a1e0001-0000-4000-8000-00000000e5b0'
+                    (root / 'dev/disk/by-partuuid').mkdir(parents=True)
+                    (root / 'dev/disk/by-partuuid' / esp_uuid).touch()
+                    (root / 'property').write_text(esp_uuid)
+                    (root / 'cmdline').write_text('root=UUID=x\n')
+                    esp = root / 'mnt'
+                    (esp / 'vendorfw').mkdir(parents=True)
+                    (esp / 'vendorfw/firmware.cpio').write_bytes(b'fixture')
+                    script = root / 'load-vendor-firmware'
+                    script.write_text((PACKAGE / 'load-vendor-firmware').read_text()
+                                      .replace('/run/aurora-esp', str(esp)))
+                    hang = 'touch "$AURORA_TEST_READY"; exec sleep 20'
+                    for tool, body in (
+                            ('findmnt', 'exit 1'),
+                            ('mount', 'echo mount >> "$AURORA_TEST_CALLS"' + (f'; {hang}' if slow == 'mount' else '')),
+                            ('umount', 'echo "umount $*" >> "$AURORA_TEST_CALLS"'),
+                            ('cpio', hang if slow == 'cpio' else 'exit 1'),
+                            ('admit', 'echo admit >> "$AURORA_TEST_CALLS"')):
+                        (tools / tool).write_text(f'#!/bin/sh\n{body}\n')
+                        (tools / tool).chmod(0o755)
+                    env = dict(os.environ, PATH=f'{tools}:{os.environ["PATH"]}',
+                               AURORA_DEV_ROOT=str(root / 'dev'), AURORA_ESP_PROPERTY=str(root / 'property'),
+                               AURORA_KERNEL_CMDLINE=str(root / 'cmdline'),
+                               AURORA_PERIPHERAL_ADMISSION=str(tools / 'admit'),
+                               AURORA_FIRMWARE_DESTINATION=str(root / 'destination'),
+                               AURORA_FIRMWARE_SEARCH_PATH=str(root / 'search-path'),
+                               AURORA_TEST_READY=str(root / 'ready'), AURORA_TEST_CALLS=str(root / 'calls'))
+                    # A background job of a shell ignores SIGINT; a fresh session does not.
+                    run = subprocess.Popen(['bash', str(script), 'stage'], env=env, start_new_session=True,
+                                           stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+                    deadline = time.monotonic() + 10
+                    while not (root / 'ready').exists() and time.monotonic() < deadline:
+                        time.sleep(0.01)
+                    os.killpg(run.pid, sig)
+                    _, stderr = run.communicate(timeout=10)
+                    self.assertEqual(run.returncode, 128 + sig, stderr)
+                    self.assertEqual((root / 'calls').read_text().splitlines(), ['mount', f'umount {esp}'])
+                    self.assertEqual(list((root / 'destination').glob('vendorfw*')), [])
+                    self.assertFalse((root / 'search-path').exists())
+
+    def test_symlinked_vendorfw_in_the_archive_is_refused(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            (root / 'elsewhere').mkdir()
+            res, calls = self.initrd_defer_run(root, 'root=UUID=x', mode='extract',
+                                               cpio_body=f'ln -s "{root / "elsewhere"}" vendorfw')
+            self.assertEqual(res.returncode, 0, res.stderr)
+            self.assertIn(b'handoff failed', res.stderr)
+            self.assertFalse(os.path.lexists(root / 'destination/vendorfw'))
+            self.assertEqual(list((root / 'elsewhere').iterdir()), [])
+            self.assertFalse((root / 'search-path').exists())
+
+    def test_image_is_marked_until_firstboot_and_its_id_change_are_done(self):
+        stubs = 'add_module() { :; }; add_binary() { :; }; add_file() { :; }; add_symlink() { :; }\n'
+        for state, marked in ((None, False), ('pending', True), ('ids-changed', True)):
+            with self.subTest(state), tempfile.TemporaryDirectory() as temporary:
+                root = Path(temporary)
+                (root / 'firstboot').mkdir()
+                if state:
+                    (root / 'firstboot' / state).touch()
+                subprocess.run(['bash', '-c', stubs + 'source "$1"; build', 'test',
+                                str(PACKAGE / 'aurora-vendor.install')], check=True, capture_output=True,
+                               env=dict(os.environ, BUILDROOT=str(root / 'image'),
+                                        AURORA_FIRSTBOOT_STATE=str(root / 'firstboot')))
+                self.assertEqual((root / 'image/etc/aurora/initrd-firstboot').exists(), marked)
+
+    def test_early_input_does_not_hold_up_the_boot(self):
+        unit = (PACKAGE / 'aurora-early-input.service').read_text().splitlines()
+        self.assertIn('DefaultDependencies=no', unit)
+        # The trackpad and ASMedia probes read vendor firmware once.
+        self.assertIn('After=aurora-vendor-firmware-extract.service', unit)
+        self.assertEqual([line for line in unit if line.startswith('Before=')],
+                         ['Before=aurora-peripherals.service shutdown.target'])
+        self.assertFalse([line for line in unit if line.startswith('Wants=')])
+        self.assertIn('ExecStart=/usr/libexec/aurora/load-vendor-firmware input', unit)
+        self.assertIn('sysinit.target.wants/aurora-early-input.service', (PACKAGE / 'PKGBUILD').read_text())
+
+    def test_real_root_extract_mode_unpacks_without_probing_devices(self):
+        extract_unit = (PACKAGE / 'aurora-vendor-firmware-extract.service').read_text()
+        self.assertIn('ConditionPathExists=!/run/aurora-firmware/vendorfw/.vendorfw.manifest', extract_unit)
+        self.assertNotIn('After=systemd-udevd.service', extract_unit)
+        wants_tokens = extract_unit.split('Wants=', 1)[1].splitlines()[0].split()
+        before_tokens = extract_unit.split('Before=', 1)[1].splitlines()[0].split()
+        self.assertIn('cryptsetup-pre.target', wants_tokens)
+        self.assertIn('local-fs-pre.target', wants_tokens)
+        for target in ('systemd-udev-trigger.service', 'local-fs-pre.target', 'cryptsetup-pre.target'):
+            self.assertIn(target, before_tokens)
+        self.assertIn('ExecStart=/usr/libexec/aurora/load-vendor-firmware extract', extract_unit)
+
+        emergency_unit = (PACKAGE / 'aurora-emergency-input.service').read_text()
+        self.assertIn('Before=emergency.service', emergency_unit)
+        self.assertIn('ExecStart=/usr/libexec/aurora/load-vendor-firmware input', emergency_unit)
+
+        pkgbuild = (PACKAGE / 'PKGBUILD').read_text()
+        self.assertIn('aurora-vendor-firmware-extract.service', pkgbuild)
+        self.assertIn('sysinit.target.wants/aurora-vendor-firmware-extract.service', pkgbuild)
+        self.assertIn('aurora-emergency-input.service', pkgbuild)
+        self.assertIn('emergency.target.wants/aurora-emergency-input.service', pkgbuild)
+        self.assertIn('Target = usr/lib/systemd/system/aurora-emergency-input.service',
+                      (PACKAGE / 'aurora-firmware.hook').read_text().splitlines())
+
+        # Extract mode only unpacks: the coldplug waits for it, so it probes nothing.
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            res, calls = self.initrd_defer_run(root, 'root=UUID=x', mode='extract', real_admission=True)
+            self.assertEqual(res.returncode, 0, res.stderr)
+            self.assertEqual(calls, ['cpio'])
+            self.assertEqual((root / 'search-path').read_text(), str(root / 'destination/vendorfw'))
+
+        # Emergency input mode loads ONLY xhci-pci + dockchannel-hid without touching ESP or udev.
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            res, calls = self.initrd_defer_run(root, 'root=UUID=x', mode='input', esp_present=False,
+                                               real_admission=True)
+            self.assertEqual(res.returncode, 0, res.stderr)
+            self.assertEqual(calls, ['modprobe xhci-pci', 'modprobe dockchannel-hid'])
+            self.assertFalse((root / 'search-path').exists())
+
+        # When /dev/disk/by-partuuid/<uuid> is not yet populated before udev trigger,
+        # extract resolves the ESP via /sys/class/block/*/uevent without calling udevadm.
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            res, calls = self.initrd_defer_run(root, 'root=UUID=x', mode='extract',
+                                               esp_present=False, sysfs_esp='nvme0n1p1')
+            self.assertEqual(res.returncode, 0, res.stderr)
+            self.assertEqual(calls, ['cpio'])
+            self.assertEqual((root / 'search-path').read_text(), str(root / 'destination/vendorfw'))
+
+        # If sysfs uevent has no match, extract falls back to blkid -t PARTUUID=...
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            res, calls = self.initrd_defer_run(root, 'root=UUID=x', mode='extract',
+                                               esp_present=False, blkid_partuuid_dev='nvme0n1p2')
+            self.assertEqual(res.returncode, 0, res.stderr)
+            self.assertEqual(calls, ['cpio'])
+            self.assertEqual((root / 'search-path').read_text(), str(root / 'destination/vendorfw'))
+
+        # If neither by-partuuid, sysfs, nor blkid has the ESP, extract defers
+        # firmware without calling udevadm wait.
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            res, calls = self.initrd_defer_run(root, 'root=UUID=x', mode='extract', esp_present=False)
+            self.assertEqual(res.returncode, 0, res.stderr)
+            self.assertEqual(calls, [])
+            self.assertIn(b'deferring vendor firmware extraction', res.stderr)
+            self.assertFalse((root / 'search-path').exists())
+
+    def test_atomic_extraction_stages_in_temp_dir_and_cleans_stale_dirs(self):
+        # 1. Stale vendorfw.tmp.* from a prior killed run is cleaned up on start,
+        #    cpio runs inside a sibling temp dir (never touching destination/vendorfw
+        #    until mv), and an archive without .vendorfw.manifest gets one written
+        #    only after cpio succeeds.
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            stale = root / 'destination/vendorfw.tmp.99999'
+            stale.mkdir(parents=True)
+            (stale / 'leftover').write_text('stale')
+            cpio_body = (
+                'echo "cwd=$(basename "$PWD")" >> "$AURORA_TEST_CALLS"\n'
+                'if [ -e "../vendorfw" ]; then echo "LEAKED_DEST" >> "$AURORA_TEST_CALLS"; exit 9; fi\n'
+                'mkdir -p vendorfw\n'
+                'printf "fwdata" > vendorfw/test.bin\n'
+            )
+            res, calls = self.initrd_defer_run(root, 'root=UUID=x', mode='extract', cpio_body=cpio_body)
+            self.assertEqual(res.returncode, 0, res.stderr)
+            self.assertFalse(stale.exists(), 'stale temp dir must be removed on start')
+            self.assertEqual(list((root / 'destination').glob('vendorfw.tmp.*')), [])
+            self.assertTrue(any(c.startswith('cwd=vendorfw.tmp.') for c in calls), calls)
+            self.assertNotIn('LEAKED_DEST', calls)
+            self.assertEqual((root / 'destination/vendorfw/test.bin').read_text(), 'fwdata')
+            self.assertTrue((root / 'destination/vendorfw/.vendorfw.manifest').stat().st_size > 0)
+            self.assertEqual((root / 'search-path').read_text(), str(root / 'destination/vendorfw'))
+
+        # 2. Failed/interrupted cpio never exposes destination/vendorfw or a manifest.
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            cpio_body = (
+                'mkdir -p vendorfw\n'
+                'printf "partial-manifest" > vendorfw/.vendorfw.manifest\n'
+                'exit 2\n'
+            )
+            res, calls = self.initrd_defer_run(root, 'root=UUID=x', mode='extract', cpio_body=cpio_body)
+            self.assertEqual(res.returncode, 0, res.stderr)
+            self.assertFalse((root / 'destination/vendorfw').exists())
+            self.assertEqual(list((root / 'destination').glob('vendorfw.tmp.*')), [])
+            self.assertFalse((root / 'search-path').exists())
+            self.assertEqual(calls, [])
+
+        # 3. A dangling symlink at vendorfw/.vendorfw.manifest inside an archive
+        #    is refused without creating or overwriting the symlink target.
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            escape_target = root / 'escaped-manifest-target'
+            cpio_body = (
+                'mkdir -p vendorfw\n'
+                f'ln -s "{escape_target}" vendorfw/.vendorfw.manifest\n'
+            )
+            res, calls = self.initrd_defer_run(root, 'root=UUID=x', mode='extract', cpio_body=cpio_body)
+            self.assertEqual(res.returncode, 0, res.stderr)
+            self.assertIn(b'vendor firmware handoff failed', res.stderr)
+            self.assertFalse(escape_target.exists(), 'symlink target must never be written')
+            self.assertFalse((root / 'destination/vendorfw').exists())
+            self.assertFalse((root / 'search-path').exists())
 
 
 if __name__ == '__main__':
