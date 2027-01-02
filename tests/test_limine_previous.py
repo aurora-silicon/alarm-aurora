@@ -70,6 +70,45 @@ class PreviousKernelTests(lb.Fixture):
     def titles(self):
         return [l for l in self.conf.read_text().splitlines() if l.startswith('/')]
 
+    def interrupt(self):
+        """pacman stops while it unpacks: no hook after the transaction runs, and /boot is empty."""
+        self.update()
+        self.update('--keep-modules')
+        self.remove(OLD)
+        for f in ('vmlinuz-linux-aurora', 'initramfs-linux-aurora.img'):
+            (self.root / 'boot' / f).unlink()
+
+    def test_the_next_start_puts_the_modules_back_after_an_interrupted_update(self):
+        self.interrupt()
+        (self.dir / 'state').unlink()   # the ESP is not mounted that early
+        self.assertIn('pacman -S linux-aurora', self.update('--restore-modules').stdout)
+        d = self.modules / OLD
+        self.assertEqual((d / 'kernel/wifi.ko').read_text(), f'KO {OLD}')
+        self.assertTrue((d / 'modules.dep').is_file())
+        self.assertFalse((d / 'pkgbase').exists() or (d / 'vmlinuz').exists())
+        # It does nothing when they are there, or for another kernel.
+        self.assertEqual(self.update('--restore-modules').stdout, '')
+        self.boot(NEW)
+        self.assertEqual(self.update('--restore-modules').stdout, '')
+        self.assertFalse((self.modules / NEW).exists())
+
+    def test_a_retry_before_the_restart_keeps_the_modules_set_aside(self):
+        self.interrupt()
+        self.update('--keep-modules')
+        self.assertTrue((self.kept / OLD / 'modules.dep').is_file())
+        self.install(NEW)
+        self.update()
+        self.assertEqual(self.titles(), ['/Aurora Linux (linux-aurora)', f'/Aurora Linux (previous kernel {OLD})'])
+        self.assertEqual((self.modules / OLD / 'kernel/wifi.ko').read_text(), f'KO {OLD}')
+
+    def test_the_unit_runs_before_drivers_load_on_every_install(self):
+        unit = (BOOT / 'aurora-limine-modules.service').read_text()
+        self.assertIn('ExecStart=/usr/lib/aurora/aurora-limine-update --restore-modules\n', unit)
+        before = next(l for l in unit.splitlines() if l.startswith('Before='))
+        for name in ('systemd-udevd.service', 'systemd-udev-trigger.service', 'systemd-modules-load.service'):
+            self.assertIn(name, before)
+        self.assertIn('sysinit.target.wants/aurora-limine-modules.service', PKGBUILD)
+
     def test_turned_off_it_leaves_nothing_behind(self):
         write(self.off, '')
         self.update()

@@ -1,0 +1,13 @@
+[Unit]
+Description=Put the modules of the running kernel back after an unfinished update
+Documentation=https://github.com/aurora-silicon/alarm-aurora/blob/main/docs/limine-boot.md
+DefaultDependencies=no
+ConditionPathIsDirectory=/usr/lib/aurora/previous-modules
+ConditionPathExists=!/usr/lib/modules/%v/modules.dep
+After=systemd-remount-fs.service
+Before=kmod-static-nodes.service systemd-udevd.service systemd-udev-trigger.service systemd-modules-load.service sysinit.target shutdown.target
+Conflicts=shutdown.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/lib/aurora/aurora-limine-update --restore-modules
