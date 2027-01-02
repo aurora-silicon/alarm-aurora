@@ -15,12 +15,17 @@
 # unplugged secondary GPUs are removed and their DRM/GBM fds released so
 # replugging an eGPU does not leave stale devices or leak driver references,
 # and deferred cursor updates arriving during an in-flight page flip are
-# rescheduled when the flip completes instead of being dropped.
+# rescheduled when the flip completes instead of being dropped. YCbCr
+# COLOR_RANGE property lookup uses its own table index, Apple DCP zpos=0
+# hardware YUV video underlays use full-alpha primary swapchains with alpha=0
+# punch-hole compositing and skipped-paint underlay-only flips, and
+# zero-damage wl_surface.frame-only commits are paced on the view's timerfd
+# without waking ClutterFrameClock or VRR.
 # The same patches are in fedora-aurora's mutter package.
 pkgname=mutter-aurora
 _tag=51.2
 pkgver=51.2.aurora1
-pkgrel=4
+pkgrel=5
 pkgdesc="Window manager and compositor for GNOME, defaulting VRR-capable displays to variable refresh rate"
 url="https://gitlab.gnome.org/GNOME/mutter"
 arch=(aarch64)
@@ -114,6 +119,8 @@ source=(
   0012-kms-impl-device-Reschedule-deferred-cursor-updates-after-page-flip.patch
   0013-onscreen-native-Keep-VRR-on-and-hold-external-desktops-at-the-highest-rate.patch
   0014-kms-plane-fix-ycbcr-color-range-prop-index.patch
+  0015-backends-native-Add-Apple-DCP-zpos-0-hardware-underl.patch
+  0016-wayland-Pace-zero-damage-wl_surface.frame-commits-wi.patch
 )
 b2sums=('b5d7a1cab2f2b244dd0e5383893dfb0a86652cccf3a3ec004d36636e4bdd9251dc30606ad3cc783c0052850c0d9e7467b537e3b7464de7ebf2d11331e6fd0b53'
         'f989bc2ceb52aad3c6a23c439df3bbc672bc11d561a247d19971d30cc85ed5d42295de40f8e55b13404ed32aa44f12307c9f5b470f2e288d1c9c8329255c43bf'
@@ -130,7 +137,9 @@ b2sums=('b5d7a1cab2f2b244dd0e5383893dfb0a86652cccf3a3ec004d36636e4bdd9251dc30606
         '2fc4d4666933eb56649a7f6fb19ae72b6c41756a7eeb27a877abeaa343a646c69b6d2952db0b916a7eff37a67a6f98c5fc73f710db790937d899172d8c473e56'
         '8f117d2e334b87a406cfa7407b730fc6926561b9e18d5698dda450b347e3307e530325fe9bee1657e6afdb6d01f253880e235fce94811762d9ceb485b58fc54b'
         '814138d5fd82b00fbcf06cb7f5471ad8dd0374c245bd2173344a9b9291dac5bad27150dd6677336b28e7b546ca998afb1ed14935adc7a3efc6282339f1cbaaf8'
-        'f8b771b3bc1409bf09136ddea10c83fd384331ca81b42aac757f444ba0e9cd35946b860a3d44a6ab8bd8dc5f8e26b92acfae7dda3d4e267cd4b798e25e8ee9d8')
+        'f8b771b3bc1409bf09136ddea10c83fd384331ca81b42aac757f444ba0e9cd35946b860a3d44a6ab8bd8dc5f8e26b92acfae7dda3d4e267cd4b798e25e8ee9d8'
+        'd5cac55258a9744be3e6bd8c8f4cea4f133b1b67244016a13d7a29ab7c5eb606da00d35b981224591705a9713144fd85890de3010e3a10bec80e945e28c7f3b5'
+        '936f10159f4ddab52b4eec2692364ddae433145e56d30f9fa2ea3f679ef1c044f1e949663e8c137b80cb279948c99a1d94266ca645907f38b369046fb93374f2')
 
 prepare() {
   cd mutter
@@ -148,6 +157,8 @@ prepare() {
   git apply -v "../0012-kms-impl-device-Reschedule-deferred-cursor-updates-after-page-flip.patch"
   git apply -v "../0013-onscreen-native-Keep-VRR-on-and-hold-external-desktops-at-the-highest-rate.patch"
   git apply -v "../0014-kms-plane-fix-ycbcr-color-range-prop-index.patch"
+  git apply -v "../0015-backends-native-Add-Apple-DCP-zpos-0-hardware-underl.patch"
+  git apply -v "../0016-wayland-Pace-zero-damage-wl_surface.frame-commits-wi.patch"
 }
 
 build() {

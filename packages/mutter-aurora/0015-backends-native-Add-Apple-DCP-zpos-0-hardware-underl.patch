@@ -1,0 +1,3835 @@
+From d05241e5d11dd0e2db2833a82c24d392f122d9cb Mon Sep 17 00:00:00 2001
+From: AxxzyWasTaken <axxzytte@gmail.com>
+Date: Sat, 2 Jan 2027 16:11:42 +0000
+Subject: [PATCH 15/16] backends/native: Add Apple DCP zpos=0 hardware underlay
+ plane and fast-path
+
+Discover YUV-capable DRM_PLANE_TYPE_OVERLAY planes with a strict fixed
+underlay zpos topology (overlay_max_zpos < primary_min_zpos, e.g. Apple
+DCP immutable zpos=0 below primary zpos=1), excluding mutable-zpos GPUs
+and cleanly no-oping when absent or disabled via
+MUTTER_DEBUG_DISABLE_UNDERLAY=1 / MUTTER_NO_UNDERLAY=1.
+
+Enforce full-alpha primary formats (ARGB8888/ABGR8888 SDR, ABGR16161616F
+HDR) in both GBM surface and GBM BO swapchain paths only when a hardware
+underlay is assigned, paint an exact z-ordered alpha=0 punch-hole on the
+target primary onscreen (supporting rounded-corner mask textures via
+DST_OUT while preserving OSD/subtitles/popups above), ignore Chromium 1x1
+transparent single-pixel parent commits only when an actual subsurface
+descendant is active on the underlay, reject underlay during screencopy,
+PipeWire streaming, offscreen stage rendering, non-passthrough color
+pipelines, non-BT.709-limited YCbCr coefficients, or live blur effects
+above the video, derive CRTC destination rects from pixel-center edges,
+apply 0.01 px wp_viewport boundary clamping and Apple DCP 4x/2x scaler
+bounds, reconcile underlay state across failed/aborted/discarded flips
+without double result-listener registration, queue primary repair damage
+on enter/move/resize/exit, and commit underlay-only atomic flips via
+skipped-paint so video playback bypasses primary GPU compositing.
+
+Signed-off-by: AxxzyWasTaken <axxzytte@gmail.com>
+---
+ src/backends/meta-stage-private.h             |   3 +
+ src/backends/meta-stage.c                     |  31 +
+ src/backends/native/meta-crtc-kms.c           |  94 +-
+ src/backends/native/meta-crtc-kms.h           |   2 +
+ src/backends/native/meta-frame-native.c       |  59 ++
+ src/backends/native/meta-frame-native.h       |  20 +
+ .../native/meta-kms-impl-device-atomic.c      |  53 +-
+ src/backends/native/meta-kms-impl-device.c    |   2 +
+ src/backends/native/meta-kms-impl-device.h    |   1 +
+ src/backends/native/meta-kms-plane-private.h  |   1 +
+ src/backends/native/meta-kms-plane.c          | 143 +++
+ src/backends/native/meta-kms-plane.h          |  23 +
+ src/backends/native/meta-kms-update-private.h |  14 +
+ src/backends/native/meta-kms-update.c         |  26 +
+ src/backends/native/meta-kms-update.h         |   3 +
+ src/backends/native/meta-onscreen-native.c    | 689 +++++++++++++-
+ src/backends/native/meta-onscreen-native.h    |  14 +
+ src/common/meta-drm-format-helpers.c          |  58 ++
+ src/common/meta-drm-format-helpers.h          |   5 +
+ src/compositor/compositor-private.h           |   3 +
+ src/compositor/compositor.c                   |  27 +
+ src/compositor/meta-compositor-native.c       |  16 +
+ src/compositor/meta-compositor-view-native.c  | 868 +++++++++++++++++-
+ src/compositor/meta-compositor-view-native.h  |   7 +
+ src/compositor/meta-shaped-texture-private.h  |   4 +
+ src/compositor/meta-shaped-texture.c          | 168 +++-
+ src/compositor/meta-surface-actor-wayland.c   |  98 ++
+ src/compositor/meta-surface-actor-wayland.h   |   6 +
+ src/compositor/meta-surface-actor.c           |   9 +
+ src/compositor/meta-surface-actor.h           |   1 +
+ src/wayland/meta-wayland-buffer.c             |  34 +
+ src/wayland/meta-wayland-buffer.h             |   7 +
+ src/wayland/meta-wayland-dma-buf.c            | 156 +++-
+ src/wayland/meta-wayland-dma-buf.h            |  12 +
+ .../meta-wayland-single-pixel-buffer.c        |   6 +
+ .../meta-wayland-single-pixel-buffer.h        |   2 +
+ src/wayland/meta-wayland-surface-private.h    |  12 +
+ src/wayland/meta-wayland-surface.c            | 158 ++++
+ 38 files changed, 2806 insertions(+), 29 deletions(-)
+
+diff --git a/src/backends/meta-stage-private.h b/src/backends/meta-stage-private.h
+index ed3063c..6141542 100644
+--- a/src/backends/meta-stage-private.h
++++ b/src/backends/meta-stage-private.h
+@@ -79,6 +79,9 @@ META_EXPORT_TEST
+ void meta_stage_remove_watch (MetaStage      *stage,
+                               MetaStageWatch *watch);
+ 
++gboolean meta_stage_has_capture_watchers_for_view (MetaStage        *stage,
++                                                   ClutterStageView *view);
++
+ MetaStageRedrawClipFilter * meta_stage_add_redraw_clip_filter (MetaStage                     *stage,
+                                                                MetaStageRedrawClipFilterFunc  filter_func,
+                                                                gpointer                       user_data,
+diff --git a/src/backends/meta-stage.c b/src/backends/meta-stage.c
+index 750ee90..a730304 100644
+--- a/src/backends/meta-stage.c
++++ b/src/backends/meta-stage.c
+@@ -576,6 +576,37 @@ meta_stage_remove_watch (MetaStage      *stage,
+   g_assert (removed);
+ }
+ 
++gboolean
++meta_stage_has_capture_watchers_for_view (MetaStage        *stage,
++                                          ClutterStageView *view)
++{
++  static const MetaStageWatchPhase capture_phases[] = {
++    META_STAGE_WATCH_AFTER_ACTOR_PAINT,
++    META_STAGE_WATCH_AFTER_OVERLAY_PAINT,
++    META_STAGE_WATCH_AFTER_PAINT,
++  };
++  unsigned int p;
++
++  for (p = 0; p < G_N_ELEMENTS (capture_phases); p++)
++    {
++      GPtrArray *watchers = stage->watchers[capture_phases[p]];
++      unsigned int i;
++
++      if (!watchers)
++        continue;
++
++      for (i = 0; i < watchers->len; i++)
++        {
++          MetaStageWatch *watch = g_ptr_array_index (watchers, i);
++
++          if (watch->view == NULL || watch->view == view)
++            return TRUE;
++        }
++    }
++
++  return FALSE;
++}
++
+ MetaStageRedrawClipFilter *
+ meta_stage_add_redraw_clip_filter (MetaStage                     *stage,
+                                    MetaStageRedrawClipFilterFunc  filter_func,
+diff --git a/src/backends/native/meta-crtc-kms.c b/src/backends/native/meta-crtc-kms.c
+index 32a6bb0..255aec4 100644
+--- a/src/backends/native/meta-crtc-kms.c
++++ b/src/backends/native/meta-crtc-kms.c
+@@ -54,6 +54,7 @@ struct _MetaCrtcKms
+ 
+   MetaKmsPlane *assigned_primary_plane;
+   MetaKmsPlane *assigned_cursor_plane;
++  MetaKmsPlane *assigned_underlay_plane;
+ };
+ 
+ static GQuark kms_crtc_crtc_kms_quark;
+@@ -299,6 +300,7 @@ typedef struct _CrtcKmsAssignment
+ {
+   MetaKmsPlane *primary_plane;
+   MetaKmsPlane *cursor_plane;
++  MetaKmsPlane *underlay_plane;
+ } CrtcKmsAssignment;
+ 
+ static gboolean
+@@ -329,7 +331,9 @@ is_plane_assigned (MetaKmsPlane     *plane,
+             return TRUE;
+           break;
+         case META_KMS_PLANE_TYPE_OVERLAY:
+-          g_assert_not_reached ();
++          if (kms_assignment->underlay_plane == plane)
++            return TRUE;
++          break;
+         }
+     }
+ 
+@@ -347,6 +351,7 @@ crtc_assigned_plane (MetaCrtcKms      *crtc_kms,
+     case META_KMS_PLANE_TYPE_CURSOR:
+       return crtc_kms->assigned_cursor_plane;
+     case META_KMS_PLANE_TYPE_OVERLAY:
++      return crtc_kms->assigned_underlay_plane;
+     default:
+       g_assert_not_reached ();
+     }
+@@ -426,6 +431,80 @@ find_unassigned_plane (MetaCrtcKms      *crtc_kms,
+   return NULL;
+ }
+ 
++static MetaKmsPlane *
++find_unassigned_underlay_plane (MetaCrtcKms  *crtc_kms,
++                                MetaKmsPlane *primary_plane,
++                                GPtrArray    *crtc_assignments)
++{
++  MetaKmsCrtc *kms_crtc = meta_crtc_kms_get_kms_crtc (crtc_kms);
++  MetaKmsDevice *kms_device = meta_kms_crtc_get_device (kms_crtc);
++  MetaKmsPlane *best_plane = NULL;
++  unsigned int best_format_count = 0;
++  uint64_t best_zpos = G_MAXUINT64;
++  GList *l;
++
++  if (meta_kms_plane_is_underlay_disabled ())
++    return NULL;
++
++  if (crtc_kms->assigned_underlay_plane &&
++      meta_kms_plane_is_usable_with (crtc_kms->assigned_underlay_plane, kms_crtc) &&
++      meta_kms_plane_is_underlay_for (crtc_kms->assigned_underlay_plane, primary_plane) &&
++      !is_plane_assigned (crtc_kms->assigned_underlay_plane,
++                          META_KMS_PLANE_TYPE_OVERLAY,
++                          crtc_assignments))
++    {
++      return crtc_kms->assigned_underlay_plane;
++    }
++
++  for (l = meta_kms_device_get_planes (kms_device); l; l = l->next)
++    {
++      MetaKmsPlane *kms_plane = l->data;
++      unsigned int format_count;
++      uint64_t min_zpos = 0;
++
++      if (!meta_kms_plane_is_underlay_for (kms_plane, primary_plane))
++        continue;
++
++      if (!meta_kms_plane_is_usable_with (kms_plane, kms_crtc))
++        continue;
++
++      if (is_plane_assigned (kms_plane, META_KMS_PLANE_TYPE_OVERLAY,
++                             crtc_assignments))
++        continue;
++
++      if (is_plane_active (kms_device, kms_plane))
++        continue;
++
++      format_count = meta_kms_plane_get_format_count (kms_plane);
++      meta_kms_plane_get_zpos_range (kms_plane, &min_zpos, NULL);
++
++      if (!best_plane ||
++          format_count > best_format_count ||
++          (format_count == best_format_count && min_zpos < best_zpos))
++        {
++          best_plane = kms_plane;
++          best_format_count = format_count;
++          best_zpos = min_zpos;
++        }
++    }
++
++  if (best_plane)
++    {
++      meta_topic (META_DEBUG_KMS,
++                  "Assigned underlay plane %u (zpos=%" G_GUINT64_FORMAT ", "
++                  "formats=%u) below primary plane %u (zpos=%" G_GUINT64_FORMAT ") "
++                  "for CRTC %u",
++                  meta_kms_plane_get_id (best_plane),
++                  best_zpos,
++                  best_format_count,
++                  meta_kms_plane_get_id (primary_plane),
++                  meta_kms_plane_get_zpos (primary_plane),
++                  meta_kms_crtc_get_id (kms_crtc));
++    }
++
++  return best_plane;
++}
++
+ static gboolean
+ meta_crtc_kms_assign_extra (MetaCrtc            *crtc,
+                             MetaCrtcAssignment  *crtc_assignment,
+@@ -435,6 +514,7 @@ meta_crtc_kms_assign_extra (MetaCrtc            *crtc,
+   MetaCrtcKms *crtc_kms = META_CRTC_KMS (crtc);
+   MetaKmsPlane *primary_plane;
+   MetaKmsPlane *cursor_plane;
++  MetaKmsPlane *underlay_plane;
+   CrtcKmsAssignment *kms_assignment;
+ 
+   primary_plane = find_unassigned_plane (crtc_kms, META_KMS_PLANE_TYPE_PRIMARY,
+@@ -453,10 +533,13 @@ meta_crtc_kms_assign_extra (MetaCrtc            *crtc,
+ 
+   cursor_plane = find_unassigned_plane (crtc_kms, META_KMS_PLANE_TYPE_CURSOR,
+                                         crtc_assignments);
++  underlay_plane = find_unassigned_underlay_plane (crtc_kms, primary_plane,
++                                                   crtc_assignments);
+ 
+   kms_assignment = g_new0 (CrtcKmsAssignment, 1);
+   kms_assignment->primary_plane = primary_plane;
+   kms_assignment->cursor_plane = cursor_plane;
++  kms_assignment->underlay_plane = underlay_plane;
+ 
+   crtc_assignment->backend_private = kms_assignment;
+   crtc_assignment->backend_private_destroy = g_free;
+@@ -474,6 +557,7 @@ meta_crtc_kms_set_config (MetaCrtc             *crtc,
+ 
+   crtc_kms->assigned_primary_plane = kms_assignment->primary_plane;
+   crtc_kms->assigned_cursor_plane = kms_assignment->cursor_plane;
++  crtc_kms->assigned_underlay_plane = kms_assignment->underlay_plane;
+ }
+ 
+ void
+@@ -483,6 +567,7 @@ meta_crtc_kms_assign_planes (MetaCrtcKms  *crtc_kms,
+ {
+   crtc_kms->assigned_primary_plane = primary_plane;
+   crtc_kms->assigned_cursor_plane = cursor_plane;
++  crtc_kms->assigned_underlay_plane = NULL;
+ }
+ 
+ static void
+@@ -495,6 +580,7 @@ meta_crtc_kms_unset_config (MetaCrtc *crtc)
+ 
+   crtc_kms->assigned_primary_plane = NULL;
+   crtc_kms->assigned_cursor_plane = NULL;
++  crtc_kms->assigned_underlay_plane = NULL;
+ }
+ 
+ static gboolean
+@@ -540,6 +626,12 @@ meta_crtc_kms_get_assigned_primary_plane (MetaCrtcKms *crtc_kms)
+   return crtc_kms->assigned_primary_plane;
+ }
+ 
++MetaKmsPlane *
++meta_crtc_kms_get_assigned_underlay_plane (MetaCrtcKms *crtc_kms)
++{
++  return crtc_kms->assigned_underlay_plane;
++}
++
+ static GList *
+ generate_crtc_connector_list (MetaGpu  *gpu,
+                               MetaCrtc *crtc)
+diff --git a/src/backends/native/meta-crtc-kms.h b/src/backends/native/meta-crtc-kms.h
+index a2d2eba..0e19652 100644
+--- a/src/backends/native/meta-crtc-kms.h
++++ b/src/backends/native/meta-crtc-kms.h
+@@ -41,6 +41,8 @@ MetaKmsPlane * meta_crtc_kms_get_assigned_primary_plane (MetaCrtcKms *crtc_kms);
+ 
+ MetaKmsPlane * meta_crtc_kms_get_assigned_cursor_plane (MetaCrtcKms *crtc_kms);
+ 
++MetaKmsPlane * meta_crtc_kms_get_assigned_underlay_plane (MetaCrtcKms *crtc_kms);
++
+ void meta_crtc_kms_assign_planes (MetaCrtcKms  *crtc_kms,
+                                   MetaKmsPlane *primary_plane,
+                                   MetaKmsPlane *cursor_plane);
+diff --git a/src/backends/native/meta-frame-native.c b/src/backends/native/meta-frame-native.c
+index 96cd15e..ebf5871 100644
+--- a/src/backends/native/meta-frame-native.c
++++ b/src/backends/native/meta-frame-native.c
+@@ -34,6 +34,11 @@ struct _MetaFrameNative
+   MetaDrmBuffer *buffer;
+   CoglScanout *scanout;
+ 
++  MetaDrmBuffer *underlay_buffer;
++  CoglScanout *underlay_scanout;
++  gboolean underlay_disable;
++  gboolean is_underlay_only;
++
+   MetaKmsUpdate *kms_update;
+ 
+   GSource *kms_ready_source;
+@@ -54,6 +59,8 @@ meta_frame_native_release (ClutterFrame *frame)
+   g_clear_pointer (&frame_native->kms_ready_source, g_source_destroy);
+   g_clear_object (&frame_native->buffer);
+   g_clear_object (&frame_native->scanout);
++  g_clear_object (&frame_native->underlay_buffer);
++  g_clear_object (&frame_native->underlay_scanout);
+ }
+ 
+ MetaFrameNative *
+@@ -200,6 +207,58 @@ meta_frame_native_get_scanout (MetaFrameNative *frame_native)
+   return frame_native->scanout;
+ }
+ 
++void
++meta_frame_native_set_underlay_buffer (MetaFrameNative *frame_native,
++                                       MetaDrmBuffer   *buffer)
++{
++  g_set_object (&frame_native->underlay_buffer, buffer);
++}
++
++MetaDrmBuffer *
++meta_frame_native_get_underlay_buffer (MetaFrameNative *frame_native)
++{
++  return frame_native->underlay_buffer;
++}
++
++void
++meta_frame_native_set_underlay_scanout (MetaFrameNative *frame_native,
++                                        CoglScanout     *scanout)
++{
++  g_set_object (&frame_native->underlay_scanout, scanout);
++}
++
++CoglScanout *
++meta_frame_native_get_underlay_scanout (MetaFrameNative *frame_native)
++{
++  return frame_native->underlay_scanout;
++}
++
++void
++meta_frame_native_set_underlay_disable (MetaFrameNative *frame_native,
++                                        gboolean         disable)
++{
++  frame_native->underlay_disable = disable;
++}
++
++gboolean
++meta_frame_native_get_underlay_disable (MetaFrameNative *frame_native)
++{
++  return frame_native->underlay_disable;
++}
++
++void
++meta_frame_native_set_is_underlay_only (MetaFrameNative *frame_native,
++                                        gboolean         is_underlay_only)
++{
++  frame_native->is_underlay_only = is_underlay_only;
++}
++
++gboolean
++meta_frame_native_is_underlay_only (MetaFrameNative *frame_native)
++{
++  return frame_native->is_underlay_only;
++}
++
+ void
+ meta_frame_native_set_damage (MetaFrameNative *frame_native,
+                               const MtkRegion *damage)
+diff --git a/src/backends/native/meta-frame-native.h b/src/backends/native/meta-frame-native.h
+index 0f364b8..10e2374 100644
+--- a/src/backends/native/meta-frame-native.h
++++ b/src/backends/native/meta-frame-native.h
+@@ -52,6 +52,26 @@ void meta_frame_native_set_scanout (MetaFrameNative *frame_native,
+ 
+ CoglScanout * meta_frame_native_get_scanout (MetaFrameNative *frame_native);
+ 
++void meta_frame_native_set_underlay_buffer (MetaFrameNative *frame_native,
++                                            MetaDrmBuffer   *buffer);
++
++MetaDrmBuffer * meta_frame_native_get_underlay_buffer (MetaFrameNative *frame_native);
++
++void meta_frame_native_set_underlay_scanout (MetaFrameNative *frame_native,
++                                             CoglScanout     *scanout);
++
++CoglScanout * meta_frame_native_get_underlay_scanout (MetaFrameNative *frame_native);
++
++void meta_frame_native_set_underlay_disable (MetaFrameNative *frame_native,
++                                             gboolean         disable);
++
++gboolean meta_frame_native_get_underlay_disable (MetaFrameNative *frame_native);
++
++void meta_frame_native_set_is_underlay_only (MetaFrameNative *frame_native,
++                                             gboolean         is_underlay_only);
++
++gboolean meta_frame_native_is_underlay_only (MetaFrameNative *frame_native);
++
+ void
+ meta_frame_native_set_damage (MetaFrameNative *frame_native,
+                               const MtkRegion *damage);
+diff --git a/src/backends/native/meta-kms-impl-device-atomic.c b/src/backends/native/meta-kms-impl-device-atomic.c
+index 8c8da83..b800942 100644
+--- a/src/backends/native/meta-kms-impl-device-atomic.c
++++ b/src/backends/native/meta-kms-impl-device-atomic.c
+@@ -633,8 +633,24 @@ process_plane_assignment (MetaKmsImplDevice  *impl_device,
+             return FALSE;
+         }
+ 
+-      if (plane_assignment->flags & META_KMS_ASSIGN_PLANE_FLAG_DISABLE_IMPLICIT_SYNC &&
++      if (plane_assignment->in_fence_fd >= 0 &&
+           !meta_kms_update_get_mode_sets (update))
++        {
++          g_autoptr (GError) local_error = NULL;
++
++          if (!add_plane_property (impl_device,
++                                   plane, req,
++                                   META_KMS_PLANE_PROP_IN_FENCE_FD,
++                                   plane_assignment->in_fence_fd,
++                                   &local_error))
++            {
++              meta_topic (META_DEBUG_KMS,
++                          "add_plane_property failed for explicit IN_FENCE_FD: %s",
++                          local_error->message);
++            }
++        }
++      else if (plane_assignment->flags & META_KMS_ASSIGN_PLANE_FLAG_DISABLE_IMPLICIT_SYNC &&
++               !meta_kms_update_get_mode_sets (update))
+         {
+           int signaled_sync_file;
+ 
+@@ -658,6 +674,17 @@ process_plane_assignment (MetaKmsImplDevice  *impl_device,
+             }
+         }
+ 
++      if (plane_assignment->zpos.has_update &&
++          meta_kms_plane_get_prop_id (plane, META_KMS_PLANE_PROP_ZPOS))
++        {
++          if (!add_plane_property (impl_device,
++                                   plane, req,
++                                   META_KMS_PLANE_PROP_ZPOS,
++                                   plane_assignment->zpos.value,
++                                   error))
++            return FALSE;
++        }
++
+       if (plane_assignment->cursor_hotspot.has_update)
+         {
+           struct {
+@@ -715,6 +742,30 @@ process_plane_assignment (MetaKmsImplDevice  *impl_device,
+                                    error))
+             return FALSE;
+         }
++
++      if (meta_kms_plane_get_plane_type (plane) == META_KMS_PLANE_TYPE_OVERLAY)
++        {
++          static const MetaKmsPlaneProp zero_props[] = {
++            META_KMS_PLANE_PROP_SRC_X,
++            META_KMS_PLANE_PROP_SRC_Y,
++            META_KMS_PLANE_PROP_SRC_W,
++            META_KMS_PLANE_PROP_SRC_H,
++            META_KMS_PLANE_PROP_CRTC_X,
++            META_KMS_PLANE_PROP_CRTC_Y,
++            META_KMS_PLANE_PROP_CRTC_W,
++            META_KMS_PLANE_PROP_CRTC_H,
++          };
++
++          for (i = 0; i < G_N_ELEMENTS (zero_props); i++)
++            {
++              if (!add_plane_property (impl_device,
++                                       plane, req,
++                                       zero_props[i],
++                                       0,
++                                       error))
++                return FALSE;
++            }
++        }
+     }
+ 
+   if (plane_assignment->rotation)
+diff --git a/src/backends/native/meta-kms-impl-device.c b/src/backends/native/meta-kms-impl-device.c
+index b1e9459..ddd5230 100644
+--- a/src/backends/native/meta-kms-impl-device.c
++++ b/src/backends/native/meta-kms-impl-device.c
+@@ -946,6 +946,7 @@ meta_kms_impl_device_update_prop_table (MetaKmsImplDevice *impl_device,
+ 
+       prop->prop_id = 0;
+       prop->value = 0;
++      prop->is_immutable = FALSE;
+ 
+       for (j = 0; j < prop->num_enum_values; j++)
+         {
+@@ -985,6 +986,7 @@ meta_kms_impl_device_update_prop_table (MetaKmsImplDevice *impl_device,
+         }
+ 
+       prop->prop_id = prop_id;
++      prop->is_immutable = !!(drm_prop->flags & DRM_MODE_PROP_IMMUTABLE);
+ 
+       if (prop->type == DRM_MODE_PROP_BITMASK ||
+           prop->type == DRM_MODE_PROP_ENUM)
+diff --git a/src/backends/native/meta-kms-impl-device.h b/src/backends/native/meta-kms-impl-device.h
+index 5717392..7a52ef0 100644
+--- a/src/backends/native/meta-kms-impl-device.h
++++ b/src/backends/native/meta-kms-impl-device.h
+@@ -72,6 +72,7 @@ struct _MetaKmsProp
+ 
+   uint32_t prop_id;
+   uint64_t value;
++  gboolean is_immutable;
+ };
+ 
+ #define META_TYPE_KMS_IMPL_DEVICE (meta_kms_impl_device_get_type ())
+diff --git a/src/backends/native/meta-kms-plane-private.h b/src/backends/native/meta-kms-plane-private.h
+index c34488e..51eaebc 100644
+--- a/src/backends/native/meta-kms-plane-private.h
++++ b/src/backends/native/meta-kms-plane-private.h
+@@ -45,6 +45,7 @@ typedef enum _MetaKmsPlaneProp
+   META_KMS_PLANE_PROP_SIZE_HINTS,
+   META_KMS_PLANE_PROP_YCBCR_COLOR_ENCODING,
+   META_KMS_PLANE_PROP_YCBCR_COLOR_RANGE,
++  META_KMS_PLANE_PROP_ZPOS,
+   META_KMS_PLANE_N_PROPS
+ } MetaKmsPlaneProp;
+ 
+diff --git a/src/backends/native/meta-kms-plane.c b/src/backends/native/meta-kms-plane.c
+index c6b47f1..2301ef6 100644
+--- a/src/backends/native/meta-kms-plane.c
++++ b/src/backends/native/meta-kms-plane.c
+@@ -239,6 +239,144 @@ meta_kms_plane_is_transform_handled (MetaKmsPlane        *plane,
+   return FALSE;
+ }
+ 
++void
++meta_kms_plane_update_set_zpos (MetaKmsPlane           *plane,
++                                MetaKmsPlaneAssignment *plane_assignment,
++                                uint64_t                zpos)
++{
++  MetaKmsProp *prop = &plane->prop_table.props[META_KMS_PLANE_PROP_ZPOS];
++
++  if (prop->prop_id == 0 || prop->is_immutable)
++    return;
++
++  if (zpos < prop->range_min)
++    zpos = prop->range_min;
++  if (zpos > prop->range_max)
++    zpos = prop->range_max;
++
++  meta_kms_plane_assignment_set_zpos (plane_assignment, zpos);
++}
++
++gboolean
++meta_kms_plane_has_zpos (MetaKmsPlane *plane)
++{
++  return plane->prop_table.props[META_KMS_PLANE_PROP_ZPOS].prop_id != 0;
++}
++
++gboolean
++meta_kms_plane_is_zpos_immutable (MetaKmsPlane *plane)
++{
++  MetaKmsProp *prop = &plane->prop_table.props[META_KMS_PLANE_PROP_ZPOS];
++
++  return prop->prop_id != 0 && prop->is_immutable;
++}
++
++uint64_t
++meta_kms_plane_get_zpos (MetaKmsPlane *plane)
++{
++  MetaKmsProp *prop = &plane->prop_table.props[META_KMS_PLANE_PROP_ZPOS];
++
++  if (prop->prop_id == 0)
++    return 0;
++
++  return prop->value;
++}
++
++gboolean
++meta_kms_plane_get_zpos_range (MetaKmsPlane *plane,
++                               uint64_t     *out_min,
++                               uint64_t     *out_max)
++{
++  MetaKmsProp *prop = &plane->prop_table.props[META_KMS_PLANE_PROP_ZPOS];
++
++  if (prop->prop_id == 0)
++    return FALSE;
++
++  if (out_min)
++    *out_min = prop->is_immutable ? prop->value : prop->range_min;
++  if (out_max)
++    *out_max = prop->is_immutable ? prop->value : prop->range_max;
++
++  return TRUE;
++}
++
++gboolean
++meta_kms_plane_supports_yuv (MetaKmsPlane *plane)
++{
++  GHashTableIter iter;
++  gpointer key;
++
++  g_hash_table_iter_init (&iter, plane->formats_modifiers);
++  while (g_hash_table_iter_next (&iter, &key, NULL))
++    {
++      uint32_t drm_format = GPOINTER_TO_UINT (key);
++
++      if (meta_drm_format_is_yuv (drm_format))
++        return TRUE;
++    }
++
++  return FALSE;
++}
++
++unsigned int
++meta_kms_plane_get_format_count (MetaKmsPlane *plane)
++{
++  return g_hash_table_size (plane->formats_modifiers);
++}
++
++gboolean
++meta_kms_plane_is_underlay_for (MetaKmsPlane *plane,
++                                MetaKmsPlane *primary_plane)
++{
++  uint64_t overlay_max_zpos = 0;
++  uint64_t primary_min_zpos = 0;
++
++  if (!plane || !primary_plane)
++    return FALSE;
++
++  if (plane->type != META_KMS_PLANE_TYPE_OVERLAY)
++    return FALSE;
++
++  if (!meta_kms_plane_supports_yuv (plane))
++    return FALSE;
++
++  if (!meta_kms_plane_has_zpos (plane) ||
++      !meta_kms_plane_has_zpos (primary_plane))
++    return FALSE;
++
++  /* Require a strict fixed-order underlay topology where the overlay's
++   * highest possible zpos sits strictly below the primary plane's lowest
++   * possible zpos (e.g. Apple DCP immutable overlay zpos=0 < primary zpos=1).
++   * Overlapping mutable-zpos GPUs are excluded so primary swapchains keep
++   * their default 10 bpc format.
++   */
++  if (!meta_kms_plane_get_zpos_range (plane, NULL, &overlay_max_zpos) ||
++      !meta_kms_plane_get_zpos_range (primary_plane, &primary_min_zpos, NULL))
++    return FALSE;
++
++  return overlay_max_zpos < primary_min_zpos;
++}
++
++static gboolean
++env_flag_enabled (const char *name)
++{
++  const char *val = g_getenv (name);
++
++  if (!val || !*val)
++    return FALSE;
++
++  return (g_strcmp0 (val, "1") == 0 ||
++          g_ascii_strcasecmp (val, "true") == 0 ||
++          g_ascii_strcasecmp (val, "yes") == 0);
++}
++
++gboolean
++meta_kms_plane_is_underlay_disabled (void)
++{
++  return (env_flag_enabled ("MUTTER_DEBUG_DISABLE_UNDERLAY") ||
++          env_flag_enabled ("MUTTER_NO_UNDERLAY"));
++}
++
+ gboolean
+ meta_kms_plane_is_color_encoding_handled (MetaKmsPlane                   *plane,
+                                           MetaKmsPlaneYCbCrColorEncoding  encoding)
+@@ -687,6 +825,11 @@ init_properties (MetaKmsPlane            *plane,
+           .num_enum_values = META_KMS_PLANE_YCBCR_COLOR_RANGE_N_PROPS,
+           .default_value = META_KMS_PLANE_YCBCR_COLOR_RANGE_LIMITED,
+         },
++      [META_KMS_PLANE_PROP_ZPOS] =
++        {
++          .name = "zpos",
++          .type = DRM_MODE_PROP_RANGE,
++        },
+     },
+     .rotation_bitmask = {
+       [META_KMS_PLANE_ROTATION_BIT_ROTATE_0] =
+diff --git a/src/backends/native/meta-kms-plane.h b/src/backends/native/meta-kms-plane.h
+index adcabfc..b2660c4 100644
+--- a/src/backends/native/meta-kms-plane.h
++++ b/src/backends/native/meta-kms-plane.h
+@@ -106,4 +106,27 @@ void meta_kms_plane_update_set_color_range (MetaKmsPlane                *plane,
+                                             MetaKmsPlaneAssignment      *plane_assignment,
+                                             MetaKmsPlaneYCbCrColorRange  range);
+ 
++void meta_kms_plane_update_set_zpos (MetaKmsPlane           *plane,
++                                     MetaKmsPlaneAssignment *plane_assignment,
++                                     uint64_t                zpos);
++
++gboolean meta_kms_plane_has_zpos (MetaKmsPlane *plane);
++
++gboolean meta_kms_plane_is_zpos_immutable (MetaKmsPlane *plane);
++
++uint64_t meta_kms_plane_get_zpos (MetaKmsPlane *plane);
++
++gboolean meta_kms_plane_get_zpos_range (MetaKmsPlane *plane,
++                                        uint64_t     *out_min,
++                                        uint64_t     *out_max);
++
++gboolean meta_kms_plane_supports_yuv (MetaKmsPlane *plane);
++
++unsigned int meta_kms_plane_get_format_count (MetaKmsPlane *plane);
++
++gboolean meta_kms_plane_is_underlay_for (MetaKmsPlane *plane,
++                                         MetaKmsPlane *primary_plane);
++
++gboolean meta_kms_plane_is_underlay_disabled (void);
++
+ const char * meta_kms_plane_type_to_string (MetaKmsPlaneType plane_type);
+diff --git a/src/backends/native/meta-kms-update-private.h b/src/backends/native/meta-kms-update-private.h
+index 9d5ab31..8a53638 100644
+--- a/src/backends/native/meta-kms-update-private.h
++++ b/src/backends/native/meta-kms-update-private.h
+@@ -92,6 +92,13 @@ typedef struct _MetaKmsPlaneAssignment
+     gboolean has_update;
+     MetaKmsPlaneYCbCrColorRange value;
+   } color_range;
++
++  struct {
++    gboolean has_update;
++    uint64_t value;
++  } zpos;
++
++  int in_fence_fd;
+ } MetaKmsPlaneAssignment;
+ 
+ typedef struct _MetaKmsModeSet
+@@ -193,6 +200,9 @@ void meta_kms_plane_assignment_set_color_encoding (MetaKmsPlaneAssignment
+ void meta_kms_plane_assignment_set_color_range (MetaKmsPlaneAssignment      *plane_assignment,
+                                                 MetaKmsPlaneYCbCrColorRange  range);
+ 
++void meta_kms_plane_assignment_set_zpos (MetaKmsPlaneAssignment *plane_assignment,
++                                         uint64_t                zpos);
++
+ META_EXPORT_TEST
+ MetaKmsPlaneAssignment * meta_kms_update_get_primary_plane_assignment (MetaKmsUpdate *update,
+                                                                        MetaKmsCrtc   *crtc);
+@@ -201,6 +211,10 @@ META_EXPORT_TEST
+ MetaKmsPlaneAssignment * meta_kms_update_get_cursor_plane_assignment (MetaKmsUpdate *update,
+                                                                       MetaKmsCrtc   *crtc);
+ 
++META_EXPORT_TEST
++MetaKmsPlaneAssignment * meta_kms_update_get_overlay_plane_assignment (MetaKmsUpdate *update,
++                                                                       MetaKmsCrtc   *crtc);
++
+ META_EXPORT_TEST
+ GList * meta_kms_update_get_plane_assignments (MetaKmsUpdate *update);
+ 
+diff --git a/src/backends/native/meta-kms-update.c b/src/backends/native/meta-kms-update.c
+index 475660e..398f6b8 100644
+--- a/src/backends/native/meta-kms-update.c
++++ b/src/backends/native/meta-kms-update.c
+@@ -182,6 +182,7 @@ meta_kms_fb_damage_free (MetaKmsFbDamage *fb_damage)
+ static void
+ meta_kms_plane_assignment_free (MetaKmsPlaneAssignment *plane_assignment)
+ {
++  g_clear_fd (&plane_assignment->in_fence_fd, NULL);
+   g_clear_pointer (&plane_assignment->fb_damage, meta_kms_fb_damage_free);
+   g_free (plane_assignment);
+ }
+@@ -289,6 +290,7 @@ meta_kms_update_assign_plane (MetaKmsUpdate          *update,
+     .src_rect = src_rect,
+     .dst_rect = dst_rect,
+     .flags = flags,
++    .in_fence_fd = -1,
+   };
+ 
+   update->plane_assignments = g_list_prepend (update->plane_assignments,
+@@ -317,6 +319,7 @@ meta_kms_update_unassign_plane (MetaKmsUpdate *update,
+     .crtc = crtc,
+     .plane = plane,
+     .buffer = NULL,
++    .in_fence_fd = -1,
+   };
+ 
+   update->plane_assignments = g_list_prepend (update->plane_assignments,
+@@ -695,6 +698,22 @@ meta_kms_plane_assignment_set_color_range (MetaKmsPlaneAssignment      *plane_as
+   plane_assignment->color_range.value = range;
+ }
+ 
++void
++meta_kms_plane_assignment_set_zpos (MetaKmsPlaneAssignment *plane_assignment,
++                                    uint64_t                zpos)
++{
++  plane_assignment->zpos.has_update = TRUE;
++  plane_assignment->zpos.value = zpos;
++}
++
++void
++meta_kms_plane_assignment_set_in_fence_fd (MetaKmsPlaneAssignment *plane_assignment,
++                                           int                     in_fence_fd)
++{
++  g_clear_fd (&plane_assignment->in_fence_fd, NULL);
++  plane_assignment->in_fence_fd = in_fence_fd;
++}
++
+ void
+ meta_kms_plane_assignment_set_cursor_hotspot (MetaKmsPlaneAssignment *plane_assignment,
+                                               int                     x,
+@@ -804,6 +823,13 @@ meta_kms_update_get_cursor_plane_assignment (MetaKmsUpdate *update,
+   return get_first_plane_assignment (update, crtc, META_KMS_PLANE_TYPE_CURSOR);
+ }
+ 
++MetaKmsPlaneAssignment *
++meta_kms_update_get_overlay_plane_assignment (MetaKmsUpdate *update,
++                                              MetaKmsCrtc   *crtc)
++{
++  return get_first_plane_assignment (update, crtc, META_KMS_PLANE_TYPE_OVERLAY);
++}
++
+ GList *
+ meta_kms_update_get_plane_assignments (MetaKmsUpdate *update)
+ {
+diff --git a/src/backends/native/meta-kms-update.h b/src/backends/native/meta-kms-update.h
+index eb8c9de..8a114ba 100644
+--- a/src/backends/native/meta-kms-update.h
++++ b/src/backends/native/meta-kms-update.h
+@@ -172,6 +172,9 @@ void meta_kms_update_set_target_presentation_time (MetaKmsUpdate *update,
+ void meta_kms_plane_assignment_set_fb_damage (MetaKmsPlaneAssignment *plane_assignment,
+                                               const MtkRegion        *region);
+ 
++void meta_kms_plane_assignment_set_in_fence_fd (MetaKmsPlaneAssignment *plane_assignment,
++                                                int                     in_fence_fd);
++
+ META_EXPORT_TEST
+ MetaKmsPlaneAssignment * meta_kms_update_assign_plane (MetaKmsUpdate          *update,
+                                                        MetaKmsCrtc            *crtc,
+diff --git a/src/backends/native/meta-onscreen-native.c b/src/backends/native/meta-onscreen-native.c
+index e86ee74..2447fdf 100644
+--- a/src/backends/native/meta-onscreen-native.c
++++ b/src/backends/native/meta-onscreen-native.c
+@@ -125,6 +125,7 @@ struct _MetaOnscreenNative
+    * - Avoid drmModeRmFB implicitly disabling the KMS plane it's assigned to
+    */
+   MetaDrmBuffer *presented_buffer;
++  gboolean presented_is_scanout;
+   graphene_rect_t presented_src_rect;
+   MtkRectangle presented_dst_rect;
+   ClutterFrame *posted_frame;
+@@ -132,6 +133,7 @@ struct _MetaOnscreenNative
+ 
+   struct {
+     struct gbm_surface *surface;
++    uint32_t format;
+ 
+     struct {
+       struct gbm_bo *gbm;
+@@ -143,6 +145,14 @@ struct _MetaOnscreenNative
+     } bos[3], *scanout, *front, *back;
+   } gbm;
+ 
++  struct {
++    MetaDrmBuffer *presented_buffer;
++    CoglScanout *presented_scanout;
++    CoglScanout *pending_scanout;
++    int pending_in_fence_fd;
++    gboolean pending_disable;
++  } underlay;
++
+   gboolean needs_flush;
+ 
+   gboolean vrr_allowed;
+@@ -179,6 +189,64 @@ init_secondary_gpu_state (MetaRendererNative  *renderer_native,
+                           CoglOnscreen        *onscreen,
+                           GError             **error);
+ 
++static gboolean
++onscreen_has_active_or_inflight_underlay (MetaOnscreenNative *onscreen_native);
++
++static void
++reconcile_failed_frame_underlay (CoglOnscreen *onscreen,
++                                 ClutterFrame *frame)
++{
++  MetaOnscreenNative *onscreen_native = META_ONSCREEN_NATIVE (onscreen);
++  MetaFrameNative *frame_native = meta_frame_native_from_frame (frame);
++  g_autoptr (CoglScanout) underlay_scanout = NULL;
++  gboolean underlay_disable;
++
++  underlay_scanout = meta_frame_native_get_underlay_scanout (frame_native);
++  if (underlay_scanout)
++    {
++      g_object_ref (underlay_scanout);
++      meta_frame_native_set_underlay_scanout (frame_native, NULL);
++      meta_frame_native_set_underlay_buffer (frame_native, NULL);
++    }
++
++  underlay_disable = meta_frame_native_get_underlay_disable (frame_native);
++  meta_frame_native_set_underlay_disable (frame_native, FALSE);
++
++  if (underlay_scanout)
++    {
++      cogl_scanout_notify_failed (underlay_scanout, onscreen);
++    }
++  else if (underlay_disable &&
++           onscreen_has_active_or_inflight_underlay (onscreen_native) &&
++           !onscreen_native->underlay.pending_scanout)
++    {
++      onscreen_native->underlay.pending_disable = TRUE;
++    }
++}
++
++static void
++abort_pending_underlay (CoglOnscreen *onscreen)
++{
++  MetaOnscreenNative *onscreen_native = META_ONSCREEN_NATIVE (onscreen);
++  g_autoptr (CoglScanout) pending_scanout = NULL;
++  gboolean had_pending_disable;
++
++  pending_scanout = g_steal_pointer (&onscreen_native->underlay.pending_scanout);
++  g_clear_fd (&onscreen_native->underlay.pending_in_fence_fd, NULL);
++  had_pending_disable = onscreen_native->underlay.pending_disable;
++  onscreen_native->underlay.pending_disable = FALSE;
++
++  if (pending_scanout)
++    {
++      cogl_scanout_notify_failed (pending_scanout, onscreen);
++    }
++  else if (had_pending_disable &&
++           onscreen_has_active_or_inflight_underlay (onscreen_native))
++    {
++      onscreen_native->underlay.pending_disable = TRUE;
++    }
++}
++
+ static void
+ render_source_remove_frame (GSource      *source,
+                             ClutterFrame *frame)
+@@ -521,9 +589,24 @@ notify_crtc_presented (MetaKmsCrtc      *kms_crtc,
+ 
+   notify_frame_info_complete (frame_info);
+ 
++  if (meta_frame_native_get_underlay_disable (frame_native))
++    {
++      g_clear_object (&onscreen_native->underlay.presented_buffer);
++      g_clear_object (&onscreen_native->underlay.presented_scanout);
++    }
++  else if (meta_frame_native_get_underlay_buffer (frame_native))
++    {
++      g_set_object (&onscreen_native->underlay.presented_buffer,
++                    meta_frame_native_get_underlay_buffer (frame_native));
++      g_set_object (&onscreen_native->underlay.presented_scanout,
++                    meta_frame_native_get_underlay_scanout (frame_native));
++    }
++
+   if (buffer)
+     {
+       g_set_object (&onscreen_native->presented_buffer, buffer);
++      onscreen_native->presented_is_scanout =
++        meta_frame_native_get_scanout (frame_native) != NULL;
+       get_primary_plane_rects (buffer,
+                                meta_frame_native_get_scanout (frame_native),
+                                &onscreen_native->presented_src_rect,
+@@ -642,6 +725,8 @@ page_flip_feedback_discarded (MetaKmsCrtc  *kms_crtc,
+         }
+     }
+ 
++  reconcile_failed_frame_underlay (onscreen, frame);
++
+   notify_frame_info_complete (frame_info);
+ 
+   meta_onscreen_native_clear_posted_fb (onscreen);
+@@ -752,6 +837,39 @@ assign_primary_plane (MetaCrtcKms            *crtc_kms,
+                                                    src_rect_fixed16,
+                                                    *dst_rect,
+                                                    flags);
++  {
++    MetaKmsPlane *underlay_kms_plane =
++      meta_crtc_kms_get_assigned_underlay_plane (crtc_kms);
++
++    if (underlay_kms_plane &&
++        !meta_kms_plane_is_zpos_immutable (primary_kms_plane))
++      {
++        uint64_t underlay_min_zpos = 0;
++        uint64_t primary_min_zpos = 0;
++        uint64_t primary_max_zpos = 0;
++
++        if (meta_kms_plane_get_zpos_range (underlay_kms_plane,
++                                           &underlay_min_zpos, NULL) &&
++            meta_kms_plane_get_zpos_range (primary_kms_plane,
++                                           &primary_min_zpos,
++                                           &primary_max_zpos))
++          {
++            uint64_t target_zpos = meta_kms_plane_get_zpos (primary_kms_plane);
++
++            if (target_zpos <= underlay_min_zpos)
++              target_zpos = underlay_min_zpos + 1;
++            if (target_zpos < primary_min_zpos)
++              target_zpos = primary_min_zpos;
++            if (target_zpos > primary_max_zpos)
++              target_zpos = primary_max_zpos;
++
++            if (target_zpos > underlay_min_zpos)
++              meta_kms_plane_update_set_zpos (primary_kms_plane,
++                                              plane_assignment,
++                                              target_zpos);
++          }
++      }
++  }
+   apply_transform (crtc_kms, plane_assignment, primary_kms_plane);
+   apply_color_encoding (plane_assignment, primary_kms_plane);
+   apply_color_range (plane_assignment, primary_kms_plane);
+@@ -759,6 +877,153 @@ assign_primary_plane (MetaCrtcKms            *crtc_kms,
+   return plane_assignment;
+ }
+ 
++static gboolean
++frame_has_staged_underlay (ClutterFrame *frame)
++{
++  MetaFrameNative *frame_native;
++
++  if (!frame)
++    return FALSE;
++
++  frame_native = meta_frame_native_from_frame (frame);
++  return (meta_frame_native_get_underlay_buffer (frame_native) != NULL &&
++          !meta_frame_native_get_underlay_disable (frame_native));
++}
++
++static gboolean
++onscreen_has_active_or_inflight_underlay (MetaOnscreenNative *onscreen_native)
++{
++  if (onscreen_native->underlay.presented_buffer != NULL)
++    return TRUE;
++
++  if (frame_has_staged_underlay (onscreen_native->posted_frame))
++    return TRUE;
++
++  if (frame_has_staged_underlay (onscreen_native->next_frame))
++    return TRUE;
++
++  return FALSE;
++}
++
++static gboolean
++onscreen_latest_primary_is_scanout (MetaOnscreenNative *onscreen_native)
++{
++  ClutterFrame *frames[2] = {
++    onscreen_native->next_frame,
++    onscreen_native->posted_frame,
++  };
++  size_t i;
++
++  for (i = 0; i < G_N_ELEMENTS (frames); i++)
++    {
++      MetaFrameNative *frame_native;
++
++      if (!frames[i])
++        continue;
++
++      frame_native = meta_frame_native_from_frame (frames[i]);
++      if (!meta_frame_native_get_buffer (frame_native))
++        continue;
++
++      return meta_frame_native_get_scanout (frame_native) != NULL;
++    }
++
++  return (onscreen_native->presented_buffer != NULL &&
++          onscreen_native->presented_is_scanout);
++}
++
++static MetaDrmBuffer *
++get_latest_composited_primary_buffer (MetaOnscreenNative *onscreen_native)
++{
++  ClutterFrame *frames[2] = {
++    onscreen_native->next_frame,
++    onscreen_native->posted_frame,
++  };
++  size_t i;
++
++  for (i = 0; i < G_N_ELEMENTS (frames); i++)
++    {
++      MetaFrameNative *frame_native;
++      MetaDrmBuffer *buffer;
++
++      if (!frames[i])
++        continue;
++
++      frame_native = meta_frame_native_from_frame (frames[i]);
++      buffer = meta_frame_native_get_buffer (frame_native);
++      if (!buffer)
++        continue;
++
++      if (meta_frame_native_get_scanout (frame_native) != NULL)
++        return NULL;
++
++      return buffer;
++    }
++
++  if (onscreen_native->presented_buffer &&
++      !onscreen_native->presented_is_scanout)
++    return onscreen_native->presented_buffer;
++
++  return NULL;
++}
++
++static MetaKmsPlaneAssignment *
++assign_underlay_plane (MetaCrtcKms            *crtc_kms,
++                       MetaDrmBuffer          *buffer,
++                       MetaKmsUpdate          *kms_update,
++                       MetaKmsAssignPlaneFlag  flags,
++                       const graphene_rect_t  *src_rect,
++                       const MtkRectangle     *dst_rect,
++                       int                     in_fence_fd)
++{
++  MetaCrtc *crtc = META_CRTC (crtc_kms);
++  MetaFixed16Rectangle src_rect_fixed16;
++  MetaKmsCrtc *kms_crtc;
++  MetaKmsPlane *underlay_kms_plane;
++  MetaKmsPlaneAssignment *plane_assignment;
++  uint64_t min_zpos = 0;
++
++  underlay_kms_plane = meta_crtc_kms_get_assigned_underlay_plane (crtc_kms);
++  g_return_val_if_fail (underlay_kms_plane != NULL, NULL);
++
++  src_rect_fixed16 = (MetaFixed16Rectangle) {
++    .x = meta_fixed_16_from_double (src_rect->origin.x),
++    .y = meta_fixed_16_from_double (src_rect->origin.y),
++    .width = meta_fixed_16_from_double (src_rect->size.width),
++    .height = meta_fixed_16_from_double (src_rect->size.height),
++  };
++
++  meta_topic (META_DEBUG_KMS,
++              "Assigning buffer to underlay plane %u on CRTC "
++              "(%" G_GUINT64_FORMAT ") with src rect %f,%f %fx%f "
++              "and dst rect %d,%d %dx%d",
++              meta_kms_plane_get_id (underlay_kms_plane),
++              meta_crtc_get_id (crtc),
++              src_rect->origin.x, src_rect->origin.y,
++              src_rect->size.width, src_rect->size.height,
++              dst_rect->x, dst_rect->y, dst_rect->width, dst_rect->height);
++
++  kms_crtc = meta_crtc_kms_get_kms_crtc (crtc_kms);
++  plane_assignment = meta_kms_update_assign_plane (kms_update,
++                                                   kms_crtc,
++                                                   underlay_kms_plane,
++                                                   buffer,
++                                                   src_rect_fixed16,
++                                                   *dst_rect,
++                                                   flags);
++  if (in_fence_fd >= 0)
++    meta_kms_plane_assignment_set_in_fence_fd (plane_assignment, in_fence_fd);
++
++  if (!meta_kms_plane_is_zpos_immutable (underlay_kms_plane) &&
++      meta_kms_plane_get_zpos_range (underlay_kms_plane, &min_zpos, NULL))
++    meta_kms_plane_update_set_zpos (underlay_kms_plane, plane_assignment, min_zpos);
++
++  apply_color_encoding (plane_assignment, underlay_kms_plane);
++  apply_color_range (plane_assignment, underlay_kms_plane);
++
++  return plane_assignment;
++}
++
+ static gboolean
+ meta_onscreen_native_flip_crtc (CoglOnscreen           *onscreen,
+                                 ClutterFrame           *frame,
+@@ -816,6 +1081,64 @@ meta_onscreen_native_flip_crtc (CoglOnscreen           *onscreen,
+ 
+       if (region && !mtk_region_is_empty (region))
+         meta_kms_plane_assignment_set_fb_damage (plane_assignment, region);
++
++      {
++        MetaKmsPlane *underlay_plane =
++          meta_crtc_kms_get_assigned_underlay_plane (crtc_kms);
++
++        if (underlay_plane)
++          {
++            if (scanout)
++              {
++                /* Fullscreen direct scanout on primary disables any active or
++                 * in-flight underlay */
++                g_clear_object (&onscreen_native->underlay.pending_scanout);
++                g_clear_fd (&onscreen_native->underlay.pending_in_fence_fd, NULL);
++                if (onscreen_has_active_or_inflight_underlay (onscreen_native) ||
++                    onscreen_native->underlay.pending_disable)
++                  {
++                    meta_kms_update_unassign_plane (kms_update,
++                                                    kms_crtc,
++                                                    underlay_plane);
++                    meta_frame_native_set_underlay_disable (frame_native, TRUE);
++                    onscreen_native->underlay.pending_disable = FALSE;
++                  }
++              }
++            else if (onscreen_native->underlay.pending_scanout)
++              {
++                g_autoptr (CoglScanout) underlay_scanout =
++                  g_steal_pointer (&onscreen_native->underlay.pending_scanout);
++                int in_fence_fd =
++                  g_steal_fd (&onscreen_native->underlay.pending_in_fence_fd);
++                MetaDrmBuffer *underlay_buffer =
++                  META_DRM_BUFFER (cogl_scanout_get_buffer (underlay_scanout));
++                graphene_rect_t underlay_src_rect;
++                MtkRectangle underlay_dst_rect;
++
++                cogl_scanout_get_src_rect (underlay_scanout, &underlay_src_rect);
++                cogl_scanout_get_dst_rect (underlay_scanout, &underlay_dst_rect);
++
++                assign_underlay_plane (crtc_kms,
++                                       underlay_buffer,
++                                       kms_update,
++                                       META_KMS_ASSIGN_PLANE_FLAG_DISABLE_IMPLICIT_SYNC,
++                                       &underlay_src_rect,
++                                       &underlay_dst_rect,
++                                       in_fence_fd);
++                meta_frame_native_set_underlay_buffer (frame_native, underlay_buffer);
++                meta_frame_native_set_underlay_scanout (frame_native, underlay_scanout);
++                onscreen_native->underlay.pending_disable = FALSE;
++              }
++            else if (onscreen_native->underlay.pending_disable)
++              {
++                meta_kms_update_unassign_plane (kms_update,
++                                                kms_crtc,
++                                                underlay_plane);
++                meta_frame_native_set_underlay_disable (frame_native, TRUE);
++                onscreen_native->underlay.pending_disable = FALSE;
++              }
++          }
++      }
+       break;
+     case META_RENDERER_NATIVE_MODE_SURFACELESS:
+       g_assert_not_reached ();
+@@ -1533,6 +1856,8 @@ swap_buffer_result_feedback (const MetaKmsFeedback *kms_feedback,
+                         G_IO_ERROR_PERMISSION_DENIED))
+     g_warning ("Page flip failed: %s", error->message);
+ 
++  reconcile_failed_frame_underlay (onscreen, frame);
++
+   frame_info->flags |= COGL_FRAME_INFO_FLAG_DISCARDED;
+   notify_frame_info_complete (frame_info);
+ 
+@@ -1702,6 +2027,7 @@ meta_onscreen_native_swap_buffers_with_damage (CoglOnscreen    *onscreen,
+     {
+       g_warning ("%s failed. Frame aborted.", __func__);
+       g_clear_pointer (&onscreen_native->next_frame, clutter_frame_unref);
++      abort_pending_underlay (onscreen);
+       clutter_frame_set_result (frame, CLUTTER_FRAME_RESULT_IDLE);
+       return FALSE;
+     }
+@@ -1871,6 +2197,11 @@ maybe_post_next_frame (CoglOnscreen *onscreen)
+           break;
+         }
+     }
++  else if (meta_frame_native_is_underlay_only (frame_native))
++    {
++      listener = NULL;
++      flip_flags = META_KMS_ASSIGN_PLANE_FLAG_NONE;
++    }
+   else /* property-only update, no framebuffer changes */
+     {
+       listener = &swap_buffer_result_listener_vtable;
+@@ -1900,14 +2231,9 @@ maybe_post_next_frame (CoglOnscreen *onscreen)
+   kms_update = meta_frame_native_ensure_kms_update (frame_native,
+                                                     kms_device);
+ 
+-  meta_kms_update_add_result_listener (kms_update,
+-                                       listener,
+-                                       NULL,
+-                                       clutter_frame_ref (frame),
+-                                       (GDestroyNotify) clutter_frame_unref);
+-
+   ensure_crtc_modes (onscreen, kms_update);
+-  if (!meta_onscreen_native_flip_crtc (onscreen,
++  if (meta_frame_native_is_underlay_only (frame_native) ||
++      !meta_onscreen_native_flip_crtc (onscreen,
+                                        frame,
+                                        onscreen_native->view,
+                                        onscreen_native->crtc,
+@@ -1921,6 +2247,15 @@ maybe_post_next_frame (CoglOnscreen *onscreen)
+       return;
+     }
+ 
++  if (listener)
++    {
++      meta_kms_update_add_result_listener (kms_update,
++                                           listener,
++                                           NULL,
++                                           clutter_frame_ref (frame),
++                                           (GDestroyNotify) clutter_frame_unref);
++    }
++
+   onscreen_native->posted_frame = clutter_frame_ref (frame);
+ 
+   COGL_TRACE_BEGIN_ANCHORED (MetaRendererNativePostKmsUpdate,
+@@ -1991,8 +2326,14 @@ maybe_post_next_frame (CoglOnscreen *onscreen)
+   return;
+ 
+ post_failed:
+-  frame_info->flags |= COGL_FRAME_INFO_FLAG_DISCARDED;
+-  notify_frame_info_complete (frame_info);
++  reconcile_failed_frame_underlay (onscreen, frame);
++  abort_pending_underlay (onscreen);
++
++  if (frame_info)
++    {
++      frame_info->flags |= COGL_FRAME_INFO_FLAG_DISCARDED;
++      notify_frame_info_complete (frame_info);
++    }
+ }
+ 
+ gboolean
+@@ -2050,6 +2391,189 @@ meta_onscreen_native_supports_direct_scanout (CoglOnscreen *onscreen)
+   return !onscreen_native->secondary_gpu_state;
+ }
+ 
++gboolean
++meta_onscreen_native_supports_underlay (CoglOnscreen *onscreen)
++{
++  MetaOnscreenNative *onscreen_native = META_ONSCREEN_NATIVE (onscreen);
++  MetaCrtcKms *crtc_kms;
++
++  if (onscreen_native->secondary_gpu_state)
++    return FALSE;
++
++  if (!META_IS_CRTC_KMS (onscreen_native->crtc))
++    return FALSE;
++
++  crtc_kms = META_CRTC_KMS (onscreen_native->crtc);
++  if (!meta_crtc_kms_get_assigned_underlay_plane (crtc_kms))
++    return FALSE;
++
++  if (!meta_drm_format_has_full_alpha (onscreen_native->gbm.format))
++    return FALSE;
++
++  /* Wait one composited frame after exiting fullscreen direct scanout so
++   * TEST_ONLY validates against the full-alpha GBM primary swapchain buffer
++   * instead of the previous scanout framebuffer (avoids spurious 30-frame
++   * backoff).
++   */
++  if (onscreen_latest_primary_is_scanout (onscreen_native))
++    return FALSE;
++
++  return TRUE;
++}
++
++gboolean
++meta_onscreen_native_is_buffer_underlay_compatible (CoglOnscreen *onscreen,
++                                                    CoglScanout  *scanout)
++{
++  MetaOnscreenNative *onscreen_native = META_ONSCREEN_NATIVE (onscreen);
++  MetaCrtc *crtc = onscreen_native->crtc;
++  MetaCrtcKms *crtc_kms;
++  MetaGpuKms *gpu_kms;
++  MetaKmsDevice *kms_device;
++  MetaKmsCrtc *kms_crtc;
++  MetaKmsUpdate *test_update;
++  MetaDrmBuffer *primary_buffer;
++  MetaDrmBuffer *underlay_buffer;
++  g_autoptr (MetaKmsFeedback) kms_feedback = NULL;
++  MetaKmsFeedbackResult result;
++  graphene_rect_t src_rect;
++  MtkRectangle dst_rect;
++
++  if (!meta_onscreen_native_supports_underlay (onscreen))
++    return FALSE;
++
++  crtc_kms = META_CRTC_KMS (crtc);
++  gpu_kms = META_GPU_KMS (meta_crtc_get_gpu (crtc));
++  kms_device = meta_gpu_kms_get_kms_device (gpu_kms);
++  kms_crtc = meta_crtc_kms_get_kms_crtc (crtc_kms);
++
++  test_update = meta_kms_update_new (kms_device);
++
++  primary_buffer = get_latest_composited_primary_buffer (onscreen_native);
++  if (primary_buffer &&
++      meta_drm_format_has_full_alpha (meta_drm_buffer_get_format (primary_buffer)))
++    {
++      graphene_rect_t primary_src_rect = {
++        .origin.x = 0,
++        .origin.y = 0,
++        .size.width = meta_drm_buffer_get_width (primary_buffer),
++        .size.height = meta_drm_buffer_get_height (primary_buffer),
++      };
++      MtkRectangle primary_dst_rect = {
++        .x = 0,
++        .y = 0,
++        .width = meta_drm_buffer_get_width (primary_buffer),
++        .height = meta_drm_buffer_get_height (primary_buffer),
++      };
++
++      assign_primary_plane (crtc_kms,
++                            primary_buffer,
++                            test_update,
++                            META_KMS_ASSIGN_PLANE_FLAG_FB_UNCHANGED,
++                            &primary_src_rect,
++                            &primary_dst_rect);
++    }
++
++  cogl_scanout_get_src_rect (scanout, &src_rect);
++  cogl_scanout_get_dst_rect (scanout, &dst_rect);
++  underlay_buffer = META_DRM_BUFFER (cogl_scanout_get_buffer (scanout));
++
++  assign_underlay_plane (crtc_kms,
++                         underlay_buffer,
++                         test_update,
++                         META_KMS_ASSIGN_PLANE_FLAG_DISABLE_IMPLICIT_SYNC,
++                         &src_rect,
++                         &dst_rect,
++                         -1);
++
++  meta_topic (META_DEBUG_KMS,
++              "Posting underlay TEST_ONLY update for CRTC %u (%s) synchronously",
++              meta_kms_crtc_get_id (kms_crtc),
++              meta_kms_device_get_path (kms_device));
++
++  kms_feedback =
++    meta_kms_device_process_update_sync (kms_device, test_update,
++                                         META_KMS_UPDATE_FLAG_TEST_ONLY);
++
++  result = meta_kms_feedback_get_result (kms_feedback);
++  return result == META_KMS_FEEDBACK_PASSED;
++}
++
++void
++meta_onscreen_native_stage_underlay (CoglOnscreen *onscreen,
++                                     CoglScanout  *scanout,
++                                     int           in_fence_fd)
++{
++  MetaOnscreenNative *onscreen_native = META_ONSCREEN_NATIVE (onscreen);
++
++  g_set_object (&onscreen_native->underlay.pending_scanout, scanout);
++  g_clear_fd (&onscreen_native->underlay.pending_in_fence_fd, NULL);
++  onscreen_native->underlay.pending_in_fence_fd = in_fence_fd;
++  onscreen_native->underlay.pending_disable = FALSE;
++}
++
++void
++meta_onscreen_native_stage_underlay_disable (CoglOnscreen *onscreen)
++{
++  MetaOnscreenNative *onscreen_native = META_ONSCREEN_NATIVE (onscreen);
++
++  g_clear_object (&onscreen_native->underlay.pending_scanout);
++  g_clear_fd (&onscreen_native->underlay.pending_in_fence_fd, NULL);
++  if (onscreen_has_active_or_inflight_underlay (onscreen_native))
++    onscreen_native->underlay.pending_disable = TRUE;
++}
++
++gboolean
++meta_onscreen_native_commit_underlay_only (CoglOnscreen *onscreen,
++                                           ClutterFrame *frame)
++{
++  MetaOnscreenNative *onscreen_native = META_ONSCREEN_NATIVE (onscreen);
++  MetaCrtcKms *crtc_kms;
++  MetaKmsCrtc *kms_crtc;
++  MetaKmsDevice *kms_device;
++  MetaFrameNative *frame_native;
++  MetaKmsUpdate *kms_update;
++  g_autoptr (CoglScanout) underlay_scanout = NULL;
++  MetaDrmBuffer *underlay_buffer;
++  graphene_rect_t src_rect;
++  MtkRectangle dst_rect;
++  int in_fence_fd;
++
++  if (!meta_onscreen_native_supports_underlay (onscreen))
++    return FALSE;
++
++  if (!onscreen_native->underlay.pending_scanout ||
++      !onscreen_native->presented_buffer)
++    return FALSE;
++
++  crtc_kms = META_CRTC_KMS (onscreen_native->crtc);
++  kms_crtc = meta_crtc_kms_get_kms_crtc (crtc_kms);
++  kms_device = meta_kms_crtc_get_device (kms_crtc);
++  frame_native = meta_frame_native_from_frame (frame);
++  kms_update = meta_frame_native_ensure_kms_update (frame_native, kms_device);
++
++  underlay_scanout = g_steal_pointer (&onscreen_native->underlay.pending_scanout);
++  in_fence_fd = g_steal_fd (&onscreen_native->underlay.pending_in_fence_fd);
++  underlay_buffer = META_DRM_BUFFER (cogl_scanout_get_buffer (underlay_scanout));
++
++  cogl_scanout_get_src_rect (underlay_scanout, &src_rect);
++  cogl_scanout_get_dst_rect (underlay_scanout, &dst_rect);
++
++  assign_underlay_plane (crtc_kms,
++                         underlay_buffer,
++                         kms_update,
++                         META_KMS_ASSIGN_PLANE_FLAG_DISABLE_IMPLICIT_SYNC,
++                         &src_rect,
++                         &dst_rect,
++                         in_fence_fd);
++
++  meta_frame_native_set_underlay_buffer (frame_native, underlay_buffer);
++  meta_frame_native_set_underlay_scanout (frame_native, underlay_scanout);
++  meta_frame_native_set_is_underlay_only (frame_native, TRUE);
++
++  return TRUE;
++}
++
+ static void
+ scanout_result_feedback (const MetaKmsFeedback *kms_feedback,
+                          gpointer               user_data)
+@@ -2394,7 +2918,18 @@ finish_frame_result_feedback (const MetaKmsFeedback *kms_feedback,
+       !g_error_matches (error,
+                         META_KMS_ERROR,
+                         META_KMS_ERROR_EMPTY_UPDATE))
+-    g_warning ("Cursor update failed: %s", error->message);
++    {
++      MetaFrameNative *frame_native = meta_frame_native_from_frame (frame);
++      CoglScanout *underlay_scanout =
++        meta_frame_native_get_underlay_scanout (frame_native);
++
++      if (underlay_scanout)
++        g_warning ("Underlay plane update failed: %s", error->message);
++      else
++        g_warning ("Cursor update failed: %s", error->message);
++    }
++
++  reconcile_failed_frame_underlay (onscreen, frame);
+ 
+   frame_info->flags |= COGL_FRAME_INFO_FLAG_DISCARDED;
+ 
+@@ -2487,6 +3022,22 @@ meta_onscreen_native_finish_frame (CoglOnscreen *onscreen,
+       next_kms_update =
+         meta_frame_native_ensure_kms_update (next_frame_native, kms_device);
+       meta_kms_update_merge_from (next_kms_update, kms_update);
++      if (meta_frame_native_get_underlay_buffer (frame_native))
++        {
++          meta_frame_native_set_underlay_buffer (
++            next_frame_native,
++            meta_frame_native_get_underlay_buffer (frame_native));
++          meta_frame_native_set_underlay_scanout (
++            next_frame_native,
++            meta_frame_native_get_underlay_scanout (frame_native));
++          meta_frame_native_set_underlay_disable (next_frame_native, FALSE);
++        }
++      else if (meta_frame_native_get_underlay_disable (frame_native))
++        {
++          meta_frame_native_set_underlay_buffer (next_frame_native, NULL);
++          meta_frame_native_set_underlay_scanout (next_frame_native, NULL);
++          meta_frame_native_set_underlay_disable (next_frame_native, TRUE);
++        }
+       meta_kms_update_free (kms_update);
+       clutter_frame_set_result (frame, CLUTTER_FRAME_RESULT_IDLE);
+       return;
+@@ -2550,6 +3101,7 @@ meta_onscreen_native_discard_pending_swaps (CoglOnscreen *onscreen)
+ {
+   MetaOnscreenNative *onscreen_native = META_ONSCREEN_NATIVE (onscreen);
+   MetaOnscreenNativeSecondaryGpuState *secondary_gpu_state;
++  g_autoptr (ClutterFrame) next_frame = NULL;
+ 
+   secondary_gpu_state = onscreen_native->secondary_gpu_state;
+   if (secondary_gpu_state)
+@@ -2558,15 +3110,24 @@ meta_onscreen_native_discard_pending_swaps (CoglOnscreen *onscreen)
+   render_source_remove_frame (onscreen_native->render_source,
+                               onscreen_native->next_frame);
+ 
+-  if (onscreen_native->next_frame)
++  next_frame = g_steal_pointer (&onscreen_native->next_frame);
++  if (next_frame)
+     {
+       CoglFrameInfo *frame_info =
+-        clutter_frame_get_cogl_frame_info (onscreen_native->next_frame);
++        clutter_frame_get_cogl_frame_info (next_frame);
+ 
+-      frame_info->flags |= COGL_FRAME_INFO_FLAG_DISCARDED;
+-      notify_frame_info_complete (frame_info);
++      reconcile_failed_frame_underlay (onscreen, next_frame);
++
++      if (frame_info)
++        {
++          frame_info->flags |= COGL_FRAME_INFO_FLAG_DISCARDED;
++          notify_frame_info_complete (frame_info);
++        }
+     }
+-  g_clear_pointer (&onscreen_native->next_frame, clutter_frame_unref);
++
++  abort_pending_underlay (onscreen);
++  if (!onscreen_has_active_or_inflight_underlay (onscreen_native))
++    onscreen_native->underlay.pending_disable = FALSE;
+ }
+ 
+ static gboolean
+@@ -2674,6 +3235,22 @@ get_supported_kms_formats (CoglOnscreen *onscreen)
+   return meta_kms_plane_copy_drm_format_list (plane);
+ }
+ 
++#ifdef GBM_FORMAT_ABGR16161616F
++static const uint32_t full_alpha_fp16_formats[] = {
++  GBM_FORMAT_ABGR16161616F,
++#ifdef GBM_FORMAT_ARGB16161616F
++  GBM_FORMAT_ARGB16161616F,
++#endif
++};
++#endif
++
++static const uint32_t full_alpha_8bpc_formats[] = {
++  GBM_FORMAT_ARGB8888,
++  GBM_FORMAT_ABGR8888,
++  GBM_FORMAT_BGRA8888,
++  GBM_FORMAT_RGBA8888,
++};
++
+ static const uint32_t alphaless_10bpc_formats[] = {
+   GBM_FORMAT_XRGB2101010,
+   GBM_FORMAT_XBGR2101010,
+@@ -2709,6 +3286,8 @@ choose_onscreen_egl_config (CoglOnscreen  *onscreen,
+   CoglRendererEGL *renderer_egl = COGL_RENDERER_EGL (cogl_renderer);
+   MetaCrtcKms *crtc_kms = META_CRTC_KMS (onscreen_native->crtc);
+   MetaKmsPlane *kms_plane = meta_crtc_kms_get_assigned_primary_plane (crtc_kms);
++  MetaKmsPlane *underlay_plane =
++    meta_crtc_kms_get_assigned_underlay_plane (crtc_kms);
+   EGLint attrs[COGL_MAX_EGL_CONFIG_ATTRIBS];
+ 
+   g_return_val_if_fail (META_IS_KMS_PLANE (kms_plane), FALSE);
+@@ -2716,6 +3295,45 @@ choose_onscreen_egl_config (CoglOnscreen  *onscreen,
+   cogl_display_egl_determine_attributes (COGL_DISPLAY_EGL (cogl_display),
+                                          attrs);
+ 
++  /* When a hardware underlay plane sits below primary (e.g. Apple DCP zpos=0
++   * below zpos=1 primary), the primary plane MUST carry full per-pixel alpha
++   * (ARGB8888/ABGR8888 for SDR, ABGR16161616F for HDR) so alpha=0 punch-holes
++   * reveal the underlay. Reject opaque X* and 2-bit alpha AR30/XR30 formats.
++   */
++  if (underlay_plane != NULL)
++    {
++      gboolean wants_hdr =
++        onscreen_native->output != NULL &&
++        meta_output_get_color_mode (onscreen_native->output) ==
++        META_COLOR_MODE_BT2100;
++
++#ifdef GBM_FORMAT_ABGR16161616F
++      if (wants_hdr &&
++          !should_surface_be_sharable (onscreen) &&
++          meta_renderer_native_choose_gbm_format (kms_plane,
++                                                  renderer_egl,
++                                                  attrs,
++                                                  full_alpha_fp16_formats,
++                                                  G_N_ELEMENTS (full_alpha_fp16_formats),
++                                                  "surface",
++                                                  out_config,
++                                                  error))
++        return TRUE;
++#else
++      (void) wants_hdr;
++#endif
++
++      if (meta_renderer_native_choose_gbm_format (kms_plane,
++                                                  renderer_egl,
++                                                  attrs,
++                                                  full_alpha_8bpc_formats,
++                                                  G_N_ELEMENTS (full_alpha_8bpc_formats),
++                                                  "surface",
++                                                  out_config,
++                                                  error))
++        return TRUE;
++    }
++
+   /* Secondary GPU contexts use GLES3, which doesn't guarantee that 10 bpc
+    * formats without alpha are renderable
+    */
+@@ -2852,7 +3470,36 @@ create_bos_gbm (CoglOnscreen  *onscreen,
+       gbm_flags |= GBM_BO_USE_SCANOUT;
+     }
+ 
+-  if (!should_be_sharable)
++  if (kms_plane &&
++      meta_crtc_kms_get_assigned_underlay_plane (crtc_kms) != NULL)
++    {
++      gboolean wants_hdr =
++        onscreen_native->output != NULL &&
++        meta_output_get_color_mode (onscreen_native->output) ==
++        META_COLOR_MODE_BT2100;
++
++#ifdef GBM_FORMAT_ABGR16161616F
++      if (wants_hdr && !should_be_sharable)
++        {
++          choose_gbm_format (kms_plane,
++                             full_alpha_fp16_formats,
++                             G_N_ELEMENTS (full_alpha_fp16_formats),
++                             &gbm_format);
++        }
++#else
++      (void) wants_hdr;
++#endif
++
++      if (gbm_format == 0)
++        {
++          choose_gbm_format (kms_plane,
++                             full_alpha_8bpc_formats,
++                             G_N_ELEMENTS (full_alpha_8bpc_formats),
++                             &gbm_format);
++        }
++    }
++
++  if (gbm_format == 0 && !should_be_sharable)
+     {
+       choose_gbm_format (kms_plane,
+                          alphaless_10bpc_formats,
+@@ -2871,6 +3518,8 @@ create_bos_gbm (CoglOnscreen  *onscreen,
+       return FALSE;
+     }
+ 
++  onscreen_native->gbm.format = gbm_format;
++
+   format_info = meta_format_info_from_drm_format (gbm_format);
+   renderer_gpu_data =
+     meta_renderer_native_get_gpu_data (renderer_native,
+@@ -3035,6 +3684,7 @@ create_surfaces_gbm (CoglOnscreen        *onscreen,
+ 
+   format = get_gbm_format_from_egl (cogl_renderer_egl,
+                                     egl_config);
++  onscreen_native->gbm.format = format;
+ 
+   if (meta_renderer_native_use_modifiers (renderer_native))
+     {
+@@ -3790,6 +4440,12 @@ meta_onscreen_native_dispose (GObject *object)
+   meta_onscreen_native_discard_pending_swaps (onscreen);
+   g_clear_pointer (&onscreen_native->posted_frame, clutter_frame_unref);
+   g_clear_object (&onscreen_native->presented_buffer);
++  onscreen_native->presented_is_scanout = FALSE;
++  g_clear_object (&onscreen_native->underlay.presented_buffer);
++  g_clear_object (&onscreen_native->underlay.presented_scanout);
++  g_clear_object (&onscreen_native->underlay.pending_scanout);
++  g_clear_fd (&onscreen_native->underlay.pending_in_fence_fd, NULL);
++  onscreen_native->underlay.pending_disable = FALSE;
+ 
+   renderer_gpu_data =
+     meta_renderer_native_get_gpu_data (renderer_native,
+@@ -3817,6 +4473,7 @@ meta_onscreen_native_dispose (GObject *object)
+ static void
+ meta_onscreen_native_init (MetaOnscreenNative *onscreen_native)
+ {
++  onscreen_native->underlay.pending_in_fence_fd = -1;
+ }
+ 
+ static void
+diff --git a/src/backends/native/meta-onscreen-native.h b/src/backends/native/meta-onscreen-native.h
+index 0ea7013..cf1e815 100644
+--- a/src/backends/native/meta-onscreen-native.h
++++ b/src/backends/native/meta-onscreen-native.h
+@@ -48,6 +48,20 @@ gboolean meta_onscreen_native_is_buffer_scanout_compatible (CoglOnscreen *onscre
+ 
+ gboolean meta_onscreen_native_supports_direct_scanout (CoglOnscreen *onscreen);
+ 
++gboolean meta_onscreen_native_supports_underlay (CoglOnscreen *onscreen);
++
++gboolean meta_onscreen_native_is_buffer_underlay_compatible (CoglOnscreen *onscreen,
++                                                             CoglScanout  *scanout);
++
++void meta_onscreen_native_stage_underlay (CoglOnscreen *onscreen,
++                                          CoglScanout  *scanout,
++                                          int           in_fence_fd);
++
++void meta_onscreen_native_stage_underlay_disable (CoglOnscreen *onscreen);
++
++gboolean meta_onscreen_native_commit_underlay_only (CoglOnscreen *onscreen,
++                                                    ClutterFrame *frame);
++
+ void meta_onscreen_native_discard_pending_swaps (CoglOnscreen *onscreen);
+ 
+ void meta_onscreen_native_set_view (CoglOnscreen     *onscreen,
+diff --git a/src/common/meta-drm-format-helpers.c b/src/common/meta-drm-format-helpers.c
+index 0fc28dc..858a50b 100644
+--- a/src/common/meta-drm-format-helpers.c
++++ b/src/common/meta-drm-format-helpers.c
+@@ -56,3 +56,61 @@ meta_drm_format_to_string (MetaDrmFormatBuf *tmp,
+ 
+   return tmp->s;
+ }
++
++gboolean
++meta_drm_format_has_full_alpha (uint32_t drm_format)
++{
++  switch (drm_format)
++    {
++    case DRM_FORMAT_ARGB8888:
++    case DRM_FORMAT_ABGR8888:
++    case DRM_FORMAT_RGBA8888:
++    case DRM_FORMAT_BGRA8888:
++#ifdef DRM_FORMAT_ARGB16161616F
++    case DRM_FORMAT_ARGB16161616F:
++#endif
++#ifdef DRM_FORMAT_ABGR16161616F
++    case DRM_FORMAT_ABGR16161616F:
++#endif
++      return TRUE;
++    default:
++      /* Reject opaque X* formats and 2-bit alpha 10bpc formats (AR30/XR30) */
++      return FALSE;
++    }
++}
++
++gboolean
++meta_drm_format_is_yuv (uint32_t drm_format)
++{
++  switch (drm_format)
++    {
++    case DRM_FORMAT_NV12:
++    case DRM_FORMAT_NV21:
++    case DRM_FORMAT_NV16:
++    case DRM_FORMAT_NV61:
++    case DRM_FORMAT_NV24:
++    case DRM_FORMAT_NV42:
++#ifdef DRM_FORMAT_P010
++    case DRM_FORMAT_P010:
++#endif
++#ifdef DRM_FORMAT_P012
++    case DRM_FORMAT_P012:
++#endif
++#ifdef DRM_FORMAT_P016
++    case DRM_FORMAT_P016:
++#endif
++    case DRM_FORMAT_YUYV:
++    case DRM_FORMAT_YVYU:
++    case DRM_FORMAT_UYVY:
++    case DRM_FORMAT_VYUY:
++    case DRM_FORMAT_YUV420:
++    case DRM_FORMAT_YVU420:
++    case DRM_FORMAT_YUV422:
++    case DRM_FORMAT_YVU422:
++    case DRM_FORMAT_YUV444:
++    case DRM_FORMAT_YVU444:
++      return TRUE;
++    default:
++      return FALSE;
++    }
++}
+diff --git a/src/common/meta-drm-format-helpers.h b/src/common/meta-drm-format-helpers.h
+index 5383435..f6abb16 100644
+--- a/src/common/meta-drm-format-helpers.h
++++ b/src/common/meta-drm-format-helpers.h
+@@ -19,6 +19,7 @@
+ 
+ #pragma once
+ 
++#include <glib.h>
+ #include <stdint.h>
+ 
+ typedef struct _MetaDrmFormatBuf
+@@ -28,3 +29,7 @@ typedef struct _MetaDrmFormatBuf
+ 
+ const char * meta_drm_format_to_string (MetaDrmFormatBuf *tmp,
+                                         uint32_t          drm_format);
++
++gboolean meta_drm_format_has_full_alpha (uint32_t drm_format);
++
++gboolean meta_drm_format_is_yuv (uint32_t drm_format);
+diff --git a/src/compositor/compositor-private.h b/src/compositor/compositor-private.h
+index 4481017..b05242f 100644
+--- a/src/compositor/compositor-private.h
++++ b/src/compositor/compositor-private.h
+@@ -49,6 +49,9 @@ struct _MetaCompositorClass
+   void (* after_paint) (MetaCompositor     *compositor,
+                         MetaCompositorView *compositor_view,
+                         ClutterFrame       *frame);
++  void (* skipped_paint) (MetaCompositor     *compositor,
++                          MetaCompositorView *compositor_view,
++                          ClutterFrame       *frame);
+   void (* add_window) (MetaCompositor *compositor,
+                        MetaWindow     *window);
+   void (* remove_window) (MetaCompositor *compositor,
+diff --git a/src/compositor/compositor.c b/src/compositor/compositor.c
+index 4c7cc17..4ae9862 100644
+--- a/src/compositor/compositor.c
++++ b/src/compositor/compositor.c
+@@ -104,6 +104,7 @@ typedef struct _MetaCompositorPrivate
+   gulong stage_presented_id;
+   gulong before_paint_handler_id;
+   gulong after_paint_handler_id;
++  gulong skipped_paint_handler_id;
+   gulong window_visibility_updated_id;
+   gulong monitors_changed_internal_id;
+ 
+@@ -1086,6 +1087,26 @@ on_after_paint (ClutterStage     *stage,
+   meta_compositor_after_paint (compositor, compositor_view, frame);
+ }
+ 
++static void
++on_skipped_paint (ClutterStage     *stage,
++                  ClutterStageView *stage_view,
++                  ClutterFrame     *frame,
++                  MetaCompositor   *compositor)
++{
++  MetaCompositorClass *klass = META_COMPOSITOR_GET_CLASS (compositor);
++  MetaCompositorView *compositor_view;
++
++  if (!klass->skipped_paint)
++    return;
++
++  compositor_view = g_object_get_qdata (G_OBJECT (stage_view),
++                                        quark_compositor_view);
++  if (!compositor_view)
++    return;
++
++  klass->skipped_paint (compositor, compositor_view, frame);
++}
++
+ static void
+ on_window_visibility_updated (MetaDisplay    *display,
+                               GList          *unplaced,
+@@ -1243,6 +1264,11 @@ meta_compositor_constructed (GObject *object)
+                             "after-paint",
+                             G_CALLBACK (on_after_paint),
+                             compositor);
++  priv->skipped_paint_handler_id =
++    g_signal_connect (stage,
++                      "skipped-paint",
++                      G_CALLBACK (on_skipped_paint),
++                      compositor);
+ 
+   priv->window_visibility_updated_id =
+     g_signal_connect (priv->display,
+@@ -1290,6 +1316,7 @@ meta_compositor_dispose (GObject *object)
+   g_clear_signal_handler (&priv->stage_presented_id, stage);
+   g_clear_signal_handler (&priv->before_paint_handler_id, stage);
+   g_clear_signal_handler (&priv->after_paint_handler_id, stage);
++  g_clear_signal_handler (&priv->skipped_paint_handler_id, stage);
+   g_clear_signal_handler (&priv->window_visibility_updated_id, priv->display);
+ 
+   g_clear_pointer (&priv->windows, g_list_free);
+diff --git a/src/compositor/meta-compositor-native.c b/src/compositor/meta-compositor-native.c
+index 704cbad..d8023a0 100644
+--- a/src/compositor/meta-compositor-native.c
++++ b/src/compositor/meta-compositor-native.c
+@@ -41,6 +41,8 @@ meta_compositor_native_before_paint (MetaCompositor     *compositor,
+ 
+   meta_compositor_view_native_maybe_assign_scanout (compositor_view_native,
+                                                     compositor);
++  meta_compositor_view_native_maybe_assign_underlay (compositor_view_native,
++                                                     compositor);
+ 
+   meta_compositor_view_native_maybe_update_fullscreen_actor (compositor_view_native,
+                                                              compositor);
+@@ -49,6 +51,19 @@ meta_compositor_native_before_paint (MetaCompositor     *compositor,
+   parent_class->before_paint (compositor, compositor_view, frame);
+ }
+ 
++static void
++meta_compositor_native_skipped_paint (MetaCompositor     *compositor,
++                                      MetaCompositorView *compositor_view,
++                                      ClutterFrame       *frame)
++{
++  MetaCompositorViewNative *compositor_view_native =
++    META_COMPOSITOR_VIEW_NATIVE (compositor_view);
++
++  meta_compositor_view_native_maybe_commit_underlay_only (compositor_view_native,
++                                                          compositor,
++                                                          frame);
++}
++
+ static MetaCompositorView *
+ meta_compositor_native_create_view (MetaCompositor   *compositor,
+                                     ClutterStageView *stage_view)
+@@ -81,5 +96,6 @@ meta_compositor_native_class_init (MetaCompositorNativeClass *klass)
+   MetaCompositorClass *compositor_class = META_COMPOSITOR_CLASS (klass);
+ 
+   compositor_class->before_paint = meta_compositor_native_before_paint;
++  compositor_class->skipped_paint = meta_compositor_native_skipped_paint;
+   compositor_class->create_view = meta_compositor_native_create_view;
+ }
+diff --git a/src/compositor/meta-compositor-view-native.c b/src/compositor/meta-compositor-view-native.c
+index 340fcdd..bb05d6b 100644
+--- a/src/compositor/meta-compositor-view-native.c
++++ b/src/compositor/meta-compositor-view-native.c
+@@ -23,16 +23,23 @@
+ 
+ #include "config.h"
+ 
++#include <math.h>
++
+ #include "compositor/meta-compositor-view-native.h"
+ 
+ #include "backends/meta-crtc.h"
++#include "backends/meta-stage-private.h"
+ #include "backends/native/meta-crtc-kms.h"
+ #include "backends/native/meta-onscreen-native.h"
+-#include "clutter/clutter.h"
++#include "clutter/clutter-mutter.h"
++#include "common/meta-drm-format-helpers.h"
+ #include "compositor/compositor-private.h"
++#include "compositor/meta-shaped-texture-private.h"
+ #include "compositor/meta-window-actor-private.h"
+ #include "compositor/meta-surface-actor-wayland.h"
+ #include "core/window-private.h"
++#include "wayland/meta-wayland-buffer.h"
++#include "wayland/meta-wayland-dma-buf.h"
+ #include "wayland/meta-wayland-surface-private.h"
+ 
+ static void update_fullscreen_actor (MetaCompositorViewNative *view_native,
+@@ -52,6 +59,20 @@ struct _MetaCompositorViewNative
+ 
+   MetaWaylandSurface *scanout_candidate;
+ 
++  /* Hardware zpos=0 windowed video underlay state */
++  MetaWaylandSurface *underlay_surface;
++  MetaSurfaceActorWayland *underlay_actor;
++  gulong underlay_actor_destroy_id;
++  gboolean underlay_active;
++  gboolean underlay_primary_has_hole;
++  MtkRectangle underlay_dst_rect;
++  graphene_rect_t underlay_src_rect;
++  MtkRectangle underlay_stage_rect;
++  uint32_t underlay_last_format;
++  uint64_t underlay_last_modifier;
++  MetaMultiTextureCoefficients underlay_last_coeffs;
++  int underlay_fail_backoff;
++
+   MetaSurfaceActor *fullscreen_actor;
+ 
+   gulong fullscreen_surface_repaint_scheduled_id;
+@@ -433,6 +454,848 @@ meta_compositor_view_native_maybe_assign_scanout (MetaCompositorViewNative *view
+   update_scanout_candidate (view_native, surface, crtc);
+ }
+ 
++#define UNDERLAY_FAIL_BACKOFF_FRAMES 30
++#define UNDERLAY_DAMAGE_PAD_PX 2
++
++static MtkRectangle
++expand_stage_rect (const MtkRectangle *rect,
++                   const MtkRectangle *bounds)
++{
++  MtkRectangle expanded = {
++    .x = rect->x - UNDERLAY_DAMAGE_PAD_PX,
++    .y = rect->y - UNDERLAY_DAMAGE_PAD_PX,
++    .width = rect->width + 2 * UNDERLAY_DAMAGE_PAD_PX,
++    .height = rect->height + 2 * UNDERLAY_DAMAGE_PAD_PX,
++  };
++  MtkRectangle clipped = { 0 };
++
++  if (bounds && mtk_rectangle_intersect (&expanded, bounds, &clipped))
++    return clipped;
++
++  return expanded;
++}
++
++static void
++queue_underlay_stage_repair (MetaCompositorViewNative *view_native,
++                             const MtkRectangle       *stage_rect,
++                             gboolean                  schedule_update)
++{
++  MetaCompositorView *compositor_view = META_COMPOSITOR_VIEW (view_native);
++  ClutterStageView *stage_view =
++    meta_compositor_view_get_stage_view (compositor_view);
++  MtkRectangle view_rect;
++  MtkRectangle repair_rect;
++
++  if (!stage_view || stage_rect->width <= 0 || stage_rect->height <= 0)
++    return;
++
++  clutter_stage_view_get_layout (stage_view, &view_rect);
++  repair_rect = expand_stage_rect (stage_rect, &view_rect);
++  if (repair_rect.width <= 0 || repair_rect.height <= 0)
++    return;
++
++  clutter_stage_view_add_redraw_clip (stage_view, &repair_rect);
++  if (schedule_update)
++    clutter_stage_view_schedule_update (stage_view);
++}
++
++static void
++deactivate_underlay (MetaCompositorViewNative *view_native,
++                     gboolean                  queue_repair,
++                     gboolean                  schedule_update)
++{
++  MetaCompositorView *compositor_view = META_COMPOSITOR_VIEW (view_native);
++  ClutterStageView *stage_view =
++    meta_compositor_view_get_stage_view (compositor_view);
++  CoglFramebuffer *framebuffer;
++
++  if (view_native->underlay_actor)
++    {
++      MetaShapedTexture *stex =
++        meta_surface_actor_get_texture (META_SURFACE_ACTOR (view_native->underlay_actor));
++
++      if (stex)
++        meta_shaped_texture_set_punch_hole (stex, FALSE, NULL);
++      meta_surface_actor_wayland_set_underlay_fast_path (view_native->underlay_actor,
++                                                         FALSE, NULL);
++      g_clear_signal_handler (&view_native->underlay_actor_destroy_id,
++                              view_native->underlay_actor);
++      g_clear_weak_pointer (&view_native->underlay_actor);
++    }
++
++  g_clear_weak_pointer (&view_native->underlay_surface);
++
++  if (stage_view)
++    {
++      framebuffer = clutter_stage_view_get_onscreen (stage_view);
++      if (META_IS_ONSCREEN_NATIVE (framebuffer))
++        meta_onscreen_native_stage_underlay_disable (COGL_ONSCREEN (framebuffer));
++    }
++
++  if (queue_repair && view_native->underlay_primary_has_hole)
++    queue_underlay_stage_repair (view_native,
++                                 &view_native->underlay_stage_rect,
++                                 schedule_update);
++
++  view_native->underlay_active = FALSE;
++  view_native->underlay_primary_has_hole = FALSE;
++  view_native->underlay_dst_rect = (MtkRectangle) { 0 };
++  view_native->underlay_src_rect = GRAPHENE_RECT_INIT (0, 0, 0, 0);
++  view_native->underlay_stage_rect = (MtkRectangle) { 0 };
++  view_native->underlay_last_format = 0;
++  view_native->underlay_last_modifier = 0;
++  view_native->underlay_last_coeffs = META_MULTI_TEXTURE_COEFFICIENTS_NONE;
++}
++
++static void
++on_underlay_actor_destroyed (ClutterActor             *actor,
++                             MetaCompositorViewNative *view_native)
++{
++  view_native->underlay_actor_destroy_id = 0;
++  g_clear_weak_pointer (&view_native->underlay_actor);
++  deactivate_underlay (view_native, TRUE, TRUE);
++}
++
++static void
++on_underlay_scanout_failed (CoglScanout              *scanout,
++                            CoglOnscreen             *onscreen,
++                            MetaCompositorViewNative *view_native)
++{
++  view_native->underlay_fail_backoff = UNDERLAY_FAIL_BACKOFF_FRAMES;
++  deactivate_underlay (view_native, TRUE, TRUE);
++}
++
++static gboolean
++actor_box_is_axis_aligned (ClutterActor *actor)
++{
++  graphene_point3d_t verts[4];
++  const float eps = 0.5f;
++
++  clutter_actor_get_abs_allocation_vertices (actor, verts);
++
++  return (fabsf (verts[0].y - verts[1].y) <= eps &&
++          fabsf (verts[2].y - verts[3].y) <= eps &&
++          fabsf (verts[0].x - verts[2].x) <= eps &&
++          fabsf (verts[1].x - verts[3].x) <= eps &&
++          verts[1].x > verts[0].x &&
++          verts[2].y > verts[0].y);
++}
++
++static gboolean
++actor_has_non_trivial_effect (ClutterActor *actor)
++{
++  g_autoptr (GList) effects = NULL;
++  GList *l;
++
++  if (!actor)
++    return FALSE;
++
++  if (META_IS_SURFACE_ACTOR (actor) &&
++      meta_surface_actor_has_background_blur (META_SURFACE_ACTOR (actor)))
++    return TRUE;
++
++  if (!clutter_actor_has_effects (actor))
++    return FALSE;
++
++  effects = clutter_actor_get_effects (actor);
++  for (l = effects; l != NULL; l = l->next)
++    {
++      if (clutter_actor_meta_get_enabled (CLUTTER_ACTOR_META (l->data)))
++        return TRUE;
++    }
++
++  return FALSE;
++}
++
++static gboolean
++actor_or_ancestor_has_mapped_clones (ClutterActor *actor)
++{
++  ClutterActor *cur;
++
++  for (cur = actor; cur != NULL; cur = clutter_actor_get_parent (cur))
++    {
++      if (clutter_actor_has_mapped_clones (cur))
++        return TRUE;
++    }
++
++  return FALSE;
++}
++
++static gboolean
++subtree_has_overlapping_effect (ClutterActor          *actor,
++                                const ClutterActorBox *video_box)
++{
++  ClutterActorBox box;
++  ClutterActorIter iter;
++  ClutterActor *child;
++
++  if (!clutter_actor_is_mapped (actor))
++    return FALSE;
++
++  if (actor_has_non_trivial_effect (actor) &&
++      (!clutter_actor_get_paint_box (actor, &box) ||
++       (box.x1 < video_box->x2 && box.x2 > video_box->x1 &&
++        box.y1 < video_box->y2 && box.y2 > video_box->y1)))
++    return TRUE;
++
++  clutter_actor_iter_init (&iter, actor);
++  while (clutter_actor_iter_next (&iter, &child))
++    {
++      if (subtree_has_overlapping_effect (child, video_box))
++        return TRUE;
++    }
++
++  return FALSE;
++}
++
++static gboolean
++has_blur_effect_above_video (MetaCompositor        *compositor,
++                             MetaWindowActor       *video_window_actor,
++                             ClutterActor          *video_actor,
++                             const ClutterActorBox *video_box)
++{
++  MetaBackend *backend = meta_compositor_get_backend (compositor);
++  ClutterActor *stage = meta_backend_get_stage (backend);
++  ClutterActor *window_group = meta_compositor_get_window_group (compositor);
++  ClutterActor *top_window_group = meta_compositor_get_top_window_group (compositor);
++  ClutterActor *feedback_group = meta_compositor_get_feedback_group (compositor);
++  ClutterActor *cur;
++  ClutterActor *sibling;
++  gboolean walked_window_group = FALSE;
++  gboolean saw_top_window_group = FALSE;
++  gboolean saw_feedback_group = FALSE;
++
++  /* Check ancestor effects on stage and window_group themselves */
++  if (actor_has_non_trivial_effect (stage) ||
++      actor_has_non_trivial_effect (window_group))
++    return TRUE;
++
++  /* Walk from video_actor up to stage:
++   * - Any enabled effect on an ancestor wraps video_actor and would sample
++   *   transparent alpha=0 pixels instead of the video.
++   * - Any sibling painted AFTER an ancestor (including subsurfaces above the
++   *   video, windows above video_window_actor in window_group, and stage
++   *   children after window_group such as GNOME Shell's uiGroup, Panel, Quick
++   *   Settings, Lock Screen, Blur-my-Shell, top_window_group, and
++   *   feedback_group) may blur or sample behind the video rect.
++   */
++  for (cur = video_actor; cur != NULL; cur = clutter_actor_get_parent (cur))
++    {
++      if (cur != video_actor && actor_has_non_trivial_effect (cur))
++        return TRUE;
++
++      if (cur == window_group)
++        walked_window_group = TRUE;
++
++      for (sibling = clutter_actor_get_next_sibling (cur);
++           sibling != NULL;
++           sibling = clutter_actor_get_next_sibling (sibling))
++        {
++          if (sibling == top_window_group)
++            saw_top_window_group = TRUE;
++          if (sibling == feedback_group)
++            saw_feedback_group = TRUE;
++
++          if (subtree_has_overlapping_effect (sibling, video_box))
++            return TRUE;
++        }
++    }
++
++  /* Fallback if window_group was not encountered as an ancestor of video_actor */
++  if (!walked_window_group && window_group)
++    {
++      if (clutter_actor_get_parent (CLUTTER_ACTOR (video_window_actor)) == window_group)
++        {
++          for (sibling = clutter_actor_get_next_sibling (CLUTTER_ACTOR (video_window_actor));
++               sibling != NULL;
++               sibling = clutter_actor_get_next_sibling (sibling))
++            {
++              if (subtree_has_overlapping_effect (sibling, video_box))
++                return TRUE;
++            }
++        }
++
++      for (sibling = clutter_actor_get_next_sibling (window_group);
++           sibling != NULL;
++           sibling = clutter_actor_get_next_sibling (sibling))
++        {
++          if (sibling == top_window_group)
++            saw_top_window_group = TRUE;
++          if (sibling == feedback_group)
++            saw_feedback_group = TRUE;
++
++          if (subtree_has_overlapping_effect (sibling, video_box))
++            return TRUE;
++        }
++    }
++
++  /* Cover top_window_group / feedback_group if reparented outside stage order */
++  if (!saw_top_window_group && top_window_group &&
++      subtree_has_overlapping_effect (top_window_group, video_box))
++    return TRUE;
++
++  if (!saw_feedback_group && feedback_group &&
++      subtree_has_overlapping_effect (feedback_group, video_box))
++    return TRUE;
++
++  return FALSE;
++}
++
++static gboolean
++is_surface_actor_underlay_eligible (MetaCompositor           *compositor,
++                                    ClutterStageView         *stage_view,
++                                    MetaWindowActor          *window_actor,
++                                    MetaSurfaceActorWayland  *surface_actor_wayland,
++                                    const MtkRectangle       *view_rect,
++                                    ClutterActorBox          *out_box,
++                                    MetaWaylandSurface      **out_surface,
++                                    uint32_t                 *out_format,
++                                    uint64_t                 *out_modifier)
++{
++  ClutterActor *actor = CLUTTER_ACTOR (surface_actor_wayland);
++  MetaSurfaceActor *surface_actor = META_SURFACE_ACTOR (surface_actor_wayland);
++  MetaWaylandSurface *surface;
++  MetaWaylandDmaBufBuffer *dma_buf;
++  ClutterActorBox box;
++  uint32_t drm_format;
++  uint64_t drm_modifier;
++
++  if (!clutter_actor_is_mapped (actor))
++    return FALSE;
++
++  if (clutter_actor_get_paint_opacity (actor) != 255)
++    return FALSE;
++
++  if (actor_has_non_trivial_effect (actor) ||
++      clutter_actor_has_transitions (actor) ||
++      actor_or_ancestor_has_mapped_clones (actor))
++    return FALSE;
++
++  if (meta_surface_actor_is_frozen (surface_actor) ||
++      meta_surface_actor_is_effectively_obscured (surface_actor))
++    return FALSE;
++
++  if (!(meta_get_debug_paint_flags () &
++        META_DEBUG_PAINT_IGNORE_COLOR_STATE_FOR_DIRECT_SCANOUT))
++    {
++      ClutterColorState *output_color_state;
++      ClutterColorState *surface_color_state;
++
++      output_color_state =
++        clutter_stage_view_get_output_color_state (stage_view);
++      surface_color_state =
++        clutter_actor_get_color_state (actor);
++      if (clutter_color_pipeline_shader_needs_color_state (surface_color_state,
++                                                           output_color_state, 0))
++        return FALSE;
++    }
++
++  surface = meta_surface_actor_wayland_get_surface (surface_actor_wayland);
++  if (!surface || !surface->buffer || surface->buffer->use_count == 0)
++    return FALSE;
++
++  if (!(meta_get_debug_paint_flags () &
++        META_DEBUG_PAINT_IGNORE_COLOR_STATE_FOR_DIRECT_SCANOUT))
++    {
++      MetaMultiTextureCoefficients coeffs = surface->applied_state.coeffs;
++
++      /* Only accept default/BT.709 limited YCbCr coefficients matching what
++       * assign_underlay_plane() programs on the hardware plane.
++       */
++      if (coeffs != META_MULTI_TEXTURE_COEFFICIENTS_NONE &&
++          coeffs != META_MULTI_TEXTURE_COEFFICIENTS_BT709_LIMITED)
++        return FALSE;
++    }
++
++  if (surface->buffer->type != META_WAYLAND_BUFFER_TYPE_DMA_BUF)
++    return FALSE;
++
++  dma_buf = meta_wayland_dma_buf_from_buffer (surface->buffer);
++  if (!dma_buf)
++    return FALSE;
++
++  drm_format = meta_wayland_dma_buf_get_drm_format (dma_buf);
++  if (!meta_drm_format_is_yuv (drm_format))
++    return FALSE;
++
++  drm_modifier = meta_wayland_dma_buf_get_drm_modifier (dma_buf);
++
++  if (!clutter_actor_get_paint_box (actor, &box))
++    return FALSE;
++
++  if ((box.x2 - box.x1) < 32.0f || (box.y2 - box.y1) < 32.0f)
++    return FALSE;
++
++  if (box.x1 < (float) view_rect->x - 0.5f ||
++      box.y1 < (float) view_rect->y - 0.5f ||
++      box.x2 > (float) (view_rect->x + view_rect->width) + 0.5f ||
++      box.y2 > (float) (view_rect->y + view_rect->height) + 0.5f)
++    return FALSE;
++
++  if (!actor_box_is_axis_aligned (actor))
++    return FALSE;
++
++  if (has_blur_effect_above_video (compositor, window_actor, actor, &box))
++    return FALSE;
++
++  *out_box = box;
++  *out_surface = surface;
++  *out_format = drm_format;
++  *out_modifier = drm_modifier;
++  return TRUE;
++}
++
++static void
++collect_underlay_candidates_in_actor (MetaCompositor           *compositor,
++                                      ClutterStageView         *stage_view,
++                                      MetaWindowActor          *window_actor,
++                                      ClutterActor             *actor,
++                                      const MtkRectangle       *view_rect,
++                                      MetaSurfaceActorWayland **best_actor,
++                                      MetaWaylandSurface      **best_surface,
++                                      ClutterActorBox          *best_box,
++                                      uint32_t                 *best_format,
++                                      uint64_t                 *best_modifier,
++                                      float                    *best_area)
++{
++  ClutterActorIter iter;
++  ClutterActor *child;
++
++  if (META_IS_SURFACE_ACTOR_WAYLAND (actor))
++    {
++      ClutterActorBox box;
++      MetaWaylandSurface *surface = NULL;
++      uint32_t format = 0;
++      uint64_t modifier = 0;
++
++      if (is_surface_actor_underlay_eligible (compositor,
++                                              stage_view,
++                                              window_actor,
++                                              META_SURFACE_ACTOR_WAYLAND (actor),
++                                              view_rect,
++                                              &box,
++                                              &surface,
++                                              &format,
++                                              &modifier))
++        {
++          float area = (box.x2 - box.x1) * (box.y2 - box.y1);
++
++          if (area > *best_area)
++            {
++              *best_area = area;
++              *best_actor = META_SURFACE_ACTOR_WAYLAND (actor);
++              *best_surface = surface;
++              *best_box = box;
++              *best_format = format;
++              *best_modifier = modifier;
++            }
++        }
++    }
++
++  clutter_actor_iter_init (&iter, actor);
++  while (clutter_actor_iter_next (&iter, &child))
++    {
++      collect_underlay_candidates_in_actor (compositor,
++                                            stage_view,
++                                            window_actor,
++                                            child,
++                                            view_rect,
++                                            best_actor,
++                                            best_surface,
++                                            best_box,
++                                            best_format,
++                                            best_modifier,
++                                            best_area);
++    }
++}
++
++static gboolean
++view_allows_underlay (MetaCompositor   *compositor,
++                      ClutterStageView *stage_view,
++                      CoglOnscreen    **out_onscreen)
++{
++  MetaBackend *backend = meta_compositor_get_backend (compositor);
++  ClutterActor *stage_actor = meta_backend_get_stage (backend);
++  CoglFramebuffer *framebuffer;
++  CoglOnscreen *onscreen;
++
++  if (meta_compositor_is_unredirect_inhibited (compositor) ||
++      meta_compositor_is_switching_workspace (compositor))
++    return FALSE;
++
++  if (clutter_stage_view_has_shadowfb (stage_view))
++    return FALSE;
++
++  if (META_IS_STAGE (stage_actor) &&
++      meta_stage_has_capture_watchers_for_view (META_STAGE (stage_actor),
++                                                stage_view))
++    return FALSE;
++
++  if (actor_or_ancestor_has_mapped_clones (meta_compositor_get_window_group (compositor)) ||
++      (stage_actor && clutter_actor_has_mapped_clones (stage_actor)))
++    return FALSE;
++
++  framebuffer = clutter_stage_view_get_onscreen (stage_view);
++  if (!META_IS_ONSCREEN_NATIVE (framebuffer))
++    return FALSE;
++
++  /* Require direct rendering to the onscreen framebuffer (no offscreen blit
++   * pass such as fractional-scale or color-management offscreen) so punch-hole
++   * painting targets the exact primary scanout framebuffer.
++   */
++  if (clutter_stage_view_get_framebuffer (stage_view) != framebuffer)
++    return FALSE;
++
++  onscreen = COGL_ONSCREEN (framebuffer);
++  if (!meta_onscreen_native_supports_underlay (onscreen))
++    return FALSE;
++
++  *out_onscreen = onscreen;
++  return TRUE;
++}
++
++static gboolean
++find_underlay_candidate (MetaCompositorView       *compositor_view,
++                         MetaCompositor           *compositor,
++                         CoglOnscreen            **onscreen_out,
++                         MetaSurfaceActorWayland **actor_out,
++                         MetaWaylandSurface      **surface_out,
++                         ClutterActorBox          *box_out,
++                         uint32_t                 *format_out,
++                         uint64_t                 *modifier_out)
++{
++  ClutterStageView *stage_view =
++    meta_compositor_view_get_stage_view (compositor_view);
++  CoglOnscreen *onscreen = NULL;
++  MtkRectangle view_rect;
++  GList *l;
++  MetaSurfaceActorWayland *best_actor = NULL;
++  MetaWaylandSurface *best_surface = NULL;
++  ClutterActorBox best_box = { 0 };
++  uint32_t best_format = 0;
++  uint64_t best_modifier = 0;
++  float best_area = 0.0f;
++
++  if (!view_allows_underlay (compositor, stage_view, &onscreen))
++    return FALSE;
++
++  clutter_stage_view_get_layout (stage_view, &view_rect);
++
++  for (l = meta_compositor_get_window_actors (compositor); l; l = l->next)
++    {
++      MetaWindowActor *window_actor = l->data;
++
++      if (!clutter_actor_is_mapped (CLUTTER_ACTOR (window_actor)))
++        continue;
++
++      if (meta_window_actor_is_frozen (window_actor) ||
++          meta_window_actor_effect_in_progress (window_actor) ||
++          meta_window_actor_is_streaming (window_actor) ||
++          clutter_actor_has_transitions (CLUTTER_ACTOR (window_actor)) ||
++          actor_has_non_trivial_effect (CLUTTER_ACTOR (window_actor)) ||
++          actor_or_ancestor_has_mapped_clones (CLUTTER_ACTOR (window_actor)))
++        continue;
++
++      collect_underlay_candidates_in_actor (compositor,
++                                            stage_view,
++                                            window_actor,
++                                            CLUTTER_ACTOR (window_actor),
++                                            &view_rect,
++                                            &best_actor,
++                                            &best_surface,
++                                            &best_box,
++                                            &best_format,
++                                            &best_modifier,
++                                            &best_area);
++    }
++
++  if (!best_actor || !best_surface)
++    return FALSE;
++
++  *onscreen_out = onscreen;
++  *actor_out = best_actor;
++  *surface_out = best_surface;
++  *box_out = best_box;
++  *format_out = best_format;
++  *modifier_out = best_modifier;
++  return TRUE;
++}
++
++void
++meta_compositor_view_native_maybe_assign_underlay (MetaCompositorViewNative *view_native,
++                                                   MetaCompositor           *compositor)
++{
++  MetaCompositorView *compositor_view = META_COMPOSITOR_VIEW (view_native);
++  ClutterStageView *stage_view =
++    meta_compositor_view_get_stage_view (compositor_view);
++  CoglOnscreen *onscreen = NULL;
++  MetaSurfaceActorWayland *actor = NULL;
++  MetaWaylandSurface *surface = NULL;
++  ClutterActorBox box = { 0 };
++  uint32_t format = 0;
++  uint64_t modifier = 0;
++  MtkRectangle dst_rect = { 0 };
++  graphene_rect_t src_rect = GRAPHENE_RECT_INIT (0, 0, 0, 0);
++  MtkRectangle stage_rect;
++  MetaMultiTextureCoefficients coeffs;
++  gboolean same_surface;
++  gboolean same_config;
++  g_autoptr (CoglScanout) scanout = NULL;
++  MetaShapedTexture *stex;
++
++  /* Fullscreen primary direct scanout always takes precedence; keep primary
++   * repair queued in the redraw clip so stale alpha=0 punch-hole pixels are
++   * repainted on both same-frame scanout fallback and later scanout exit.
++   */
++  if (clutter_stage_view_peek_scanout (stage_view) != NULL)
++    {
++      if (view_native->underlay_active)
++        deactivate_underlay (view_native, TRUE, FALSE);
++      return;
++    }
++
++  if (view_native->underlay_fail_backoff > 0)
++    {
++      view_native->underlay_fail_backoff--;
++      if (view_native->underlay_active)
++        deactivate_underlay (view_native, TRUE, FALSE);
++      return;
++    }
++
++  if (!find_underlay_candidate (compositor_view,
++                                compositor,
++                                &onscreen,
++                                &actor,
++                                &surface,
++                                &box,
++                                &format,
++                                &modifier))
++    {
++      if (view_native->underlay_active)
++        deactivate_underlay (view_native, TRUE, FALSE);
++      return;
++    }
++
++  if (!meta_wayland_surface_get_underlay_rects (surface,
++                                                stage_view,
++                                                &dst_rect,
++                                                &src_rect))
++    {
++      if (view_native->underlay_active)
++        deactivate_underlay (view_native, TRUE, FALSE);
++      return;
++    }
++
++  stage_rect = (MtkRectangle) {
++    .x = (int) floorf (box.x1),
++    .y = (int) floorf (box.y1),
++    .width = (int) ceilf (box.x2) - (int) floorf (box.x1),
++    .height = (int) ceilf (box.y2) - (int) floorf (box.y1),
++  };
++  coeffs = surface->applied_state.coeffs;
++
++  same_surface = (view_native->underlay_active &&
++                  view_native->underlay_surface == surface &&
++                  view_native->underlay_actor == actor);
++  same_config = (same_surface &&
++                 view_native->underlay_last_format == format &&
++                 view_native->underlay_last_modifier == modifier &&
++                 view_native->underlay_last_coeffs == coeffs &&
++                 mtk_rectangle_equal (&view_native->underlay_stage_rect, &stage_rect) &&
++                 mtk_rectangle_equal (&view_native->underlay_dst_rect, &dst_rect) &&
++                 graphene_rect_equal (&view_native->underlay_src_rect, &src_rect));
++
++  scanout = meta_wayland_surface_try_acquire_underlay (surface,
++                                                       onscreen,
++                                                       stage_view,
++                                                       same_config,
++                                                       &dst_rect,
++                                                       &src_rect);
++  if (!scanout)
++    {
++      view_native->underlay_fail_backoff = UNDERLAY_FAIL_BACKOFF_FRAMES;
++      if (view_native->underlay_active)
++        deactivate_underlay (view_native, TRUE, FALSE);
++      return;
++    }
++
++  g_signal_connect_object (scanout, "scanout-failed",
++                           G_CALLBACK (on_underlay_scanout_failed),
++                           view_native, 0);
++
++  if (!same_surface)
++    {
++      if (view_native->underlay_active)
++        deactivate_underlay (view_native, TRUE, FALSE);
++
++      g_set_weak_pointer (&view_native->underlay_surface, surface);
++      g_set_weak_pointer (&view_native->underlay_actor, actor);
++      view_native->underlay_actor_destroy_id =
++        g_signal_connect (actor, "destroy",
++                          G_CALLBACK (on_underlay_actor_destroyed),
++                          view_native);
++      /* Ensure the entire video rect receives an alpha=0 punch-hole pass */
++      queue_underlay_stage_repair (view_native, &stage_rect, FALSE);
++    }
++  else if (!mtk_rectangle_equal (&view_native->underlay_stage_rect, &stage_rect))
++    {
++      /* Video moved or resized: repair both old and new rects on primary */
++      queue_underlay_stage_repair (view_native, &view_native->underlay_stage_rect, FALSE);
++      queue_underlay_stage_repair (view_native, &stage_rect, FALSE);
++    }
++
++  stex = meta_surface_actor_get_texture (META_SURFACE_ACTOR (actor));
++  if (stex)
++    meta_shaped_texture_set_punch_hole (stex, TRUE, stage_view);
++
++  meta_surface_actor_wayland_set_underlay_fast_path (actor, TRUE, stage_view);
++  meta_surface_actor_wayland_consume_underlay_dirty (actor);
++
++  meta_onscreen_native_stage_underlay (onscreen, scanout, -1);
++
++  view_native->underlay_active = TRUE;
++  view_native->underlay_primary_has_hole = TRUE;
++  view_native->underlay_dst_rect = dst_rect;
++  view_native->underlay_src_rect = src_rect;
++  view_native->underlay_stage_rect = stage_rect;
++  view_native->underlay_last_format = format;
++  view_native->underlay_last_modifier = modifier;
++  view_native->underlay_last_coeffs = coeffs;
++}
++
++void
++meta_compositor_view_native_maybe_commit_underlay_only (MetaCompositorViewNative *view_native,
++                                                        MetaCompositor           *compositor,
++                                                        ClutterFrame             *frame)
++{
++  MetaCompositorView *compositor_view = META_COMPOSITOR_VIEW (view_native);
++  ClutterStageView *stage_view =
++    meta_compositor_view_get_stage_view (compositor_view);
++  CoglOnscreen *onscreen = NULL;
++  MetaSurfaceActorWayland *actor;
++  MetaWaylandSurface *surface;
++  MetaWindowActor *window_actor;
++  MtkRectangle view_rect;
++  ClutterActorBox box = { 0 };
++  MetaWaylandSurface *checked_surface = NULL;
++  uint32_t format = 0;
++  uint64_t modifier = 0;
++  MtkRectangle dst_rect = { 0 };
++  graphene_rect_t src_rect = GRAPHENE_RECT_INIT (0, 0, 0, 0);
++  MtkRectangle stage_rect;
++  MetaMultiTextureCoefficients coeffs;
++  g_autoptr (CoglScanout) scanout = NULL;
++
++  if (!view_native->underlay_active || !view_native->underlay_primary_has_hole)
++    return;
++
++  actor = view_native->underlay_actor;
++  surface = view_native->underlay_surface;
++  if (!actor || !surface)
++    {
++      deactivate_underlay (view_native, TRUE, TRUE);
++      return;
++    }
++
++  if (!meta_surface_actor_wayland_consume_underlay_dirty (actor))
++    return;
++
++  if (!view_allows_underlay (compositor, stage_view, &onscreen))
++    {
++      deactivate_underlay (view_native, TRUE, TRUE);
++      return;
++    }
++
++  window_actor = meta_window_actor_from_actor (CLUTTER_ACTOR (actor));
++  if (!window_actor ||
++      meta_window_actor_is_frozen (window_actor) ||
++      meta_window_actor_effect_in_progress (window_actor) ||
++      meta_window_actor_is_streaming (window_actor) ||
++      clutter_actor_has_transitions (CLUTTER_ACTOR (window_actor)) ||
++      actor_has_non_trivial_effect (CLUTTER_ACTOR (window_actor)) ||
++      actor_or_ancestor_has_mapped_clones (CLUTTER_ACTOR (window_actor)))
++    {
++      deactivate_underlay (view_native, TRUE, TRUE);
++      return;
++    }
++
++  clutter_stage_view_get_layout (stage_view, &view_rect);
++
++  if (!is_surface_actor_underlay_eligible (compositor,
++                                           stage_view,
++                                           window_actor,
++                                           actor,
++                                           &view_rect,
++                                           &box,
++                                           &checked_surface,
++                                           &format,
++                                           &modifier) ||
++      checked_surface != surface)
++    {
++      deactivate_underlay (view_native, TRUE, TRUE);
++      return;
++    }
++
++  if (!meta_wayland_surface_get_underlay_rects (surface,
++                                                stage_view,
++                                                &dst_rect,
++                                                &src_rect))
++    {
++      deactivate_underlay (view_native, TRUE, TRUE);
++      return;
++    }
++
++  stage_rect = (MtkRectangle) {
++    .x = (int) floorf (box.x1),
++    .y = (int) floorf (box.y1),
++    .width = (int) ceilf (box.x2) - (int) floorf (box.x1),
++    .height = (int) ceilf (box.y2) - (int) floorf (box.y1),
++  };
++  coeffs = surface->applied_state.coeffs;
++
++  /* Any geometry, src_rect (ABR resolution or wp_viewport crop),
++   * color-representation, format, or modifier change falls back to a full
++   * primary + underlay atomic frame with TEST_ONLY validation.
++   */
++  if (format != view_native->underlay_last_format ||
++      modifier != view_native->underlay_last_modifier ||
++      coeffs != view_native->underlay_last_coeffs ||
++      !mtk_rectangle_equal (&stage_rect, &view_native->underlay_stage_rect) ||
++      !mtk_rectangle_equal (&dst_rect, &view_native->underlay_dst_rect) ||
++      !graphene_rect_equal (&src_rect, &view_native->underlay_src_rect))
++    {
++      queue_underlay_stage_repair (view_native, &view_native->underlay_stage_rect, FALSE);
++      queue_underlay_stage_repair (view_native, &stage_rect, TRUE);
++      return;
++    }
++
++  scanout = meta_wayland_surface_try_acquire_underlay (surface,
++                                                       onscreen,
++                                                       stage_view,
++                                                       TRUE,
++                                                       &dst_rect,
++                                                       &src_rect);
++  if (!scanout ||
++      !mtk_rectangle_equal (&dst_rect, &view_native->underlay_dst_rect) ||
++      !graphene_rect_equal (&src_rect, &view_native->underlay_src_rect))
++    {
++      view_native->underlay_fail_backoff = UNDERLAY_FAIL_BACKOFF_FRAMES;
++      deactivate_underlay (view_native, TRUE, TRUE);
++      return;
++    }
++
++  g_signal_connect_object (scanout, "scanout-failed",
++                           G_CALLBACK (on_underlay_scanout_failed),
++                           view_native, 0);
++
++  meta_onscreen_native_stage_underlay (onscreen, scanout, -1);
++  if (!meta_onscreen_native_commit_underlay_only (onscreen, frame))
++    {
++      deactivate_underlay (view_native, TRUE, TRUE);
++      return;
++    }
++}
++
+ static MetaSurfaceActor *
+ find_fullscreen_candidate (MetaCompositorView *compositor_view,
+                            MetaCompositor     *compositor)
+@@ -514,6 +1377,9 @@ meta_compositor_view_native_dispose (GObject *object)
+ {
+   MetaCompositorViewNative *view_native = META_COMPOSITOR_VIEW_NATIVE (object);
+ 
++  if (view_native->underlay_active || view_native->underlay_actor)
++    deactivate_underlay (view_native, FALSE, FALSE);
++
+   g_clear_signal_handler (&view_native->fullscreen_surface_repaint_scheduled_id,
+                           view_native->fullscreen_actor);
+   g_clear_signal_handler (&view_native->fullscreen_surface_update_scheduled_id,
+diff --git a/src/compositor/meta-compositor-view-native.h b/src/compositor/meta-compositor-view-native.h
+index 0e91388..ddca0d1 100644
+--- a/src/compositor/meta-compositor-view-native.h
++++ b/src/compositor/meta-compositor-view-native.h
+@@ -35,5 +35,12 @@ MetaCompositorViewNative *meta_compositor_view_native_new (ClutterStageView *sta
+ void meta_compositor_view_native_maybe_assign_scanout (MetaCompositorViewNative *view_native,
+                                                        MetaCompositor           *compositor);
+ 
++void meta_compositor_view_native_maybe_assign_underlay (MetaCompositorViewNative *view_native,
++                                                        MetaCompositor           *compositor);
++
++void meta_compositor_view_native_maybe_commit_underlay_only (MetaCompositorViewNative *view_native,
++                                                             MetaCompositor           *compositor,
++                                                             ClutterFrame             *frame);
++
+ void meta_compositor_view_native_maybe_update_fullscreen_actor (MetaCompositorViewNative *view_native,
+                                                                 MetaCompositor           *compositor);
+diff --git a/src/compositor/meta-shaped-texture-private.h b/src/compositor/meta-shaped-texture-private.h
+index 5cd10f5..a28c72d 100644
+--- a/src/compositor/meta-shaped-texture-private.h
++++ b/src/compositor/meta-shaped-texture-private.h
+@@ -79,3 +79,7 @@ gboolean meta_shaped_texture_should_get_via_offscreen (MetaShapedTexture *stex);
+ void meta_shaped_texture_set_color_repr (MetaShapedTexture            *stex,
+                                          MetaMultiTextureAlphaMode     premult,
+                                          MetaMultiTextureCoefficients  coeffs);
++
++void meta_shaped_texture_set_punch_hole (MetaShapedTexture *stex,
++                                         gboolean           punch_hole,
++                                         ClutterStageView  *target_view);
+diff --git a/src/compositor/meta-shaped-texture.c b/src/compositor/meta-shaped-texture.c
+index f9153d7..e81df9a 100644
+--- a/src/compositor/meta-shaped-texture.c
++++ b/src/compositor/meta-shaped-texture.c
+@@ -79,6 +79,10 @@ static CoglPipelineKey opaque_overlay_pipeline_key =
+   "meta-shaped-texture-opaque-pipeline-key";
+ static CoglPipelineKey blended_overlay_pipeline_key =
+   "meta-shaped-texture-blended-pipeline-key";
++static CoglPipelineKey punch_hole_pipeline_key =
++  "meta-shaped-texture-punch-hole-pipeline-key";
++static CoglPipelineKey punch_hole_masked_pipeline_key =
++  "meta-shaped-texture-punch-hole-masked-pipeline-key";
+ 
+ 
+ struct _MetaShapedTexture
+@@ -123,6 +127,9 @@ struct _MetaShapedTexture
+ 
+   MetaMultiTextureAlphaMode premult;
+   MetaMultiTextureCoefficients coeffs;
++
++  gboolean punch_hole;
++  ClutterStageView *punch_hole_view;
+ };
+ 
+ G_DEFINE_TYPE_WITH_CODE (MetaShapedTexture, meta_shaped_texture, G_TYPE_OBJECT,
+@@ -342,6 +349,8 @@ meta_shaped_texture_dispose (GObject *object)
+ 
+   g_clear_pointer (&stex->opaque_region, mtk_region_unref);
+   g_clear_pointer (&stex->clip_region, mtk_region_unref);
++  g_clear_weak_pointer (&stex->punch_hole_view);
++  stex->punch_hole = FALSE;
+ 
+   G_OBJECT_CLASS (meta_shaped_texture_parent_class)->dispose (object);
+ }
+@@ -609,6 +618,128 @@ get_blended_overlay_pipeline (ClutterPaintContext *paint_context)
+   return pipeline;
+ }
+ 
++static CoglPipeline *
++get_punch_hole_pipeline (ClutterPaintContext *paint_context)
++{
++  CoglContext *cogl_context = cogl_context_from_paint_context (paint_context);
++  CoglPipeline *pipeline;
++  CoglColor zero;
++
++  pipeline = cogl_context_get_named_pipeline (cogl_context,
++                                              &punch_hole_pipeline_key);
++  if (!pipeline)
++    {
++      pipeline = cogl_pipeline_new (cogl_context);
++      cogl_color_init_from_4f (&zero, 0.0f, 0.0f, 0.0f, 0.0f);
++      cogl_pipeline_set_color (pipeline, &zero);
++      cogl_pipeline_set_blend (pipeline, "RGBA = ADD (SRC_COLOR, 0)", NULL);
++
++      cogl_context_set_named_pipeline (cogl_context,
++                                       &punch_hole_pipeline_key,
++                                       pipeline);
++    }
++
++  return pipeline;
++}
++
++static CoglPipeline *
++get_punch_hole_masked_pipeline (ClutterPaintContext *paint_context,
++                                CoglTexture         *mask_texture)
++{
++  CoglContext *cogl_context = cogl_context_from_paint_context (paint_context);
++  CoglPipeline *template_pipeline;
++  CoglPipeline *pipeline;
++  CoglColor white;
++
++  template_pipeline =
++    cogl_context_get_named_pipeline (cogl_context,
++                                     &punch_hole_masked_pipeline_key);
++  if (!template_pipeline)
++    {
++      template_pipeline = cogl_pipeline_new (cogl_context);
++      cogl_color_init_from_4f (&white, 1.0f, 1.0f, 1.0f, 1.0f);
++      cogl_pipeline_set_color (template_pipeline, &white);
++      cogl_pipeline_set_layer_combine (template_pipeline, 0,
++                                       "RGBA = REPLACE (TEXTURE)",
++                                       NULL);
++      /* DST_OUT: zeroes RGBA where mask alpha=1, preserves background outside */
++      cogl_pipeline_set_blend (template_pipeline,
++                               "RGBA = ADD (0, DST_COLOR * (1 - SRC_COLOR[A]))",
++                               NULL);
++
++      cogl_context_set_named_pipeline (cogl_context,
++                                       &punch_hole_masked_pipeline_key,
++                                       template_pipeline);
++    }
++
++  pipeline = cogl_pipeline_copy (template_pipeline);
++  cogl_pipeline_set_layer_texture (pipeline, 0, mask_texture);
++  cogl_pipeline_set_layer_filters (pipeline, 0,
++                                   COGL_PIPELINE_FILTER_LINEAR,
++                                   COGL_PIPELINE_FILTER_LINEAR);
++
++  return pipeline;
++}
++
++static void
++paint_clipped_rectangle_node (MetaShapedTexture *stex,
++                              ClutterPaintNode  *root_node,
++                              CoglPipeline      *pipeline,
++                              MtkRectangle      *rect,
++                              ClutterActorBox   *alloc);
++
++static void
++paint_punch_hole (MetaShapedTexture   *stex,
++                  ClutterPaintNode    *root_node,
++                  ClutterPaintContext *paint_context,
++                  ClutterActorBox     *alloc)
++{
++  g_autoptr (CoglPipeline) owned_pipeline = NULL;
++  CoglPipeline *pipeline;
++  MtkRectangle content_rect = {
++    .x = 0,
++    .y = 0,
++    .width = stex->dst_width,
++    .height = stex->dst_height,
++  };
++
++  if (stex->mask_texture != NULL)
++    {
++      owned_pipeline = get_punch_hole_masked_pipeline (paint_context,
++                                                       stex->mask_texture);
++      pipeline = owned_pipeline;
++    }
++  else
++    {
++      pipeline = get_punch_hole_pipeline (paint_context);
++    }
++
++  if (stex->clip_region)
++    {
++      int n_rects = mtk_region_num_rectangles (stex->clip_region);
++      int i;
++
++      for (i = 0; i < n_rects; i++)
++        {
++          MtkRectangle rect = mtk_region_get_rectangle (stex->clip_region, i);
++
++          if (!mtk_rectangle_intersect (&content_rect, &rect, &rect))
++            continue;
++
++          paint_clipped_rectangle_node (stex, root_node, pipeline, &rect, alloc);
++        }
++    }
++  else
++    {
++      g_autoptr (ClutterPaintNode) node = NULL;
++
++      node = clutter_pipeline_node_new (pipeline);
++      clutter_paint_node_set_static_name (node, "MetaShapedTexture (underlay punch-hole)");
++      clutter_paint_node_add_child (root_node, node);
++      clutter_paint_node_add_rectangle (node, alloc);
++    }
++}
++
+ static void
+ paint_clipped_rectangle_node (MetaShapedTexture *stex,
+                               ClutterPaintNode  *root_node,
+@@ -708,6 +839,7 @@ flip_ints (int *x,
+ 
+ static void
+ do_paint_content (MetaShapedTexture   *stex,
++                  ClutterActor        *actor,
+                   ClutterPaintNode    *root_node,
+                   ClutterPaintContext *paint_context,
+                   ClutterActorBox     *alloc,
+@@ -755,6 +887,26 @@ do_paint_content (MetaShapedTexture   *stex,
+   if (!framebuffer)
+     framebuffer = clutter_paint_context_get_framebuffer (paint_context);
+ 
++  if (G_UNLIKELY (stex->punch_hole && opacity == 255))
++    {
++      ClutterStageView *stage_view =
++        clutter_paint_context_get_stage_view (paint_context);
++
++      /* Punch transparent alpha=0 ONLY on the target primary onscreen plane
++       * during direct (non-clone) painting; offscreen captures, screenshots,
++       * Overview/magnifier clones, and PipeWire streams paint the real video
++       * texture normally.
++       */
++      if (stage_view != NULL &&
++          stage_view == stex->punch_hole_view &&
++          framebuffer == clutter_stage_view_get_onscreen (stage_view) &&
++          !clutter_actor_is_in_clone_paint (actor))
++        {
++          paint_punch_hole (stex, root_node, paint_context, alloc);
++          return;
++        }
++    }
++
+   if (stex->has_viewport_src_rect)
+     {
+       sample_width = (int) (stex->viewport_src_rect.size.width *
+@@ -1020,7 +1172,7 @@ meta_shaped_texture_paint_content (MetaShapedTexture   *stex,
+   opacity = clutter_actor_get_paint_opacity (actor);
+   clutter_actor_get_content_box (actor, &alloc);
+ 
+-  do_paint_content (stex, root_node, paint_context, &alloc, opacity);
++  do_paint_content (stex, actor, root_node, paint_context, &alloc, opacity);
+ }
+ 
+ static void
+@@ -1753,3 +1905,17 @@ meta_shaped_texture_set_color_repr (MetaShapedTexture            *stex,
+   meta_texture_mipmap_set_coeffs (stex->texture_mipmap, coeffs);
+   meta_shaped_texture_reset_pipelines (stex);
+ }
++
++void
++meta_shaped_texture_set_punch_hole (MetaShapedTexture *stex,
++                                    gboolean           punch_hole,
++                                    ClutterStageView  *target_view)
++{
++  g_return_if_fail (META_IS_SHAPED_TEXTURE (stex));
++
++  stex->punch_hole = punch_hole;
++  if (punch_hole && target_view)
++    g_set_weak_pointer (&stex->punch_hole_view, target_view);
++  else
++    g_clear_weak_pointer (&stex->punch_hole_view);
++}
+diff --git a/src/compositor/meta-surface-actor-wayland.c b/src/compositor/meta-surface-actor-wayland.c
+index 129783b..2e2c9f5 100644
+--- a/src/compositor/meta-surface-actor-wayland.c
++++ b/src/compositor/meta-surface-actor-wayland.c
+@@ -29,11 +29,13 @@
+ #include "backends/meta-backend-private.h"
+ #include "backends/meta-logical-monitor-private.h"
+ #include "backends/meta-screen-cast-window.h"
++#include "clutter/clutter-mutter.h"
+ #include "compositor/compositor-private.h"
+ #include "compositor/meta-shaped-texture-private.h"
+ #include "compositor/meta-window-actor-private.h"
+ #include "wayland/meta-wayland-buffer.h"
+ #include "wayland/meta-wayland-private.h"
++#include "wayland/meta-wayland-single-pixel-buffer.h"
+ #include "wayland/meta-wayland-subsurface.h"
+ #include "wayland/meta-window-wayland.h"
+ 
+@@ -42,16 +44,80 @@ struct _MetaSurfaceActorWayland
+   MetaSurfaceActor parent;
+ 
+   MetaWaylandSurface *surface;
++
++  gboolean underlay_fast_path;
++  gboolean underlay_dirty;
++  ClutterStageView *underlay_stage_view;
+ };
+ 
+ G_DEFINE_TYPE (MetaSurfaceActorWayland,
+                meta_surface_actor_wayland,
+                META_TYPE_SURFACE_ACTOR)
+ 
++static gboolean
++surface_has_active_underlay_descendant (MetaWaylandSurface *surface)
++{
++  MetaWaylandSurface *subsurface;
++
++  if (!surface->applied_state.subsurface_branch_node)
++    return FALSE;
++
++  META_WAYLAND_SURFACE_FOREACH_SUBSURFACE (&surface->applied_state, subsurface)
++    {
++      MetaSurfaceActor *sub_actor = meta_wayland_surface_get_actor (subsurface);
++
++      if (sub_actor &&
++          META_IS_SURFACE_ACTOR_WAYLAND (sub_actor) &&
++          META_SURFACE_ACTOR_WAYLAND (sub_actor)->underlay_fast_path)
++        return TRUE;
++
++      if (surface_has_active_underlay_descendant (subsurface))
++        return TRUE;
++    }
++
++  return FALSE;
++}
++
++static gboolean
++has_active_underlay_descendant (MetaSurfaceActorWayland *self)
++{
++  if (!self->surface)
++    return FALSE;
++
++  return surface_has_active_underlay_descendant (self->surface);
++}
++
+ static void
+ meta_surface_actor_wayland_process_damage (MetaSurfaceActor   *actor,
+                                            const MtkRectangle *area)
+ {
++  MetaSurfaceActorWayland *self = META_SURFACE_ACTOR_WAYLAND (actor);
++
++  /* Underlay-only fast-path: skip primary redraw clip dirtying so the view
++   * enters skipped-paint and flips ONLY the zpos=0 underlay plane (0 GPU IRQ/s).
++   */
++  if (self->underlay_fast_path && self->underlay_stage_view != NULL)
++    {
++      self->underlay_dirty = TRUE;
++      clutter_stage_view_schedule_update (self->underlay_stage_view);
++      return;
++    }
++
++  /* Ignore no-op 1x1 transparent wp_single_pixel_buffer_v1 damage on a parent
++   * surface (e.g. Chromium root commits) while a child subsurface is active on
++   * the hardware underlay plane.
++   */
++  if (self->surface &&
++      self->surface->buffer &&
++      self->surface->buffer->type == META_WAYLAND_BUFFER_TYPE_SINGLE_PIXEL &&
++      self->surface->buffer->single_pixel.single_pixel_buffer &&
++      meta_wayland_single_pixel_buffer_is_transparent (
++        self->surface->buffer->single_pixel.single_pixel_buffer) &&
++      has_active_underlay_descendant (self))
++    {
++      return;
++    }
++
+   meta_surface_actor_update_area (actor, area);
+ }
+ 
+@@ -301,6 +367,10 @@ meta_surface_actor_wayland_dispose (GObject *object)
+       self->surface = NULL;
+     }
+ 
++  g_clear_weak_pointer (&self->underlay_stage_view);
++  self->underlay_fast_path = FALSE;
++  self->underlay_dirty = FALSE;
++
+   G_OBJECT_CLASS (meta_surface_actor_wayland_parent_class)->dispose (object);
+ }
+ 
+@@ -348,3 +418,31 @@ meta_surface_actor_wayland_get_surface (MetaSurfaceActorWayland *self)
+ {
+   return self->surface;
+ }
++
++void
++meta_surface_actor_wayland_set_underlay_fast_path (MetaSurfaceActorWayland *self,
++                                                   gboolean                 active,
++                                                   ClutterStageView        *stage_view)
++{
++  g_return_if_fail (META_IS_SURFACE_ACTOR_WAYLAND (self));
++
++  self->underlay_fast_path = active;
++  if (active && stage_view)
++    g_set_weak_pointer (&self->underlay_stage_view, stage_view);
++  else
++    g_clear_weak_pointer (&self->underlay_stage_view);
++  if (!active)
++    self->underlay_dirty = FALSE;
++}
++
++gboolean
++meta_surface_actor_wayland_consume_underlay_dirty (MetaSurfaceActorWayland *self)
++{
++  gboolean dirty;
++
++  g_return_val_if_fail (META_IS_SURFACE_ACTOR_WAYLAND (self), FALSE);
++
++  dirty = self->underlay_dirty;
++  self->underlay_dirty = FALSE;
++  return dirty;
++}
+diff --git a/src/compositor/meta-surface-actor-wayland.h b/src/compositor/meta-surface-actor-wayland.h
+index 50c070a..c31cbb7 100644
+--- a/src/compositor/meta-surface-actor-wayland.h
++++ b/src/compositor/meta-surface-actor-wayland.h
+@@ -45,4 +45,10 @@ MetaWaylandSurface * meta_surface_actor_wayland_get_surface (MetaSurfaceActorWay
+ gboolean meta_surface_actor_wayland_is_view_primary (MetaSurfaceActor *actor,
+                                                      ClutterStageView *stage_view);
+ 
++void meta_surface_actor_wayland_set_underlay_fast_path (MetaSurfaceActorWayland *self,
++                                                        gboolean                 active,
++                                                        ClutterStageView        *stage_view);
++
++gboolean meta_surface_actor_wayland_consume_underlay_dirty (MetaSurfaceActorWayland *self);
++
+ G_END_DECLS
+diff --git a/src/compositor/meta-surface-actor.c b/src/compositor/meta-surface-actor.c
+index 472be85..90e4280 100644
+--- a/src/compositor/meta-surface-actor.c
++++ b/src/compositor/meta-surface-actor.c
+@@ -784,6 +784,15 @@ meta_surface_actor_set_background_blur_region (MetaSurfaceActor *surface_actor,
+   queue_redraw_for_region (surface_actor, priv->background_blur_sample_region);
+ }
+ 
++gboolean
++meta_surface_actor_has_background_blur (MetaSurfaceActor *surface_actor)
++{
++  MetaSurfaceActorPrivate *priv =
++    meta_surface_actor_get_instance_private (surface_actor);
++
++  return priv->background_blur_region != NULL;
++}
++
+ void
+ meta_surface_actor_invalidate_background_blur (MetaSurfaceActor *surface_actor)
+ {
+diff --git a/src/compositor/meta-surface-actor.h b/src/compositor/meta-surface-actor.h
+index 9dce861..3afd4b9 100644
+--- a/src/compositor/meta-surface-actor.h
++++ b/src/compositor/meta-surface-actor.h
+@@ -44,6 +44,7 @@ void meta_surface_actor_set_opaque_region (MetaSurfaceActor *self,
+ 
+ void meta_surface_actor_set_background_blur_region (MetaSurfaceActor *surface_actor,
+                                                     MtkRegion        *region);
++gboolean meta_surface_actor_has_background_blur (MetaSurfaceActor *surface_actor);
+ void meta_surface_actor_invalidate_background_blur (MetaSurfaceActor *surface_actor);
+ void meta_surface_actor_paint_background_effects (MetaSurfaceActor    *surface_actor,
+                                                   ClutterPaintNode    *root_node,
+diff --git a/src/wayland/meta-wayland-buffer.c b/src/wayland/meta-wayland-buffer.c
+index dbaed6c..6792411 100644
+--- a/src/wayland/meta-wayland-buffer.c
++++ b/src/wayland/meta-wayland-buffer.c
+@@ -958,6 +958,40 @@ meta_wayland_buffer_try_acquire_scanout (MetaWaylandBuffer     *buffer,
+   return scanout;
+ }
+ 
++CoglScanout *
++meta_wayland_buffer_try_acquire_underlay (MetaWaylandBuffer     *buffer,
++                                          CoglOnscreen          *onscreen,
++                                          ClutterStageView      *stage_view,
++                                          const graphene_rect_t *src_rect,
++                                          const MtkRectangle    *dst_rect,
++                                          gboolean               skip_test_only)
++{
++  CoglScanout *scanout = NULL;
++  CoglScanoutBuffer *scanout_buffer;
++
++  if (buffer->type != META_WAYLAND_BUFFER_TYPE_DMA_BUF)
++    return NULL;
++
++  scanout = meta_wayland_dma_buf_try_acquire_underlay (buffer,
++                                                       onscreen,
++                                                       stage_view,
++                                                       src_rect,
++                                                       dst_rect,
++                                                       skip_test_only);
++  if (!scanout)
++    return NULL;
++
++  g_object_ref (buffer);
++  meta_wayland_buffer_inc_use_count (buffer);
++
++  scanout_buffer = cogl_scanout_get_buffer (scanout);
++  g_object_weak_ref (G_OBJECT (scanout_buffer),
++                     scanout_buffer_disposed,
++                     buffer);
++
++  return scanout;
++}
++
+ static void
+ meta_wayland_buffer_finalize (GObject *object)
+ {
+diff --git a/src/wayland/meta-wayland-buffer.h b/src/wayland/meta-wayland-buffer.h
+index 5c3b18c..2120890 100644
+--- a/src/wayland/meta-wayland-buffer.h
++++ b/src/wayland/meta-wayland-buffer.h
+@@ -100,4 +100,11 @@ CoglScanout *           meta_wayland_buffer_try_acquire_scanout (MetaWaylandBuff
+                                                                  const graphene_rect_t *src_rect,
+                                                                  const MtkRectangle    *dst_rect);
+ 
++CoglScanout *           meta_wayland_buffer_try_acquire_underlay (MetaWaylandBuffer     *buffer,
++                                                                  CoglOnscreen          *onscreen,
++                                                                  ClutterStageView      *stage_view,
++                                                                  const graphene_rect_t *src_rect,
++                                                                  const MtkRectangle    *dst_rect,
++                                                                  gboolean               skip_test_only);
++
+ void meta_wayland_init_shm (MetaWaylandCompositor *compositor);
+diff --git a/src/wayland/meta-wayland-dma-buf.c b/src/wayland/meta-wayland-dma-buf.c
+index aef277e..a8d1955 100644
+--- a/src/wayland/meta-wayland-dma-buf.c
++++ b/src/wayland/meta-wayland-dma-buf.c
+@@ -616,14 +616,14 @@ has_modifier (GArray   *modifiers,
+ }
+ 
+ static gboolean
+-crtc_supports_modifier (MetaCrtcKms *crtc_kms,
+-                        uint32_t     drm_format,
+-                        uint64_t     drm_modifier)
++plane_supports_modifier (MetaKmsPlane *plane,
++                         uint32_t      drm_format,
++                         uint64_t      drm_modifier)
+ {
+-  MetaKmsPlane *plane = meta_crtc_kms_get_assigned_primary_plane (crtc_kms);
+-  GArray *crtc_modifiers;
++  GArray *plane_modifiers;
+ 
+-  g_return_val_if_fail (plane, FALSE);
++  if (!plane)
++    return FALSE;
+ 
+   if (!meta_kms_plane_is_format_supported (plane, drm_format))
+     return FALSE;
+@@ -631,11 +631,23 @@ crtc_supports_modifier (MetaCrtcKms *crtc_kms,
+   if (drm_modifier == DRM_FORMAT_MOD_INVALID)
+     return TRUE;
+ 
+-  crtc_modifiers = meta_kms_plane_get_modifiers_for_format (plane, drm_format);
+-  if (!crtc_modifiers)
++  plane_modifiers = meta_kms_plane_get_modifiers_for_format (plane, drm_format);
++  if (!plane_modifiers)
+     return FALSE;
+ 
+-  return has_modifier (crtc_modifiers, drm_modifier);
++  return has_modifier (plane_modifiers, drm_modifier);
++}
++
++static gboolean
++crtc_supports_modifier (MetaCrtcKms *crtc_kms,
++                        uint32_t     drm_format,
++                        uint64_t     drm_modifier)
++{
++  MetaKmsPlane *plane = meta_crtc_kms_get_assigned_primary_plane (crtc_kms);
++
++  g_return_val_if_fail (plane, FALSE);
++
++  return plane_supports_modifier (plane, drm_format, drm_modifier);
+ }
+ 
+ CoglScanout *
+@@ -751,6 +763,132 @@ meta_wayland_dma_buf_try_acquire_scanout (MetaWaylandBuffer     *buffer,
+   return g_steal_pointer (&scanout);
+ }
+ 
++uint32_t
++meta_wayland_dma_buf_get_drm_format (MetaWaylandDmaBufBuffer *dma_buf)
++{
++  g_return_val_if_fail (META_IS_WAYLAND_DMA_BUF_BUFFER (dma_buf), 0);
++
++  return dma_buf->drm_format;
++}
++
++uint64_t
++meta_wayland_dma_buf_get_drm_modifier (MetaWaylandDmaBufBuffer *dma_buf)
++{
++  g_return_val_if_fail (META_IS_WAYLAND_DMA_BUF_BUFFER (dma_buf),
++                        DRM_FORMAT_MOD_INVALID);
++
++  return dma_buf->drm_modifier;
++}
++
++CoglScanout *
++meta_wayland_dma_buf_try_acquire_underlay (MetaWaylandBuffer     *buffer,
++                                           CoglOnscreen          *onscreen,
++                                           ClutterStageView      *stage_view,
++                                           const graphene_rect_t *src_rect,
++                                           const MtkRectangle    *dst_rect,
++                                           gboolean               skip_test_only)
++{
++  MetaWaylandDmaBufBuffer *dma_buf;
++  MetaRendererView *renderer_view = META_RENDERER_VIEW (stage_view);
++  MetaCrtc *crtc;
++  MetaCrtcKms *crtc_kms;
++  MetaKmsPlane *underlay_plane;
++  MetaContext *context;
++  MetaBackend *backend;
++  MetaRenderer *renderer;
++  MetaRendererNative *renderer_native;
++  MetaDeviceFile *device_file;
++  MetaGpuKms *gpu_kms;
++  struct gbm_bo *gbm_bo;
++  g_autoptr (MetaDrmBufferGbm) fb = NULL;
++  g_autoptr (CoglScanout) scanout = NULL;
++  g_autoptr (GError) error = NULL;
++  MetaDrmBufferFlags flags;
++  gboolean use_modifier;
++  int n_planes;
++
++  dma_buf = meta_wayland_dma_buf_from_buffer (buffer);
++  if (!dma_buf)
++    return NULL;
++
++  if (!meta_drm_format_is_yuv (dma_buf->drm_format))
++    return NULL;
++
++  crtc = meta_renderer_view_get_crtc (renderer_view);
++  if (!META_IS_CRTC_KMS (crtc))
++    return NULL;
++  crtc_kms = META_CRTC_KMS (crtc);
++
++  underlay_plane = meta_crtc_kms_get_assigned_underlay_plane (crtc_kms);
++  if (!underlay_plane)
++    return NULL;
++
++  if (!plane_supports_modifier (underlay_plane,
++                                dma_buf->drm_format,
++                                dma_buf->drm_modifier))
++    {
++      meta_topic (META_DEBUG_RENDER,
++                  "DRM format 0x%x (0x%" G_GINT64_MODIFIER "x) not supported by underlay plane %u",
++                  dma_buf->drm_format,
++                  dma_buf->drm_modifier,
++                  meta_kms_plane_get_id (underlay_plane));
++      return NULL;
++    }
++
++  context = meta_wayland_compositor_get_context (dma_buf->manager->compositor);
++  backend = meta_context_get_backend (context);
++  renderer = meta_backend_get_renderer (backend);
++  renderer_native = META_RENDERER_NATIVE (renderer);
++
++  for (n_planes = 0; n_planes < META_WAYLAND_DMA_BUF_MAX_FDS; n_planes++)
++    {
++      if (dma_buf->fds[n_planes] < 0)
++        break;
++    }
++
++  device_file = meta_renderer_native_get_primary_device_file (renderer_native);
++  gpu_kms = meta_renderer_native_get_primary_gpu (renderer_native);
++  gbm_bo = import_scanout_gbm_bo (dma_buf,
++                                  gpu_kms,
++                                  n_planes,
++                                  dma_buf->drm_format,
++                                  &use_modifier,
++                                  &error);
++  if (!gbm_bo)
++    {
++      meta_topic (META_DEBUG_RENDER,
++                  "Failed to import underlay gbm_bo: %s", error->message);
++      return NULL;
++    }
++
++  flags = META_DRM_BUFFER_FLAG_NONE;
++  if (!use_modifier)
++    flags |= META_DRM_BUFFER_FLAG_DISABLE_MODIFIERS;
++
++  fb = meta_drm_buffer_gbm_new_take (device_file, gbm_bo, flags, &error);
++  if (!fb)
++    {
++      meta_topic (META_DEBUG_RENDER,
++                  "Failed to create underlay DRM buffer: %s", error->message);
++      gbm_bo_destroy (gbm_bo);
++      return NULL;
++    }
++
++  scanout = cogl_scanout_new (COGL_SCANOUT_BUFFER (g_steal_pointer (&fb)),
++                              dst_rect);
++  cogl_scanout_set_src_rect (scanout, src_rect);
++
++  if (!skip_test_only &&
++      !meta_onscreen_native_is_buffer_underlay_compatible (onscreen, scanout))
++    {
++      meta_topic (META_DEBUG_RENDER,
++                  "Buffer failed underlay TEST_ONLY atomic check");
++      return NULL;
++    }
++
++  return g_steal_pointer (&scanout);
++}
++
+ static void
+ buffer_params_add (struct wl_client   *client,
+                    struct wl_resource *resource,
+diff --git a/src/wayland/meta-wayland-dma-buf.h b/src/wayland/meta-wayland-dma-buf.h
+index 729c0a5..7157be3 100644
+--- a/src/wayland/meta-wayland-dma-buf.h
++++ b/src/wayland/meta-wayland-dma-buf.h
+@@ -76,3 +76,15 @@ meta_wayland_dma_buf_try_acquire_scanout (MetaWaylandBuffer     *buffer,
+                                           ClutterStageView      *stage_view,
+                                           const graphene_rect_t *src_rect,
+                                           const MtkRectangle    *dst_rect);
++
++CoglScanout *
++meta_wayland_dma_buf_try_acquire_underlay (MetaWaylandBuffer     *buffer,
++                                           CoglOnscreen          *onscreen,
++                                           ClutterStageView      *stage_view,
++                                           const graphene_rect_t *src_rect,
++                                           const MtkRectangle    *dst_rect,
++                                           gboolean               skip_test_only);
++
++uint32_t meta_wayland_dma_buf_get_drm_format (MetaWaylandDmaBufBuffer *dma_buf);
++
++uint64_t meta_wayland_dma_buf_get_drm_modifier (MetaWaylandDmaBufBuffer *dma_buf);
+diff --git a/src/wayland/meta-wayland-single-pixel-buffer.c b/src/wayland/meta-wayland-single-pixel-buffer.c
+index d095e00..75e61fa 100644
+--- a/src/wayland/meta-wayland-single-pixel-buffer.c
++++ b/src/wayland/meta-wayland-single-pixel-buffer.c
+@@ -268,6 +268,12 @@ meta_wayland_single_pixel_buffer_is_opaque_black (MetaWaylandSinglePixelBuffer *
+           single_pixel_buffer->b == 0x0);
+ }
+ 
++gboolean
++meta_wayland_single_pixel_buffer_is_transparent (MetaWaylandSinglePixelBuffer *single_pixel_buffer)
++{
++  return single_pixel_buffer->a == 0;
++}
++
+ void
+ meta_wayland_init_single_pixel_buffer_manager (MetaWaylandCompositor *compositor)
+ {
+diff --git a/src/wayland/meta-wayland-single-pixel-buffer.h b/src/wayland/meta-wayland-single-pixel-buffer.h
+index 00af95a..159b836 100644
+--- a/src/wayland/meta-wayland-single-pixel-buffer.h
++++ b/src/wayland/meta-wayland-single-pixel-buffer.h
+@@ -37,3 +37,5 @@ void meta_wayland_init_single_pixel_buffer_manager (MetaWaylandCompositor *compo
+ void meta_wayland_single_pixel_buffer_free (MetaWaylandSinglePixelBuffer *single_pixel_buffer);
+ 
+ gboolean meta_wayland_single_pixel_buffer_is_opaque_black (MetaWaylandSinglePixelBuffer *single_pixel_buffer);
++
++gboolean meta_wayland_single_pixel_buffer_is_transparent (MetaWaylandSinglePixelBuffer *single_pixel_buffer);
+diff --git a/src/wayland/meta-wayland-surface-private.h b/src/wayland/meta-wayland-surface-private.h
+index e08cca7..0ed66c3 100644
+--- a/src/wayland/meta-wayland-surface-private.h
++++ b/src/wayland/meta-wayland-surface-private.h
+@@ -430,6 +430,18 @@ CoglScanout *       meta_wayland_surface_try_acquire_scanout (MetaWaylandSurface
+                                                               CoglOnscreen       *onscreen,
+                                                               ClutterStageView   *stage_view);
+ 
++gboolean            meta_wayland_surface_get_underlay_rects (MetaWaylandSurface *surface,
++                                                             ClutterStageView   *stage_view,
++                                                             MtkRectangle       *out_dst_rect,
++                                                             graphene_rect_t    *out_src_rect);
++
++CoglScanout *       meta_wayland_surface_try_acquire_underlay (MetaWaylandSurface *surface,
++                                                               CoglOnscreen       *onscreen,
++                                                               ClutterStageView   *stage_view,
++                                                               gboolean            skip_test_only,
++                                                               MtkRectangle       *out_dst_rect,
++                                                               graphene_rect_t    *out_src_rect);
++
+ MetaCrtc * meta_wayland_surface_get_scanout_candidate (MetaWaylandSurface *surface);
+ 
+ void meta_wayland_surface_set_scanout_candidate (MetaWaylandSurface *surface,
+diff --git a/src/wayland/meta-wayland-surface.c b/src/wayland/meta-wayland-surface.c
+index fd84a75..cc0a033 100644
+--- a/src/wayland/meta-wayland-surface.c
++++ b/src/wayland/meta-wayland-surface.c
+@@ -23,6 +23,7 @@
+ #include "wayland/meta-wayland-surface-private.h"
+ 
+ #include <gobject/gvaluecollector.h>
++#include <math.h>
+ #include <wayland-server.h>
+ 
+ #include "backends/meta-cursor-tracker-private.h"
+@@ -2678,6 +2679,163 @@ meta_wayland_surface_try_acquire_scanout (MetaWaylandSurface *surface,
+                                                   &crtc_dst_rect);
+ }
+ 
++gboolean
++meta_wayland_surface_get_underlay_rects (MetaWaylandSurface *surface,
++                                         ClutterStageView   *stage_view,
++                                         MtkRectangle       *out_dst_rect,
++                                         graphene_rect_t    *out_src_rect)
++{
++  MetaSurfaceActor *surface_actor;
++  MtkMonitorTransform view_transform;
++  ClutterActorBox actor_box;
++  MtkRectangle crtc_dst_rect;
++  graphene_rect_t src_rect;
++  MtkRectangle view_rect;
++  float view_scale;
++  int buf_width, buf_height;
++  int view_crtc_width, view_crtc_height;
++  float src_w, src_h;
++
++  if (!surface->buffer || surface->buffer->use_count == 0)
++    return FALSE;
++
++  if (surface->buffer->type != META_WAYLAND_BUFFER_TYPE_DMA_BUF)
++    return FALSE;
++
++  view_transform = clutter_stage_view_get_transform (stage_view);
++  if (view_transform != MTK_MONITOR_TRANSFORM_NORMAL ||
++      surface->buffer_transform != MTK_MONITOR_TRANSFORM_NORMAL)
++    return FALSE;
++
++  surface_actor = meta_wayland_surface_get_actor (surface);
++  if (!surface_actor ||
++      !clutter_actor_get_paint_box (CLUTTER_ACTOR (surface_actor), &actor_box))
++    return FALSE;
++
++  clutter_stage_view_get_layout (stage_view, &view_rect);
++  view_scale = clutter_stage_view_get_scale (stage_view);
++  view_crtc_width = (int) roundf (view_rect.width * view_scale);
++  view_crtc_height = (int) roundf (view_rect.height * view_scale);
++
++  /* Derive physical CRTC edges using pixel-center rounding (floor(c + 0.5))
++   * so dst_x2 - dst_x1 matches OpenGL punch-hole quad rasterization without
++   * +/-1 px seams on non-integer actor boxes.
++   */
++  {
++    int dst_x1 = (int) floorf ((actor_box.x1 - view_rect.x) * view_scale + 0.5f);
++    int dst_y1 = (int) floorf ((actor_box.y1 - view_rect.y) * view_scale + 0.5f);
++    int dst_x2 = (int) floorf ((actor_box.x2 - view_rect.x) * view_scale + 0.5f);
++    int dst_y2 = (int) floorf ((actor_box.y2 - view_rect.y) * view_scale + 0.5f);
++
++    crtc_dst_rect = (MtkRectangle) {
++      .x = dst_x1,
++      .y = dst_y1,
++      .width = dst_x2 - dst_x1,
++      .height = dst_y2 - dst_y1,
++    };
++  }
++
++  if (crtc_dst_rect.width < 32 || crtc_dst_rect.height < 32)
++    return FALSE;
++
++  /* Require the destination rect to stay strictly inside the CRTC viewport */
++  if (crtc_dst_rect.x < 0 || crtc_dst_rect.y < 0 ||
++      crtc_dst_rect.x + crtc_dst_rect.width > view_crtc_width ||
++      crtc_dst_rect.y + crtc_dst_rect.height > view_crtc_height)
++    return FALSE;
++
++  buf_width = meta_wayland_surface_get_buffer_width (surface);
++  buf_height = meta_wayland_surface_get_buffer_height (surface);
++  if (buf_width <= 0 || buf_height <= 0)
++    return FALSE;
++
++  if (surface->viewport.has_src_rect)
++    {
++      int buffer_scale = surface->applied_state.scale;
++
++      src_rect = surface->viewport.src_rect;
++      src_rect.origin.x *= buffer_scale;
++      src_rect.origin.y *= buffer_scale;
++      src_rect.size.width *= buffer_scale;
++      src_rect.size.height *= buffer_scale;
++
++      /* 0.01 px boundary clamp absorbs wp_viewport subpixel rounding without
++       * altering valid full-buffer integer source rectangles. */
++      if (src_rect.origin.x < 0.0f && src_rect.origin.x >= -0.01f)
++        src_rect.origin.x = 0.0f;
++      if (src_rect.origin.y < 0.0f && src_rect.origin.y >= -0.01f)
++        src_rect.origin.y = 0.0f;
++      if (src_rect.origin.x + src_rect.size.width > (float) buf_width &&
++          src_rect.origin.x + src_rect.size.width <= (float) buf_width + 0.01f)
++        src_rect.size.width = (float) buf_width - src_rect.origin.x;
++      if (src_rect.origin.y + src_rect.size.height > (float) buf_height &&
++          src_rect.origin.y + src_rect.size.height <= (float) buf_height + 0.01f)
++        src_rect.size.height = (float) buf_height - src_rect.origin.y;
++
++      if (src_rect.origin.x < 0.0f ||
++          src_rect.origin.y < 0.0f ||
++          src_rect.size.width <= 0.0f ||
++          src_rect.size.height <= 0.0f ||
++          src_rect.origin.x + src_rect.size.width > (float) buf_width ||
++          src_rect.origin.y + src_rect.size.height > (float) buf_height)
++        return FALSE;
++    }
++  else
++    {
++      src_rect = GRAPHENE_RECT_INIT (0.0f, 0.0f,
++                                     (float) buf_width, (float) buf_height);
++    }
++
++  src_w = src_rect.size.width;
++  src_h = src_rect.size.height;
++  if (src_w <= 0.0f || src_h <= 0.0f)
++    return FALSE;
++
++  /* Apple DCP hardware scaler bounds: up to 4x upscale, up to 2x downscale */
++  if ((float) crtc_dst_rect.width > src_w * 4.0f ||
++      (float) crtc_dst_rect.height > src_h * 4.0f ||
++      src_w > (float) crtc_dst_rect.width * 2.0f ||
++      src_h > (float) crtc_dst_rect.height * 2.0f)
++    return FALSE;
++
++  if (out_dst_rect)
++    *out_dst_rect = crtc_dst_rect;
++  if (out_src_rect)
++    *out_src_rect = src_rect;
++
++  return TRUE;
++}
++
++CoglScanout *
++meta_wayland_surface_try_acquire_underlay (MetaWaylandSurface *surface,
++                                           CoglOnscreen       *onscreen,
++                                           ClutterStageView   *stage_view,
++                                           gboolean            skip_test_only,
++                                           MtkRectangle       *out_dst_rect,
++                                           graphene_rect_t    *out_src_rect)
++{
++  MtkRectangle crtc_dst_rect;
++  graphene_rect_t src_rect;
++
++  if (!meta_wayland_surface_get_underlay_rects (surface,
++                                                stage_view,
++                                                &crtc_dst_rect,
++                                                &src_rect))
++    return NULL;
++
++  if (out_dst_rect)
++    *out_dst_rect = crtc_dst_rect;
++  if (out_src_rect)
++    *out_src_rect = src_rect;
++
++  return meta_wayland_buffer_try_acquire_underlay (surface->buffer,
++                                                   onscreen,
++                                                   stage_view,
++                                                   &src_rect,
++                                                   &crtc_dst_rect,
++                                                   skip_test_only);
++}
++
+ MetaCrtc *
+ meta_wayland_surface_get_scanout_candidate (MetaWaylandSurface *surface)
+ {
+-- 
+2.53.0
+

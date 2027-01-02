@@ -1,0 +1,416 @@
+From 2020dd2af54008c3dfa8b1b9d63f1a0a51ebab5e Mon Sep 17 00:00:00 2001
+From: AxxzyWasTaken <axxzytte@gmail.com>
+Date: Sat, 2 Jan 2027 16:11:42 +0000
+Subject: [PATCH 16/16] wayland: Pace zero-damage wl_surface.frame commits
+ without waking ClutterFrameClock or VRR
+
+Zero-damage wl_surface.frame-only commits previously called
+meta_surface_actor_schedule_update() unconditionally, waking every stage
+view's ClutterFrameClock and triggering empty updates (which snap VRR back
+to maximum refresh rate on Apple DCP 120 Hz panels).
+
+Route pure zero-damage frame-callback-only commits directly to the view's
+existing timerfd-backed FrameCallbackSource at a phase-aligned coalesced
+period (maximum_refresh_interval_us in VRR mode, refresh_interval_us in
+fixed mode, configurable via MUTTER_VRR_IDLE_CALLBACK_HZ and toggleable via
+MUTTER_DISABLE_VRR_CALLBACK_PACING=1, both cached once via g_once_init)
+without waking ClutterFrameClock or KMS. FrameCallbackSource auto-disarms
+to ready_time=-1 (0 Hz) as soon as no callbacks remain, while real buffer
+damage still schedules updates immediately and shortens any armed callback
+deadline with zero added latency.
+
+Signed-off-by: AxxzyWasTaken <axxzytte@gmail.com>
+---
+ clutter/clutter/clutter-frame-clock.c    |  25 +++
+ clutter/clutter/clutter-frame-clock.h    |   9 ++
+ src/wayland/meta-wayland-actor-surface.c |  67 +++++++-
+ src/wayland/meta-wayland-private.h       |   3 +
+ src/wayland/meta-wayland.c               | 185 ++++++++++++++++++++++-
+ 5 files changed, 283 insertions(+), 6 deletions(-)
+
+diff --git a/clutter/clutter/clutter-frame-clock.c b/clutter/clutter/clutter-frame-clock.c
+index f1fb32d..841320f 100644
+--- a/clutter/clutter/clutter-frame-clock.c
++++ b/clutter/clutter/clutter-frame-clock.c
+@@ -2328,6 +2328,31 @@ clutter_frame_clock_set_deadline_evasion (ClutterFrameClock *frame_clock,
+   frame_clock->deadline_evasion_us = deadline_evasion_us;
+ }
+ 
++ClutterFrameClockMode
++clutter_frame_clock_get_mode (ClutterFrameClock *frame_clock)
++{
++  g_return_val_if_fail (CLUTTER_IS_FRAME_CLOCK (frame_clock),
++                        CLUTTER_FRAME_CLOCK_MODE_FIXED);
++
++  return frame_clock->mode;
++}
++
++int64_t
++clutter_frame_clock_get_refresh_interval_us (ClutterFrameClock *frame_clock)
++{
++  g_return_val_if_fail (CLUTTER_IS_FRAME_CLOCK (frame_clock), 16667);
++
++  return frame_clock->refresh_interval_us;
++}
++
++int64_t
++clutter_frame_clock_get_maximum_refresh_interval_us (ClutterFrameClock *frame_clock)
++{
++  g_return_val_if_fail (CLUTTER_IS_FRAME_CLOCK (frame_clock), 33333);
++
++  return frame_clock->maximum_refresh_interval_us;
++}
++
+ void
+ clutter_frame_clock_set_passive (ClutterFrameClock       *frame_clock,
+                                  ClutterFrameClockDriver *driver)
+diff --git a/clutter/clutter/clutter-frame-clock.h b/clutter/clutter/clutter-frame-clock.h
+index 791eada..f65bd07 100644
+--- a/clutter/clutter/clutter-frame-clock.h
++++ b/clutter/clutter/clutter-frame-clock.h
+@@ -89,6 +89,15 @@ CLUTTER_EXPORT
+ void clutter_frame_clock_set_mode (ClutterFrameClock     *frame_clock,
+                                    ClutterFrameClockMode  mode);
+ 
++CLUTTER_EXPORT
++ClutterFrameClockMode clutter_frame_clock_get_mode (ClutterFrameClock *frame_clock);
++
++CLUTTER_EXPORT
++int64_t clutter_frame_clock_get_refresh_interval_us (ClutterFrameClock *frame_clock);
++
++CLUTTER_EXPORT
++int64_t clutter_frame_clock_get_maximum_refresh_interval_us (ClutterFrameClock *frame_clock);
++
+ CLUTTER_EXPORT
+ void clutter_frame_clock_notify_presented (ClutterFrameClock *frame_clock,
+                                            ClutterFrameInfo  *frame_info);
+diff --git a/src/wayland/meta-wayland-actor-surface.c b/src/wayland/meta-wayland-actor-surface.c
+index fc59c39..3048266 100644
+--- a/src/wayland/meta-wayland-actor-surface.c
++++ b/src/wayland/meta-wayland-actor-surface.c
+@@ -26,6 +26,7 @@
+ #include "compositor/meta-surface-actor-wayland.h"
+ #include "compositor/meta-window-actor-wayland.h"
+ #include "wayland/meta-wayland-buffer.h"
++#include "wayland/meta-wayland-private.h"
+ #include "wayland/meta-wayland-surface-private.h"
+ #include "wayland/meta-wayland-transaction.h"
+ #include "wayland/meta-window-wayland.h"
+@@ -346,6 +347,48 @@ meta_wayland_actor_surface_sync_actor_state (MetaWaylandActorSurface *actor_surf
+   actor_surface_class->sync_actor_state (actor_surface);
+ }
+ 
++static gboolean
++is_zero_damage_frame_only_commit (MetaWaylandSurfaceState *pending)
++{
++  if (wl_list_empty (&pending->frame_callback_list))
++    return FALSE;
++
++  if (pending->newly_attached || pending->dx != 0 || pending->dy != 0)
++    return FALSE;
++
++  if ((pending->surface_damage && !mtk_region_is_empty (pending->surface_damage)) ||
++      (pending->buffer_damage && !mtk_region_is_empty (pending->buffer_damage)))
++    return FALSE;
++
++  if (pending->derived.surface_size_changed ||
++      pending->scale > 0 ||
++      pending->xdg_positioner != NULL ||
++      pending->drm_syncobj.acquire != NULL ||
++      pending->drm_syncobj.release != NULL ||
++      pending->fifo_wait ||
++      pending->fifo_barrier ||
++      !wl_list_empty (&pending->presentation_feedback_list) ||
++      pending->has_new_geometry ||
++      pending->has_acked_configure_serial ||
++      pending->has_new_min_size ||
++      pending->has_new_max_size ||
++      pending->has_new_buffer_transform ||
++      pending->has_new_viewport_src_rect ||
++      pending->has_new_viewport_dst_size ||
++      pending->subsurface_placement_ops != NULL ||
++      pending->input_region_set ||
++      pending->opaque_region_set ||
++      pending->background_blur_region_set ||
++      pending->has_new_color_state ||
++      pending->has_target_time ||
++      pending->has_new_premult ||
++      pending->has_new_coeffs ||
++      pending->has_new_chroma_loc)
++    return FALSE;
++
++  return TRUE;
++}
++
+ static void
+ meta_wayland_actor_surface_apply_state (MetaWaylandSurfaceRole  *surface_role,
+                                         MetaWaylandSurfaceState *pending)
+@@ -354,13 +397,29 @@ meta_wayland_actor_surface_apply_state (MetaWaylandSurfaceRole  *surface_role,
+     META_WAYLAND_ACTOR_SURFACE (surface_role);
+   MetaWaylandActorSurfacePrivate *priv =
+     meta_wayland_actor_surface_get_instance_private (actor_surface);
+-
+-  if (priv->actor &&
+-      (!wl_list_empty (&pending->frame_callback_list) || pending->fifo_wait))
+-    meta_surface_actor_schedule_update (priv->actor);
++  MetaWaylandSurface *surface =
++    meta_wayland_surface_role_get_surface (surface_role);
++  gboolean has_frame_callbacks =
++    !wl_list_empty (&pending->frame_callback_list);
++  gboolean zero_damage_frame_only =
++    is_zero_damage_frame_only_commit (pending);
+ 
+   meta_wayland_actor_surface_queue_frame_callbacks (actor_surface, pending);
+ 
++  if (priv->actor)
++    {
++      if (zero_damage_frame_only)
++        {
++          if (!meta_wayland_compositor_pace_frame_callbacks (surface->compositor,
++                                                             surface))
++            meta_surface_actor_schedule_update (priv->actor);
++        }
++      else if (has_frame_callbacks || pending->fifo_wait)
++        {
++          meta_surface_actor_schedule_update (priv->actor);
++        }
++    }
++
+   meta_wayland_actor_surface_sync_actor_state (actor_surface);
+ }
+ 
+diff --git a/src/wayland/meta-wayland-private.h b/src/wayland/meta-wayland-private.h
+index 9c8d53e..e15684b 100644
+--- a/src/wayland/meta-wayland-private.h
++++ b/src/wayland/meta-wayland-private.h
+@@ -124,3 +124,6 @@ struct _MetaWaylandCompositor
+ };
+ 
+ gboolean meta_wayland_compositor_is_egl_display_bound (MetaWaylandCompositor *compositor);
++
++gboolean meta_wayland_compositor_pace_frame_callbacks (MetaWaylandCompositor *compositor,
++                                                       MetaWaylandSurface    *surface);
+diff --git a/src/wayland/meta-wayland.c b/src/wayland/meta-wayland.c
+index 58794f2..c1dd544 100644
+--- a/src/wayland/meta-wayland.c
++++ b/src/wayland/meta-wayland.c
+@@ -33,6 +33,8 @@
+ # include <time.h>
+ #endif
+ 
++#include "backends/meta-backend-private.h"
++#include "backends/meta-renderer.h"
+ #include "clutter/clutter.h"
+ #include "cogl/cogl.h"
+ #include "compositor/meta-surface-actor-wayland.h"
+@@ -115,6 +117,7 @@ typedef struct
+ 
+   MetaWaylandCompositor *compositor;
+   ClutterStageView *stage_view;
++  int64_t last_emit_time_us;
+ 
+ #ifdef HAVE_TIMERFD
+   int tfd;
+@@ -187,6 +190,18 @@ emit_frame_callbacks_for_stage_view (MetaWaylandCompositor *compositor,
+ 
+   now_us = g_get_monotonic_time ();
+ 
++  {
++    MetaWaylandCompositorPrivate *priv =
++      meta_wayland_compositor_get_instance_private (compositor);
++    GSource *source =
++      priv->frame_callback_sources ?
++      g_hash_table_lookup (priv->frame_callback_sources, stage_view) :
++      NULL;
++
++    if (source)
++      ((FrameCallbackSource *) source)->last_emit_time_us = now_us;
++  }
++
+   l = compositor->frame_callback_surfaces;
+   while (l)
+     {
+@@ -481,12 +496,178 @@ on_after_update (ClutterStage          *stage,
+       return;
+     }
+ 
+-  if (g_source_get_ready_time (source) != -1)
+-    return;
++  {
++    int64_t current_ready_time = g_source_get_ready_time (source);
++
++    if (current_ready_time != -1 && current_ready_time <= frame_deadline_us)
++      return;
++  }
+ 
+   g_source_set_ready_time (source, frame_deadline_us);
+ }
+ 
++static gboolean
++vrr_callback_pacing_disabled (void)
++{
++  static gsize init_once = 0;
++  static gboolean disabled = FALSE;
++
++  if (g_once_init_enter (&init_once))
++    {
++      const char *val = g_getenv ("MUTTER_DISABLE_VRR_CALLBACK_PACING");
++
++      if (val && *val)
++        disabled = (g_strcmp0 (val, "1") == 0 ||
++                    g_ascii_strcasecmp (val, "true") == 0 ||
++                    g_ascii_strcasecmp (val, "yes") == 0);
++
++      g_once_init_leave (&init_once, 1);
++    }
++
++  return disabled;
++}
++
++static int64_t
++get_idle_callback_override_period_us (void)
++{
++  static gsize init_once = 0;
++  static int64_t override_period_us = 0;
++
++  if (g_once_init_enter (&init_once))
++    {
++      const char *env_hz = g_getenv ("MUTTER_VRR_IDLE_CALLBACK_HZ");
++
++      if (env_hz && *env_hz)
++        {
++          char *endptr = NULL;
++          int64_t hz = g_ascii_strtoll (env_hz, &endptr, 10);
++
++          if (endptr != env_hz && *endptr == '\0' && hz >= 1 && hz <= 240)
++            override_period_us = G_USEC_PER_SEC / hz;
++        }
++
++      g_once_init_leave (&init_once, 1);
++    }
++
++  return override_period_us;
++}
++
++static int64_t
++compute_idle_callback_period_us (ClutterStageView *stage_view)
++{
++  int64_t override_period_us = get_idle_callback_override_period_us ();
++  ClutterFrameClock *frame_clock;
++  int64_t period_us = 16667;
++
++  if (override_period_us > 0)
++    return override_period_us;
++
++  frame_clock = clutter_stage_view_get_frame_clock (stage_view);
++  if (frame_clock)
++    {
++      int64_t refresh_us =
++        clutter_frame_clock_get_refresh_interval_us (frame_clock);
++
++      if (clutter_frame_clock_get_mode (frame_clock) ==
++          CLUTTER_FRAME_CLOCK_MODE_VARIABLE)
++        {
++          int64_t max_us =
++            clutter_frame_clock_get_maximum_refresh_interval_us (frame_clock);
++
++          period_us = MAX (refresh_us, max_us);
++        }
++      else
++        {
++          period_us = refresh_us;
++        }
++    }
++
++  if (period_us < 1000)
++    period_us = 16667;
++
++  return period_us;
++}
++
++gboolean
++meta_wayland_compositor_pace_frame_callbacks (MetaWaylandCompositor *compositor,
++                                              MetaWaylandSurface    *surface)
++{
++  MetaContext *context = meta_wayland_compositor_get_context (compositor);
++  MetaBackend *backend = meta_context_get_backend (context);
++  MetaRenderer *renderer;
++  MetaSurfaceActor *actor;
++  ClutterStageView *primary_view = NULL;
++  GSource *source;
++  FrameCallbackSource *fcs;
++  int64_t now_us;
++  int64_t period_us;
++  int64_t target_us;
++  int64_t current_ready_us;
++  GList *l;
++
++  if (vrr_callback_pacing_disabled ())
++    return FALSE;
++
++  if (!META_IS_BACKEND_NATIVE (backend))
++    return FALSE;
++
++  actor = meta_wayland_surface_get_actor (surface);
++  if (!actor)
++    return FALSE;
++
++  renderer = meta_backend_get_renderer (backend);
++  for (l = meta_renderer_get_views (renderer); l; l = l->next)
++    {
++      ClutterStageView *stage_view = l->data;
++
++      if (meta_surface_actor_wayland_is_view_primary (actor, stage_view))
++        {
++          primary_view = stage_view;
++          break;
++        }
++    }
++
++  if (!primary_view)
++    {
++      /* Unmapped or completely obscured zero-damage surfaces must not wake
++       * KMS or ClutterFrameClock.
++       */
++      if (!clutter_actor_is_mapped (CLUTTER_ACTOR (actor)) ||
++          meta_surface_actor_is_effectively_obscured (actor))
++        return TRUE;
++
++      return FALSE;
++    }
++
++  source = ensure_source_for_stage_view (compositor, primary_view);
++  fcs = (FrameCallbackSource *) source;
++  now_us = g_get_monotonic_time ();
++  period_us = compute_idle_callback_period_us (primary_view);
++
++  /* Phase-align to the last emission within a 500 ms window so multiple
++   * zero-damage clients on the same view coalesce into one timerfd wakeup.
++   */
++  if (fcs->last_emit_time_us > 0 &&
++      fcs->last_emit_time_us <= now_us &&
++      (now_us - fcs->last_emit_time_us) < 500000)
++    {
++      int64_t elapsed_us = now_us - fcs->last_emit_time_us;
++      int64_t steps = (elapsed_us / period_us) + 1;
++
++      target_us = fcs->last_emit_time_us + steps * period_us;
++    }
++  else
++    {
++      target_us = now_us + period_us;
++    }
++
++  current_ready_us = g_source_get_ready_time (source);
++  if (current_ready_us == -1 || target_us < current_ready_us)
++    g_source_set_ready_time (source, target_us);
++
++  return TRUE;
++}
++
+ void
+ meta_wayland_compositor_set_input_focus (MetaWaylandCompositor *compositor,
+                                          MetaWindow            *window)
+-- 
+2.53.0
+
