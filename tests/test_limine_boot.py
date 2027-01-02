@@ -203,6 +203,21 @@ class CmdlineTests(Fixture):
         self.assertNotEqual(result.returncode, 0)
         self.assertEqual(result.stdout, '')
 
+    def test_apfs_root_emits_partuuid_rootfstype_and_drops_btrfs_subvol(self):
+        vol = '11223344-5566-4777-8888-99aabbccddee'
+        write(self.fstab, f'PARTUUID={UUID} / apfs rw,volume_uuid={vol} 0 0\n')
+        self.assertEqual(
+            self.cmdline().stdout.split(),
+            f'root=PARTUUID={UUID} rw rootfstype=apfs rootflags=volume_uuid={vol} '
+            'plymouth.ignore-serial-consoles user4k=on quiet loglevel=3 console=tty0'.split(),
+        )
+        write(self.fstab, f'PARTUUID={UUID} / apfs rw,volume_uuid={vol},experiment 0 0\n')
+        self.assertEqual(
+            self.cmdline().stdout.split(),
+            f'root=PARTUUID={UUID} rw rootfstype=apfs rootflags=volume_uuid={vol},experiment '
+            'plymouth.ignore-serial-consoles user4k=on quiet loglevel=3 console=tty0'.split(),
+        )
+
 
 class OmarchyGateTests(Fixture):
     def test_update_and_initcpio_post_yield_when_omarchy_limine_gate_is_present(self):

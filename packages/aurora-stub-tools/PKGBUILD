@@ -1,7 +1,7 @@
 # Maintainer: Aurora Silicon <ryan@aurorasilicon.org>
 pkgname=aurora-stub-tools
 pkgver=0.1.0
-pkgrel=3
+pkgrel=4
 _commit=16766a1fcda88c2c4d97c142f5379a317069de98
 _sha256=83a343b697877991762423410709d659ebbe42429315fd42cb7466f12dc85630
 _installer_commit=6b6126d4a91da6ceb02a99e99c8666d8372cefc7
@@ -27,6 +27,7 @@ sha256sums=(
 build() {
   cd "$srcdir/apfs-$_commit"
   cargo build --locked --release -p aurora-stub -p apfuse-cli
+  make -C kmod mount.apfs
 }
 
 check() {
@@ -43,6 +44,8 @@ package() {
   # metadata keys and /etc/aurora/channel (beta). A stable package must not.
   make -C crates/aurora-stub install-beta DESTDIR="$pkgdir"
   install -Dm0755 target/release/apfuse "$pkgdir/usr/bin/apfuse"
+  install -Dm0755 kmod/mount.apfs "$pkgdir/usr/bin/mount.apfs"
+  make -C kmod install-initcpio DESTDIR="$pkgdir"
   install -Dm0644 /dev/stdin "$pkgdir/usr/lib/systemd/system-preset/85-aurora-upgrade.preset" <<'EOF'
 enable aurora-stub-finish.service
 EOF

@@ -12,12 +12,9 @@ fstab=${AURORA_LIMINE_FSTAB:-/etc/fstab}
 
 fail() { echo "aurora-limine-cmdline: $*" >&2; exit 1; }
 
-root_uuid=$(awk '$1 !~ /^#/ && $2 == "/" && $1 ~ /^UUID=/ { sub(/^UUID=/, "", $1); print $1; exit }' "$fstab" 2>/dev/null)
+root_spec=$(awk '$1 !~ /^#/ && $2 == "/" { print $1; exit }' "$fstab" 2>/dev/null)
+root_fstype=$(awk '$1 !~ /^#/ && $2 == "/" { print $3; exit }' "$fstab" 2>/dev/null)
 root_options=$(awk '$1 !~ /^#/ && $2 == "/" { print $4; exit }' "$fstab" 2>/dev/null)
-[[ $root_uuid =~ ^[0-9a-fA-F-]{8,36}$ ]] || fail "no root=UUID= row for / in $fstab"
-
-# The subvolume fstab mounts on /, if any.
-subvol=$(tr ',' '\n' <<<"$root_options" | sed -n -E 's#^subvol=/*(.+)$#\1#p' | tail -n 1)
 
 # GRUB's defaults as grub-mkconfig evaluates them: /etc/default/grub, then each drop-in, in a clean shell.
 grub_words=$(env -i PATH=/usr/bin:/bin "$BASH" -c '
@@ -28,26 +25,58 @@ grub_words=$(env -i PATH=/usr/bin:/bin "$BASH" -c '
 ' grub-defaults "$grub_default" "$grub_dropins") || fail "cannot read the GRUB defaults"
 
 rootflags=()
-[[ -z $subvol ]] || rootflags=("subvol=$subvol")
 words=()
-for word in $grub_words; do
-  case $word in
-    root=* | rw | ro) ;;
-    rootflags=*)
-      IFS=, read -r -a flags <<<"${word#rootflags=}"
-      for flag in "${flags[@]}"; do
-        case $flag in
-          '') ;;
-          subvol=* | subvolid=*) [[ -n $subvol ]] || [[ " ${rootflags[*]-} " == *" $flag "* ]] || rootflags+=("$flag") ;;
-          *) [[ " ${rootflags[*]-} " == *" $flag "* ]] || rootflags+=("$flag") ;;
-        esac
-      done
-      ;;
-    *) [[ " ${words[*]-} " == *" $word "* ]] || words+=("$word") ;;
-  esac
-done
+if [[ $root_fstype == apfs ]]; then
+  [[ $root_spec =~ ^(PARTUUID|UUID)=[0-9a-fA-F-]{8,36}$ ]] || fail "no root=PARTUUID= or root=UUID= row for / in $fstab"
+  vol_uuid=$(tr ',' '\n' <<<"$root_options" | sed -n -E 's#^volume_uuid=([0-9a-fA-F-]+)$#\1#p' | tail -n 1)
+  [[ -z $vol_uuid ]] || rootflags+=("volume_uuid=$vol_uuid")
+  if tr ',' '\n' <<<"$root_options" | grep -qx 'experiment'; then
+    rootflags+=("experiment")
+  fi
+  for word in $grub_words; do
+    case $word in
+      root=* | rw | ro | rootfstype=*) ;;
+      rootflags=*)
+        IFS=, read -r -a flags <<<"${word#rootflags=}"
+        for flag in "${flags[@]}"; do
+          case $flag in
+            '' | subvol=* | subvolid=*) ;;
+            volume_uuid=*) [[ -n $vol_uuid ]] || [[ " ${rootflags[*]-} " == *" $flag "* ]] || rootflags+=("$flag") ;;
+            *) [[ " ${rootflags[*]-} " == *" $flag "* ]] || rootflags+=("$flag") ;;
+          esac
+        done
+        ;;
+      *) [[ " ${words[*]-} " == *" $word "* ]] || words+=("$word") ;;
+    esac
+  done
+  cmdline="root=$root_spec rw rootfstype=apfs"
+else
+  root_uuid=${root_spec#UUID=}
+  [[ $root_spec == UUID=* && $root_uuid =~ ^[0-9a-fA-F-]{8,36}$ ]] || fail "no root=UUID= row for / in $fstab"
 
-cmdline="root=UUID=$root_uuid rw"
+  # The subvolume fstab mounts on /, if any.
+  subvol=$(tr ',' '\n' <<<"$root_options" | sed -n -E 's#^subvol=/*(.+)$#\1#p' | tail -n 1)
+
+  [[ -z $subvol ]] || rootflags=("subvol=$subvol")
+  for word in $grub_words; do
+    case $word in
+      root=* | rw | ro) ;;
+      rootflags=*)
+        IFS=, read -r -a flags <<<"${word#rootflags=}"
+        for flag in "${flags[@]}"; do
+          case $flag in
+            '') ;;
+            subvol=* | subvolid=*) [[ -n $subvol ]] || [[ " ${rootflags[*]-} " == *" $flag "* ]] || rootflags+=("$flag") ;;
+            *) [[ " ${rootflags[*]-} " == *" $flag "* ]] || rootflags+=("$flag") ;;
+          esac
+        done
+        ;;
+      *) [[ " ${words[*]-} " == *" $word "* ]] || words+=("$word") ;;
+    esac
+  done
+  cmdline="root=UUID=$root_uuid rw"
+fi
+
 [[ -z ${rootflags[*]-} ]] || cmdline+=" rootflags=$(IFS=,; printf '%s' "${rootflags[*]}")"
 [[ -z ${words[*]-} ]] || cmdline+=" ${words[*]}"
 printf '%s\n' "$cmdline"
