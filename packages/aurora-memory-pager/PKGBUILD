@@ -1,0 +1,32 @@
+pkgname=aurora-memory-pager
+pkgver=0.1.0
+pkgrel=1
+pkgdesc='On-demand encrypted swapfiles and compressed memory for Aurora'
+arch=('aarch64')
+url='https://github.com/aurora-silicon/aurora-platform'
+license=('MIT')
+depends=('btrfs-progs' 'cryptsetup' 'glibc' 'kmod' 'systemd')
+backup=('etc/aurora/pager.conf')
+install=aurora-memory-pager.install
+_commit=235b64c98229ac00f8dd722e5127b534f33289b8
+source=("$pkgname-$_commit.tar.gz::https://codeload.github.com/aurora-silicon/aurora-platform/tar.gz/$_commit")
+sha256sums=('d3eea11a485da646fdbc69d889209fdfd938ff604ea9ec0e2ac701f3e513ead4')
+
+build() {
+  make -C "aurora-platform-$_commit/memory/pager"
+}
+
+check() {
+  make -C "aurora-platform-$_commit/memory/pager" check
+}
+
+package() {
+  cd "aurora-platform-$_commit"
+  make install-memory-pager DESTDIR="$pkgdir" PREFIX=/usr
+  install -Dm644 LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+  grep -Fxq 'encrypt_unencrypted = require' "$pkgdir/etc/aurora/pager.conf"
+  grep -Fxq 'zswap_mode = auto' "$pkgdir/etc/aurora/pager.conf"
+  grep -Fxq 'zram-size = 0' "$pkgdir/usr/lib/systemd/zram-generator.conf.d/90-aurora-pagerd.conf"
+  grep -Fxq 'enable aurora-pagerd.service' "$pkgdir/usr/lib/systemd/system-preset/90-aurora-pagerd.preset"
+  grep -Fq 'modprobe@apple_wkdm.service' "$pkgdir/usr/lib/systemd/system/aurora-pagerd.service.d/20-modules.conf"
+}
