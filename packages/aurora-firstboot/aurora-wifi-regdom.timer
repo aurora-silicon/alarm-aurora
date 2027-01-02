@@ -1,0 +1,12 @@
+[Unit]
+Description=Check system timezone for Wi-Fi regulatory domain updates
+ConditionFirmware=device-tree-compatible(apple,arm-platform)
+After=local-fs.target
+
+[Timer]
+# Periodic checks catch atomic localtime symlink replacements without waking
+# the service for unrelated /etc writes. Boot and udev apply it immediately.
+# The helper sets nothing while Wi-Fi is connected or joining.
+OnActiveSec=1min
+OnUnitInactiveSec=1min
+AccuracySec=5s
