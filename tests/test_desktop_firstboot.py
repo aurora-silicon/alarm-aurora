@@ -67,6 +67,17 @@ class DesktopFirstBootTests(unittest.TestCase):
         self.assertFalse({'gnome-books', 'gnome-boxes', 'gnome-getting-started-docs', 'gnome-themes-standard',
                           'vino', 'gnome-terminal'} & set(apps + profile_packages('arch-gnome')))
 
+    def test_desktops_have_archinstalls_command_line_tools(self):
+        # Run the package selection itself for each profile.
+        start = BUILD_IMAGE.index('\npackages=(base ') + 1
+        end = BUILD_IMAGE.index('\nesac\n', start) + len('\nesac\n')
+        select = 'set -euo pipefail; profile=$1\n' + BUILD_IMAGE[start:end] + 'printf "%s\\n" "${packages[@]}"'
+        tools = {'nano', 'vim', 'openssh', 'htop', 'wget', 'smartmontools', 'xdg-utils'}
+        for profile in ('arch-kde', 'arch-gnome'):
+            with self.subTest(profile=profile):
+                self.assertLessEqual(tools, set(bash(select, profile).split()))
+        self.assertFalse({'vim', 'htop', 'wget', 'smartmontools'} & set(bash(select, 'arch-minimal').split()))
+
     def test_gnome_installs_the_gstreamer_ffmpeg_decoder(self):
         self.assertIn('gst-libav', profile_packages('arch-gnome'))
         self.assertNotIn('gst-libav', profile_packages('arch-kde'))

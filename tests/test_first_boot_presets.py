@@ -88,6 +88,12 @@ class ImagePresetTests(unittest.TestCase):
         self.assertGreater(GATE.start(), last_unit)
         self.assertLess(GATE.start(), BUILD_IMAGE.index('scripts/check-basics.py" --profile "${profile#arch-}" --root'))
 
+    def test_weekly_trim_is_on_as_archinstall_sets_it_up(self):
+        enabled = [unit for line in re.findall(r'(?m)^chroot "\$mountroot" systemctl enable (.*)$', BUILD_IMAGE)
+                   for unit in line.split()]
+        self.assertIn('fstrim.timer', enabled)
+        self.assertNotEqual(resolve('fstrim.timer', system_presets())[0], 'disable')
+
     def test_gate_refuses_an_image_a_first_boot_would_change(self):
         # Run build-image's own gate with chroot answering as systemctl would.
         stub = '''chroot() { [[ $1 == "$mountroot" && $* == *"systemctl preset-all --preset-mode=enable-only" ]] || return 9
