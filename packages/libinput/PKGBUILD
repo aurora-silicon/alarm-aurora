@@ -9,7 +9,7 @@ pkgname=(
   libinput-tools
 )
 pkgver=1.33.1
-pkgrel=1.3
+pkgrel=1.4
 pkgdesc="Input device management and event handling library"
 url="https://wayland.freedesktop.org/libinput/doc/latest/"
 arch=(aarch64)
@@ -53,6 +53,7 @@ source=(
   0007-apple-gesture-replacement.patch
   0008-apple-j813-touch-size-range.patch
   0009-apple-j815-touch-size-range.patch
+  0011-apple-scroll-onset.patch
   test-apple-landing.c
 )
 sha256sums=(
@@ -66,6 +67,7 @@ sha256sums=(
   'd667c95c444dddac6743f032d4c493c1d4e7511fed9f6f94445e12107c98ec74'
   'b62da7e90909a144883b7d595ffad06aff778fd3a48aa80119e25b5402d510f9'
   '17c11296752dc7f777e08682fea8fa3e95c98253e8da229014349b0a0d12a786'
+  'e0f0fc154575e13436b8e399c6b8ecd3c3eae907341da9bac8fe13cf26772e3b'
   '68c448f9abef834c8c354f96c047196da426e7d151984ad6a1c76277514b7ad5'
 )
 
@@ -79,6 +81,7 @@ prepare() {
   patch -d "libinput-$pkgver" -Np1 --fuzz=0 < 0007-apple-gesture-replacement.patch
   patch -d "libinput-$pkgver" -Np1 --fuzz=0 < 0008-apple-j813-touch-size-range.patch
   patch -d "libinput-$pkgver" -Np1 --fuzz=0 < 0009-apple-j815-touch-size-range.patch
+  patch -d "libinput-$pkgver" -Np1 --fuzz=0 < 0011-apple-scroll-onset.patch
 }
 
 build() {
