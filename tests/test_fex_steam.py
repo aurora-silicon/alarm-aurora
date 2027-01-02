@@ -115,6 +115,15 @@ class FexSteamTests(unittest.TestCase):
                 self.assertNotIn(name.lower(), names, f'{name} and {names.get(name.lower())}')
                 names[name.lower()] = name
 
+    def test_steam_installs_what_the_client_takes_from_the_host(self):
+        # Without the first four the client's own libraries do not load;
+        # it opens or runs the others.
+        depends = field('aurora-steam-native', 'package_aurora-steam-native', 'depends')
+        for name in ('libice', 'libnm', 'libsm', 'nss', 'libxss', 'lsb-release', 'lsof',
+                     'usbutils', 'xdg-user-dirs', 'xdg-utils', 'zenity'):
+            with self.subTest(package=name):
+                self.assertIn(name, depends)
+
     def test_remote_play_dependencies_and_install_path(self):
         name = 'aurora-steam-native'
         self.assertEqual(field(name, None, 'arch'), ['aarch64'])
@@ -139,6 +148,7 @@ class FexSteamTests(unittest.TestCase):
         # The Asahi ALARM `steam` is 20241231-4; the epoch keeps ours newer.
         self.assertEqual(field('aurora-steam-native', None, 'epoch'), ['1'])
         depends = field('aurora-steam-native', 'package_aurora-steam-native', 'depends')
+        self.assertIn('mesa-aurora-fex-guest', depends)
         for name in ('aurora-userpages', 'fex-emu', 'gtk2', 'python'):
             self.assertIn(name, depends)
         self.assertIn("'s,@USERPAGES@,/usr/bin/userpages,'", text)
@@ -149,15 +159,22 @@ class FexSteamTests(unittest.TestCase):
         self.assertIn('aurora-gamemode', field('aurora-steam-native', 'package_steam', 'depends'))
         self.assertIn('AURORA_STEAM_GAMEMODE', (d / 'steam').read_text())
         subprocess.run(['bash', '-n', str(d / 'steam')], check=True)
-        # SLR4 Vulkan thunk wrapper and heterogeneous core pinner are packaged on PATH and tested in check().
+        # SLR4 Vulkan thunk wrapper, heterogeneous core pinner and CPU topology helper are packaged and tested in check().
         check_fn = text.split('\ncheck() {', 1)[1].split('\n}', 1)[0]
-        for test_script in ('tests/test-aurora-core-pinner.py', 'tests/test-aurora-fex-vk.py'):
+        for test_script in (
+            'tests/test-aurora-core-pinner.py',
+            'tests/test-aurora-fex-vk.py',
+            'tests/test-steam-default-proton.py',
+            'tests/test-cpu-topology.py',
+        ):
             self.assertIn(test_script, check_fn)
         package_fn = text.split('\npackage_aurora-steam-native() {', 1)[1].split('\n}', 1)[0]
         for expected in (
             'install -Dm755 bin/aurora-fex-vk "$pkgdir$_lib/bin/aurora-fex-vk"',
             'install -Dm755 bin/aurora-core-pin "$pkgdir$_lib/bin/aurora-core-pin"',
             'install -Dm755 libexec/aurora-core-pinner "$pkgdir$_lib/libexec/aurora-core-pinner"',
+            'install -Dm755 libexec/aurora-cpu-topology "$pkgdir$_lib/libexec/aurora-cpu-topology"',
+            'install -Dm644 docs/cpu-topology.md "$pkgdir/usr/share/doc/$pkgname/cpu-topology.md"',
             'ln -s ../lib/aurora-steam-native/bin/aurora-fex-vk "$pkgdir/usr/bin/aurora-fex-vk"',
             'ln -s ../lib/aurora-steam-native/bin/aurora-core-pin "$pkgdir/usr/bin/aurora-core-pin"',
         ):

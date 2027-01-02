@@ -133,10 +133,12 @@ systemctl() {
 """
                     subprocess.run(['sh', '-euc', wrapper + script + '\n' + action, 'test', tmp], check=True)
 
-                # A file at the destination blocks systemd's enable symlink.
-                modes.touch()
+                # A nonempty file blocks the enable symlink. systemd 263
+                # treats an empty file as a mask and removes it on preset.
+                modes.write_text('blocked\n')
                 run(transaction)
                 self.assertFalse(marker.exists())
+                self.assertEqual(modes.read_text(), 'blocked\n')
                 modes.unlink()
                 run('post_upgrade')
                 self.assertTrue(modes.is_symlink())

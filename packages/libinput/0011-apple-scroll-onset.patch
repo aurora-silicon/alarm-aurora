@@ -1,0 +1,284 @@
+diff --git a/src/evdev-mt-touchpad-gestures.c b/src/evdev-mt-touchpad-gestures.c
+index 717a2d7..d9d742d 100644
+--- a/src/evdev-mt-touchpad-gestures.c
++++ b/src/evdev-mt-touchpad-gestures.c
+@@ -1417,6 +1417,11 @@ tp_gesture_detect_motion_gestures(struct tp_dispatch *tp, usec_t time)
+ 		return;
+ 	}
+ 
++	if (tp->gesture.parallel_scroll) {
++		tp_gesture_handle_event(tp, GESTURE_EVENT_SCROLL_START, time);
++		return;
++	}
++
+ 	/* Need more margin for error when there are more fingers */
+ 	max_move += 2.0 * (tp->gesture.finger_count - 2);
+ 	min_move += 0.5 * (tp->gesture.finger_count - 2);
+@@ -1642,6 +1647,10 @@ tp_gesture_handle_state_none(struct tp_dispatch *tp, usec_t time)
+ 	second->gesture.initial = second->point;
+ 	tp->gesture.touches[0] = first;
+ 	tp->gesture.touches[1] = second;
++	for (int i = 0; i < 2; i++) {
++		tp->gesture.largest_step_mm[i] = 0;
++		tp->gesture.last_forward[i] = usec_from_millis(0);
++	}
+ 
+ 	tp_gesture_handle_event(tp, GESTURE_EVENT_FINGER_DETECTED, time);
+ }
+@@ -1677,7 +1686,7 @@ tp_gesture_handle_state_pointer_motion(struct tp_dispatch *tp, usec_t time)
+ }
+ 
+ static void
+-tp_gesture_handle_state_scroll_start(struct tp_dispatch *tp, usec_t time)
++tp_gesture_handle_state_scroll(struct tp_dispatch *tp, usec_t time)
+ {
+ 	struct device_float_coords raw;
+ 	struct normalized_coords delta;
+@@ -1704,38 +1713,14 @@ tp_gesture_handle_state_scroll_start(struct tp_dispatch *tp, usec_t time)
+ 	if (normalized_is_zero(delta))
+ 		return;
+ 
+-	tp_gesture_init_scroll(tp);
+-	tp->gesture.state = GESTURE_STATE_SCROLL;
+-}
+-
+-static void
+-tp_gesture_handle_state_scroll(struct tp_dispatch *tp, usec_t time)
+-{
+-	struct device_float_coords raw;
+-	struct normalized_coords delta;
+-
+-	if (tp->scroll.method != LIBINPUT_CONFIG_SCROLL_2FG)
+-		return;
+-
+-	/* We may confuse a pinch for a scroll initially,
+-	 * allow ourselves to correct our guess.
+-	 */
+-	if (usec_cmp(time,
+-		     usec_add(tp->gesture.initial_time,
+-			      DEFAULT_GESTURE_PINCH_TIMEOUT)) < 0 &&
+-	    tp_gesture_is_pinch(tp)) {
+-		tp_gesture_handle_event(tp, GESTURE_EVENT_PINCH_START, time);
+-		return;
++	if (tp->gesture.state == GESTURE_STATE_SCROLL_START) {
++		tp_gesture_init_scroll(tp);
++		tp->gesture.state = GESTURE_STATE_SCROLL;
++		/* Forward only the confirming frame, never accumulated travel. */
++		if (!tp->gesture.parallel_scroll)
++			return;
+ 	}
+ 
+-	raw = tp_get_average_touches_delta(tp);
+-
+-	/* scroll is not accelerated by default */
+-	delta = tp_filter_scroll(tp, &raw, time);
+-
+-	if (normalized_is_zero(delta))
+-		return;
+-
+ 	tp_gesture_apply_scroll_constraints(tp, &raw, &delta, time);
+ 	evdev_post_scroll(tp->device,
+ 			  time,
+@@ -1961,14 +1946,11 @@ tp_gesture_handle_state(struct tp_dispatch *tp, usec_t time, bool ignore_motion)
+ 		tp_gesture_handle_state_hold_and_pointer_motion(tp, time);
+ 		REMEMBER_TRANSITION(transition_state, tp->gesture.state);
+ 	}
+-	if (tp->gesture.state == GESTURE_STATE_SCROLL) {
++	if (tp->gesture.state == GESTURE_STATE_SCROLL ||
++	    tp->gesture.state == GESTURE_STATE_SCROLL_START) {
+ 		tp_gesture_handle_state_scroll(tp, time);
+ 		REMEMBER_TRANSITION(transition_state, tp->gesture.state);
+ 	}
+-	if (tp->gesture.state == GESTURE_STATE_SCROLL_START) {
+-		tp_gesture_handle_state_scroll_start(tp, time);
+-		REMEMBER_TRANSITION(transition_state, tp->gesture.state);
+-	}
+ 	if (tp->gesture.state == GESTURE_STATE_SWIPE) {
+ 		tp_gesture_handle_state_swipe(tp, time);
+ 		REMEMBER_TRANSITION(transition_state, tp->gesture.state);
+@@ -2257,6 +2239,69 @@ tp_gesture_debounce_finger_changes(struct tp_dispatch *tp)
+ 	abort();
+ }
+ 
++/* A short parallel stroke can end inside the normal two-finger tap
++ * threshold. Require sustained travel by both contacts before committing
++ * to a scroll so a single landing jump cannot cancel a tap. */
++static bool
++tp_gesture_mtp_scroll(struct tp_dispatch *tp, usec_t time)
++{
++	const double min_travel_mm = 0.33;
++	const double beyond_jump_mm = 0.08;
++	const double min_cosine = 0.9; /* about 26 degrees apart */
++	const double max_ratio = 2.0;
++	/* Allow alternating updates, including a frame at 60 Hz plus jitter. */
++	const usec_t max_skew = usec_from_millis(18);
++	struct phys_coords d[2];
++	double len[2];
++	bool ready = true, advanced = false;
++
++	if (tp->scroll.method != LIBINPUT_CONFIG_SCROLL_2FG ||
++	    (tp->gesture.state != GESTURE_STATE_UNKNOWN &&
++	     tp->gesture.state != GESTURE_STATE_HOLD) ||
++	    tp->gesture.finger_count_pending || tp->nfingers_down != 2 ||
++	    tp->buttons.state || libevdev_get_id_bustype(tp->device->evdev) != BUS_HOST)
++		return false;
++
++	for (int i = 0; i < 2; i++) {
++		struct tp_touch *t = tp->gesture.touches[i];
++		double *largest = &tp->gesture.largest_step_mm[i];
++		usec_t *forward = &tp->gesture.last_forward[i];
++
++		if (!t || t->state != TOUCH_UPDATE || t->apple.role != APPLE_ACTIVE ||
++		    !tp_touch_active_for_gesture(tp, t))
++			return false;
++
++		d[i] = tp_phys_delta(tp, device_delta(t->point, t->gesture.initial));
++		len[i] = hypot(d[i].x, d[i].y);
++		/* Include any part of the landing lost to a history reset. */
++		if (*largest == 0 || t->history.count < 2)
++			*largest = fmax(*largest, len[i]);
++
++		if (t->dirty) {
++			struct device_coords delta = tp_get_delta(t);
++			struct phys_coords step =
++				evdev_device_unit_delta_to_mm(tp->device, &delta);
++			double dot = step.x * d[i].x + step.y * d[i].y;
++
++			*largest = fmax(*largest, hypot(step.x, step.y));
++			if (dot > 0) {
++				*forward = time;
++				advanced = true;
++			} else if (dot < 0) {
++				*forward = usec_from_millis(0);
++			}
++		}
++		if (t->history.count < 3 || len[i] < min_travel_mm ||
++		    len[i] - *largest < beyond_jump_mm || usec_is_zero(*forward) ||
++		    usec_cmp(time, usec_add(*forward, max_skew)) > 0)
++			ready = false;
++	}
++
++	return ready && advanced && len[0] <= max_ratio * len[1] &&
++	       len[1] <= max_ratio * len[0] &&
++	       d[0].x * d[1].x + d[0].y * d[1].y >= min_cosine * len[0] * len[1];
++}
++
+ void
+ tp_gesture_update_finger_state(struct tp_dispatch *tp, usec_t time)
+ {
+@@ -2295,6 +2340,12 @@ tp_gesture_update_finger_state(struct tp_dispatch *tp, usec_t time)
+ 	} else {
+ 		tp->gesture.finger_count_pending = 0;
+ 	}
++
++	/* Tapping runs before gesture dispatch. Both need the same decision. */
++	tp->gesture.parallel_scroll =
++		active_touches == 2 && tp->gesture.finger_count == 2 &&
++		tp->palm.check_apple_landing &&
++		tp_gesture_mtp_scroll(tp, time);
+ }
+ 
+ static bool
+diff --git a/src/evdev-mt-touchpad-tap.c b/src/evdev-mt-touchpad-tap.c
+index 0417582..befdfb0 100644
+--- a/src/evdev-mt-touchpad-tap.c
++++ b/src/evdev-mt-touchpad-tap.c
+@@ -1218,7 +1218,8 @@ tp_tap_exceeds_motion_threshold(struct tp_dispatch *tp, struct tp_touch *t)
+ 	if (tp->semi_mt && tp->nfingers_down != tp->old_nfingers_down)
+ 		return false;
+ 
+-	return length_in_mm(mm) > DEFAULT_TAP_MOVE_THRESHOLD;
++	return length_in_mm(mm) > DEFAULT_TAP_MOVE_THRESHOLD ||
++	       (tp->tap.state == TAP_STATE_TOUCH_2 && tp->gesture.parallel_scroll);
+ }
+ 
+ static bool
+diff --git a/src/evdev-mt-touchpad.h b/src/evdev-mt-touchpad.h
+index 911f209..21bb214 100644
+--- a/src/evdev-mt-touchpad.h
++++ b/src/evdev-mt-touchpad.h
+@@ -407,6 +407,9 @@ struct tp_dispatch {
+ 		struct libinput_timer finger_count_switch_timer;
+ 		enum tp_gesture_state state;
+ 		struct tp_touch *touches[2];
++		bool parallel_scroll;
++		double largest_step_mm[2];
++		usec_t last_forward[2];
+ 		usec_t initial_time;
+ 		double initial_distance;
+ 		double prev_scale;
+diff --git a/test/test-touchpad.c b/test/test-touchpad.c
+index 1a4e0a2..7580e0c 100644
+--- a/test/test-touchpad.c
++++ b/test/test-touchpad.c
+@@ -6104,6 +6104,61 @@ apple_scroll_progress(struct libinput *li)
+ 	litest_assert(moved);
+ }
+ 
++/* Stay inside the normal tap slop. Only sustained parallel motion
++ * should scroll, even if both contacts jump together on landing. */
++static void
++apple_short_motion(int profile, bool jump)
++{
++	struct litest_device *pad = apple_replacement_pad(profile);
++	struct libinput *li = pad->libinput;
++	double width, height;
++
++	litest_enable_tap(pad->libinput_device);
++	litest_disable_hold_gestures(pad->libinput_device);
++	libinput_device_get_size(pad->libinput_device, &width, &height);
++	litest_with_event_frame(pad) {
++		litest_touch_down(pad, 0, 45, 40);
++		litest_touch_down(pad, 1, 55, 40);
++	}
++	for (int i = 1; i <= 10; i++) {
++		double mm = jump ? (i < 4 ? 0 : 0.75 + 0.005 * i) : 0.08 * i;
++		double y = 40 + 100 * mm / height;
++
++		litest_with_event_frame(pad) {
++			litest_touch_move(pad, 0, 45, y);
++			litest_touch_move(pad, 1, 55, y);
++		}
++	}
++
++	if (jump || replacement_axes[profile].bus != BUS_HOST) {
++		apple_lift_together(pad, 0, 1);
++		litest_timeout_tap(li);
++		litest_assert_button_event(li, BTN_RIGHT, LIBINPUT_BUTTON_STATE_PRESSED);
++		litest_assert_button_event(li, BTN_RIGHT, LIBINPUT_BUTTON_STATE_RELEASED);
++	} else {
++		apple_scroll_progress(li);
++		apple_lift_together(pad, 0, 1);
++		litest_assert_axis_end_sequence(li,
++						LIBINPUT_EVENT_POINTER_SCROLL_FINGER,
++						LIBINPUT_POINTER_AXIS_SCROLL_VERTICAL,
++						LIBINPUT_POINTER_AXIS_SOURCE_FINGER);
++	}
++	litest_assert_empty_queue(li);
++	litest_device_destroy(pad);
++}
++
++START_TEST(touchpad_apple_short_scroll)
++{
++	apple_short_motion(_i, false);
++}
++END_TEST
++
++START_TEST(touchpad_apple_tap_landing_jump)
++{
++	apple_short_motion(_i, true);
++}
++END_TEST
++
+ START_TEST(touchpad_apple_replace_scroll)
+ {
+ 	struct litest_device *pad = apple_replacement_pad(_i);
+@@ -9481,6 +9536,8 @@ TEST_COLLECTION(touchpad_dwt)
+ 	litest_add_ranged_no_device(touchpad_apple_replace_pinch_control, &profiles);
+ 	litest_add_ranged_no_device(touchpad_apple_replace_pinch, &profiles);
+ 	litest_add_ranged_no_device(touchpad_apple_replace_hold, &profiles);
++	litest_add_ranged_no_device(touchpad_apple_short_scroll, &profiles);
++	litest_add_ranged_no_device(touchpad_apple_tap_landing_jump, &profiles);
+ 	litest_add_ranged_no_device(touchpad_apple_replace_scroll, &profiles);
+ 	litest_add_ranged_no_device(touchpad_apple_replace_scroll_reuse, &profiles);
+ 	litest_add_no_device(touchpad_apple_rest_scroll_brush);

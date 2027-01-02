@@ -1,13 +1,13 @@
 pkgname=aurora-j604-fan-profile
 pkgver=1
-pkgrel=1
+pkgrel=2
 pkgdesc='Opt-in gradual fan and thermal CPU frequency profile for the Apple j604'
 arch=('aarch64')
 url='https://github.com/aurora-silicon/alarm-aurora'
 license=('MIT')
 depends=('python' 'systemd')
 source=('j604-fan-profile.py' 'j604-fan-profile.service' 'README.md' 'LICENSE')
-sha256sums=('2196ec772a7ff8685925f9530927a72d84a329b2e85039d821d56018a07c1c1d'
+sha256sums=('045b9548f5df8d3a3dc56d373b7a7593bafa9ef4dcef52e4ba58d43b4b95921a'
             'df03d0c9b2171b4b36d06f639738dbe1776fbdba0d83741106c3fbeef7578896'
             '66e71440c19eb169bd7b62e59776b478b72d2f17389749aa905031d8ccac5e2e'
             '998acfa386f378952cce76f5fa4b924466e2525bcf1e572c61a3e9c1af00b9f5')

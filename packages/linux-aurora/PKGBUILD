@@ -6,15 +6,15 @@
 # uname -r, the modules and their signatures are the same on each of them.
 
 _auroraver=7.4.0
-_aurorarel=26
+_aurorarel=29
 pkgrel=1
 
 # The published build: dist-release-<version>-aurora<N>, made from this commit on
 # aurora-silicon/linux (a release branch). Every bump is a PR that moves these values; its
 # cold-boot qualification is recorded in the PR's attached qualification
 # evidence before channel publication.
-_commit=19fb5b8d384197fb79d5b9ac36ca65694627e953
-_sha256=f9c5745e135c3329fb27402781ff3f0cdd1dc22cb297f54b0e90d0b945481a38
+_commit=9a13b0f009c125d7077fddde33f5e1a4610bc32a
+_sha256=65a0218f65f312c2196b8e6312c498500097619e88f32485358412efa70d3c3f
 _release=${_auroraver/rc/-rc}-aurora${_aurorarel}
 
 # 1 with a kernel pin whose configuration resolves CONFIG_ARM64_CTXR_EXECMEM=y

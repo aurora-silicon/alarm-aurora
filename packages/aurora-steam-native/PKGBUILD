@@ -4,20 +4,21 @@
 pkgbase=aurora-steam-native
 pkgname=(aurora-steam-native steam)
 epoch=1
-pkgver=0.r202612202008.048670c2edc
-pkgrel=2
+pkgver=0.r202612290830.4d4e948f911
+pkgrel=5
 pkgdesc="Valve's native ARM64 Steam client in a 4 KiB page process tree"
 arch=('aarch64')
 url='https://github.com/aurora-silicon/aurora-steam-native'
 license=('MIT')
-_commit=048670c2edc9e220a12d503079c1d89843ef4973
-_sha256=46be386010e2fcde1ab4f4ae03d1d4d016580749a3a38db7b6d82460d1f33740
+_commit=4d4e948f9119ecaa68b72e6b72b6597bbda318fb
+_sha256=a2b59db050779e1dad063f5099fd5f96bac4e26ee027442cb00bcde852b4dd29
 _lib=/usr/lib/aurora-steam-native
 _proton=/usr/share/aurora-proton/current
 makedepends=('ffmpeg' 'libva' 'pkgconf')
 checkdepends=('mesa' 'python' 'desktop-file-utils')
 source=("aurora-steam-native-$_commit.tar.gz::https://codeload.github.com/aurora-silicon/aurora-steam-native/tar.gz/$_commit"
-        steam steam.desktop prepare-proton proton-env aurora-play native-proton.patch test-play.py test-installer.py)
+        steam steam.desktop prepare-proton proton-env aurora-play native-proton.patch test-play.py test-installer.py
+        disable-ten-core-topology.patch)
 sha256sums=("$_sha256"
             '31c09ecbf11a2a45ce7a128fbe1888f9d887a475e47f8b5e278093b193671bf2'
             '1e2f858be0c8d365131cd1fc7072df68f3a1a8b990a2ba479aa82b1f8e692b6b'
@@ -26,11 +27,13 @@ sha256sums=("$_sha256"
             '059c9a77ceda77ff330377f64e0354b836ef7f4df011a06bec49cde15868ca50'
             '6fa7e66b15fa27ad16c70d46316dd73ff7a388d77671c08026d9f70f2ba7c7eb'
             '218a7274b4c71b03e95c8c95af20cd29a26833292489f7322fef1d775f7c7f89'
-            '342ac74e9bf4c3a0d334d42f34156aae29daf356d239faa4034d94bbab88ea50')
+            '342ac74e9bf4c3a0d334d42f34156aae29daf356d239faa4034d94bbab88ea50'
+            'cbaa080cf414357a60481aa7a8ff861beb9ef260e8beba105337b444cb99c1ce')
 
 prepare() {
   cd "aurora-steam-native-$_commit"
   patch -Np1 < "$srcdir/native-proton.patch"
+  patch -Np1 < "$srcdir/disable-ten-core-topology.patch"
   find . -name __pycache__ -prune -exec rm -rf {} +
   sed -e "s,@LIBDIR@,$_lib," -e 's,@USERPAGES@,/usr/bin/userpages,' \
     -e 's|@USER4K_HINT@|aurora-userpages adds user4k=on to GRUB_CMDLINE_LINUX unless /etc/default/grub sets user4k=; remove user4k=off there, run sudo grub-mkconfig -o /boot/grub/grub.cfg and reboot|' \
@@ -59,7 +62,8 @@ check() {
   local t
   for t in tests/test-steam-native4k-launch-env.py tests/test-offline-installer.py \
            tests/test-aurora-play-settings.py tests/test-aurora-core-pinner.py \
-           tests/test-aurora-fex-vk.py tests/test-steam-helper-modes.py; do
+           tests/test-aurora-fex-vk.py tests/test-steam-helper-modes.py \
+           tests/test-steam-default-proton.py tests/test-cpu-topology.py; do
     python3 -I "$t"
   done
   python3 -I "$srcdir/test-play.py" bin/aurora-play
@@ -67,13 +71,14 @@ check() {
 }
 
 package_aurora-steam-native() {
-  # Valve's runtime bundles libibus and lsof for x86 only; the ARM64 client
-  # takes them from the host (steamwebhelper links libibus-1.0.so.5, the
-  # client runs lsof for its web UI transport).
+  # The ARM64 client runs outside Valve's runtime, so the host supplies what
+  # it links (libibus, libnm, libICE, libSM, NSS), opens (libXss) and runs
+  # (lsof, lsb_release, lsusb, xdg-open, xdg-user-dir, zenity).
   depends=('aurora-userpages' 'python' 'gtk2' 'openal' 'fex-emu' 'libibus' 'lsof'
-           'python-gobject' 'gtk4' 'libadwaita' 'ffmpeg' 'libva')
-  optdepends=('mesa-aurora-fex-guest: Aurora Mesa for x86 titles run by FEX'
-              'vulkan-aurora: Vulkan for Steam and native titles'
+           'python-gobject' 'gtk4' 'libadwaita' 'ffmpeg' 'libva' 'mesa-aurora-fex-guest'
+           'libice' 'libnm' 'libsm' 'libxss' 'nss'
+           'lsb-release' 'usbutils' 'xdg-user-dirs' 'xdg-utils' 'zenity')
+  optdepends=('vulkan-aurora: Vulkan for Steam and native titles'
               'aurora-proton: native ARM64 GE-Proton for Steam and Play, prepared on first launch (~620 MiB download)'
               'mangohud: optional native Vulkan statistics in Aurora Play'
               'libnotify: start-up errors as desktop notifications')
@@ -88,6 +93,7 @@ package_aurora-steam-native() {
   make -C shader-cache install DESTDIR="$pkgdir" libexecdir="$_lib/libexec"
   test -x "$pkgdir$_lib/libexec/steam-shader-cache.so"
   install -Dm755 libexec/aurora-core-pinner "$pkgdir$_lib/libexec/aurora-core-pinner"
+  install -Dm755 libexec/aurora-cpu-topology "$pkgdir$_lib/libexec/aurora-cpu-topology"
   install -Dm644 share/applications/steam-native-arm64.desktop "$pkgdir$_lib/share/applications/steam-native-arm64.desktop"
   install -Dm644 share/applications/org.aurorasilicon.Play.desktop "$pkgdir$_lib/share/applications/org.aurorasilicon.Play.desktop"
   install -Dm644 share/icons/hicolor/scalable/apps/org.aurorasilicon.Play.svg "$pkgdir$_lib/share/icons/hicolor/scalable/apps/org.aurorasilicon.Play.svg"
@@ -103,6 +109,7 @@ package_aurora-steam-native() {
   install -Dm644 README.md "$pkgdir/usr/share/doc/$pkgname/README.md"
   install -Dm644 docs/fex-vulkan-thunks.md "$pkgdir/usr/share/doc/$pkgname/fex-vulkan-thunks.md"
   install -Dm644 docs/heterogeneous-core-pinner.md "$pkgdir/usr/share/doc/$pkgname/heterogeneous-core-pinner.md"
+  install -Dm644 docs/cpu-topology.md "$pkgdir/usr/share/doc/$pkgname/cpu-topology.md"
 }
 
 package_steam() {
