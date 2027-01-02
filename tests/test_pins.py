@@ -157,7 +157,7 @@ class PinTests(unittest.TestCase):
                           if l and not l.startswith('#')], ['enable aurora-speaker-upgrade.service'])
         self.assertIn('install=aurora-speaker-upgrade.install', upgrade)
         self.assertIn("conflicts=('aurora-speaker-upgrade<0.1-0.64')", main)
-        self.assertIn("conflicts=('speakerguardd-v2<1.0.0alpha.2-49')", upgrade)
+        self.assertIn("conflicts=('speakerguardd-v2<1.0.0alpha.2-50')", upgrade)
         self.assertIn('/usr/lib/systemd/system-preset/90-aurora-speaker-upgrade.preset', upgrade)
         self.assertIn('systemctl --preset-mode=enable-only preset aurora-speaker-upgrade.service',
                       (up / 'aurora-speaker-upgrade.install').read_text())
