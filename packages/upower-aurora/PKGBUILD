@@ -1,6 +1,6 @@
 pkgname=upower-aurora
 pkgver=1.91.5.aurora1
-pkgrel=8
+pkgrel=9
 _commit=eb458c813532b127440004269efaed13896d5d2d
 pkgdesc='UPower with Aurora macsmc battery time reporting'
 arch=('aarch64')
@@ -16,18 +16,23 @@ checkdepends=('python-dbusmock' 'python-gobject' 'python-packaging' 'umockdev')
 # upower-charge-limit-migrate is fedora-aurora's byte for byte: it hands a
 # charge limit saved by the old macsmc-battery units to UPower once, before
 # upowerd starts, so UPower is the only writer of the limit.
+# 0004 and 0005 are aurora-silicon/upower#11 and #13; the pin stays.
 source=("upower-$_commit.tar.gz::https://codeload.github.com/aurora-silicon/upower/tar.gz/$_commit"
         upower-charge-limit-migrate
         upower-charge-limit-migrate.service
         0001-kbd-backlight-clamp-brightness.patch
         0002-kbd-backlight-external-changes.patch
-        0003-kbd-backlight-init-fd.patch)
+        0003-kbd-backlight-init-fd.patch
+        0004-linux-use-the-capacity-of-macsmc-battery-on-MacBooks.patch
+        0005-linux-battery-keep-the-last-values-when-the-kernel-cannot-read-the-charge.patch)
 sha256sums=('c4cee3e56a8c5d60cf96149bf98c9bcc437d8a5745f0448956bc43ed5165b657'
             'a01273aab1e644f8ff2c65acf7fd9fbab7f16ad4b83180a16db80ce6276ffb1e'
             'cd2967af1b5ae0b80caf5c9b26f13fb1190c8459c0276135a9d4ffa4e47072b5'
             '2f6d8a3fa06447f67b70e542396a42c1e69177c42639f5cfd09cc853bf6ed8e8'
             '083867399cb78189f1b0b0d89e4fa95630fedbd296daad1d6e0eda7a155d6cb3'
-            '6dd80d71fd58922f81f77a59a6385835e16fc192ebc87e23fb031f2071f2b7f9')
+            '6dd80d71fd58922f81f77a59a6385835e16fc192ebc87e23fb031f2071f2b7f9'
+            '30cfc1ae664c85a89b46138bd21aa5a623fc93c1adda973134bc6a6c29d66215'
+            '87eac20387d586045f4a4b26f191d0c47886186687796cd132ac199d99920b55')
 
 prepare() {
   cd "upower-$_commit"
