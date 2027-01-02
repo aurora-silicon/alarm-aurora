@@ -128,6 +128,7 @@ class CheckBasicsTests(unittest.TestCase):
         if profile != 'minimal':
             logos(u)
         if profile == 'gnome':
+            write(e / 'hostname', 'aurora\n')
             write(u / 'bin/kgx', mode=0o755)
             write(u / 'share/applications/org.gnome.Console.desktop')
             write(u / 'bin/gnome-control-center', mode=0o755)
@@ -174,6 +175,15 @@ class CheckBasicsTests(unittest.TestCase):
     def test_global_gl_selector_fails(self):
         self.assert_fails('gnome', lambda root: write(root / 'etc/environment',
                           'MESA_LOADER_DRIVER_OVERRIDE="zink"\n'), 'global MESA_LOADER_DRIVER_OVERRIDE')
+
+    def test_hostname_cleared_for_setup_and_defaulted_for_gnome(self):
+        self.assert_fails('kde', lambda root: write(root / 'etc/hostname', 'alarm\n'), 'hostname: FAIL')
+        self.fresh()
+        self.assert_fails('minimal', lambda root: write(root / 'etc/hostname', 'alarm\n'), 'hostname: FAIL')
+        self.fresh()
+        self.assert_fails('gnome', lambda root: (root / 'etc/hostname').unlink(), 'hostname: FAIL')
+        self.fresh()
+        self.assert_fails('gnome', lambda root: write(root / 'etc/hostname', 'alarm\n'), 'hostname: FAIL')
 
     def test_global_gallium_environment_d_fails(self):
         self.assert_fails('minimal', lambda root: write(root / 'usr/lib/environment.d/90-gl.conf',
