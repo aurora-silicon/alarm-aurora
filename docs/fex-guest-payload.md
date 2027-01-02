@@ -24,12 +24,26 @@ python3 scripts/check-fex-guest-payload.py \
   --layer-root /usr/share/guestos/aurora-fex-mesa-layer
 ```
 
+To check only the mounted Arch guest's `ldconfig`, run this as the Steam user.
+The base image supplies this tool. If it is missing, Steam can select the
+host's Arm tool and build a cache that mislabels x86-64 libraries. FEX can
+then stop at startup with `libstdc++.so.6: wrong ELF class: ELFCLASS32`.
+
+```sh
+python3 scripts/check-fex-guest-payload.py \
+  --guest-root /usr/share/guestos/aurora-fex-mesa
+```
+
+This mode checks execute access and the x86-64 ELF header and entry point of
+`usr/bin/ldconfig`. Success prints `FEX guest ldconfig: OK (...)`. Run Steam
+separately to test cache generation.
+
 The checker requires Python 3 and GNU readelf (binutils) on AArch64 or x86_64.
 It reads JSON, ELF headers and dynamic symbols without installing the package,
 executing guest code, mounting anything or changing the input. Keep the input tree
-quiescent during the check. Success prints `FEX guest payload: OK (...)` and exits
-zero. Failure prints paths and expected layouts/architectures to stderr and exits
-one (invalid CLI arguments exit two).
+quiescent during the check. A successful package or layer check prints
+`FEX guest payload: OK (...)` and exits zero. Failure prints paths and expected
+layouts/architectures to stderr and exits one (invalid CLI arguments exit two).
 
 The contract is the Arch guest layout proposed in
 [#344](https://github.com/aurora-silicon/alarm-aurora/pull/344), addressing the

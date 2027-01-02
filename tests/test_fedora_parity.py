@@ -24,7 +24,7 @@ class ParityTests(unittest.TestCase):
             text = (ROOT / 'packages' / recipe / 'PKGBUILD').read_text()
             with self.subTest(package=recipe):
                 self.assertEqual(re.search(r'^_commit=(.*)$', text, re.M)[1], sources[key]['commit'])
-                self.assertIn(sources[key]['sha256'], text)
+                self.assertIn(sources[key].get('payload_sha256', sources[key]['sha256']), text)
 
     def test_mesa_consumers_pin_the_host_version_commit_and_archive(self):
         sources = json.loads((ROOT / 'sources.json').read_text())
@@ -34,7 +34,12 @@ class ParityTests(unittest.TestCase):
                                 'aurora-flatpak-gl-x86_64')]
         for field in ('epoch', 'pkgver', 'pkgrel', '_commit'):
             values = [re.search(rf'^{field}=(.*)$', text, re.M)[1] for text in recipes]
+            if field == 'pkgrel':
+                self.assertRegex(values[1], rf'^{re.escape(values[0])}(?:\.[1-9][0-9]*)?$')
+                values[1] = values[1].split('.')[0]
             self.assertEqual(len(set(values)), 1, (field, values))
+        for package in ('mesa-aurora', 'vulkan-aurora'):
+            self.assertIn(package + '=$epoch:$pkgver-${pkgrel%%.*}"', recipes[1])
         for text in recipes[1:]:
             self.assertIn('_sha256=' + sources['mesa-aurora']['sha256'], text)
 
@@ -338,6 +343,21 @@ esac
         mesa_pkg = text.split('package_mesa-aurora() {', 1)[1].split('\n}\n', 1)[0]
         self.assertIn('vulkan-mesa-implicit-layers=$epoch:$pkgver', mesa_pkg)
         self.assertIn("'vulkan-mesa-implicit-layers'", mesa_pkg)
+
+
+    def test_usb_block_devices_cap_dirty_writeback_ratio(self):
+        directory = ROOT / 'packages' / 'aurora-system-fixes'
+        text = (directory / '65-aurora-usb-bdi-strict-limit.rules').read_text()
+        self.assertIn('SUBSYSTEM=="block"', text)
+        self.assertIn('ENV{DEVTYPE}=="disk"', text)
+        self.assertIn('SUBSYSTEMS=="usb"', text)
+        self.assertIn('ATTR{bdi/max_ratio}="40"', text)
+        self.assertIn('ATTR{bdi/strict_limit}="1"', text)
+        with tempfile.TemporaryDirectory() as tmp:
+            stage = Path(tmp) / 'pkg'
+            subprocess.run(['bash', '-ec', 'source PKGBUILD; pkgdir=$1; package',
+                            'bash', str(stage)], cwd=directory, check=True)
+            self.assertTrue((stage / 'usr/lib/udev/rules.d/65-aurora-usb-bdi-strict-limit.rules').is_file())
 
 
 if __name__ == '__main__':

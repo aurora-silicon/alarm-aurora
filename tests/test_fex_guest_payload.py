@@ -7,6 +7,7 @@ import os
 from pathlib import Path
 import shutil
 import struct
+import subprocess
 import tempfile
 import unittest
 from unittest import mock
@@ -39,6 +40,10 @@ class FinishedPayloadTests(unittest.TestCase):
         self.addCleanup(self.tmp.cleanup)
         self.package = Path(self.tmp.name) / 'package'
         self.layer = self.package / validator.LAYER
+        tool = elf(2, 62)
+        struct.pack_into('<Q', tool, 24, 0x1000)
+        self.write('usr/bin/ldconfig', tool)
+        (self.layer / 'usr/bin/ldconfig').chmod(0o755)
         architectures = {}
         for arch, icd_arch, libdir, elf_class, machine in validator.ARCHITECTURES:
             architectures[arch] = {
@@ -77,6 +82,40 @@ class FinishedPayloadTests(unittest.TestCase):
             self.assertEqual((result, err), (0, ''))
             self.assertIn('FEX guest payload: OK', out)
         self.assertEqual(self.errors(), '')
+
+    def test_layer_must_include_executable_ldconfig(self):
+        (self.layer / 'usr/bin/ldconfig').unlink()
+        self.assertIn('usr/bin/ldconfig: missing', self.errors())
+
+    def test_guest_ldconfig_is_checked_separately_from_the_mesa_layer(self):
+        guest = self.package / 'guest'
+        tool = guest / 'usr/bin/ldconfig'
+        tool.parent.mkdir(parents=True)
+        self.assertIn('usr/bin/ldconfig: missing', self.cli('--guest-root', guest)[2])
+        tool.symlink_to('/usr/sbin/ldconfig')
+        self.assertIn('missing packaged path usr/sbin', self.cli('--guest-root', guest)[2])
+        tool.unlink()
+        for kind in (2, 3):
+            header = elf(2, 62)
+            struct.pack_into('<H', header, 16, kind)
+            struct.pack_into('<Q', header, 24, 0x1000)
+            tool.write_bytes(header)
+            tool.chmod(0o644)
+            self.assertIn('not executable', self.cli('--guest-root', guest)[2])
+            tool.chmod(0o755)
+            result, out, err = self.cli('--guest-root', guest)
+            self.assertEqual((result, err), (0, ''))
+            self.assertIn('FEX guest ldconfig: OK', out)
+
+    def test_guest_ldconfig_rejects_foreign_architectures_and_libraries(self):
+        name = 'usr/bin/ldconfig'
+        for header, entry in ((elf(2, 183), 0x1000), (elf(1, 3), 0x1000), (elf(2, 62), 0)):
+            struct.pack_into('<I', header, 24, entry)
+            self.write(name, header)
+            (self.layer / name).chmod(0o755)
+            result, out, err = self.cli('--guest-root', self.layer)
+            self.assertEqual((result, out), (1, ''))
+            self.assertIn('usr/bin/ldconfig: expected little-endian ELF64 executable', err)
 
     def test_i686_locale_archive_is_required(self):
         (self.layer / 'usr/lib32/locale/locale-archive').unlink()
@@ -379,6 +418,42 @@ class FinishedPayloadTests(unittest.TestCase):
         before = snapshot()
         self.assertEqual(self.errors(), '')
         self.assertEqual(snapshot(), before)
+
+
+class BuildImageVersionLockTests(unittest.TestCase):
+    def test_build_image_allows_fractional_guest_pkgrel_only(self):
+        script = (ROOT / 'scripts/build-image').read_text()
+        start = script.index('mesa_version=$(chroot "$mountroot" pacman -Q mesa-aurora')
+        end = script.index('\nfor branch in ', start)
+        snippet = script[start:end]
+        cases = [
+            ({'mesa-aurora': '1:27.0-1', 'vulkan-aurora': '1:27.0-1',
+              'mesa-aurora-fex-guest': '1:27.0-1', 'aurora-flatpak-gl': '1:27.0-1'}, 0),
+            ({'mesa-aurora': '1:27.0-1', 'vulkan-aurora': '1:27.0-1',
+              'mesa-aurora-fex-guest': '1:27.0-1.1', 'aurora-flatpak-gl': '1:27.0-1'}, 0),
+            ({'mesa-aurora': '1:27.0-1', 'vulkan-aurora': '1:27.0-1',
+              'mesa-aurora-fex-guest': '1:27.0-2.1', 'aurora-flatpak-gl': '1:27.0-1'}, 1),
+            ({'mesa-aurora': '1:27.0-1', 'vulkan-aurora': '1:27.0-1.1',
+              'mesa-aurora-fex-guest': '1:27.0-1.1', 'aurora-flatpak-gl': '1:27.0-1'}, 1),
+            ({'mesa-aurora': '1:27.0-1', 'vulkan-aurora': '1:27.0-1',
+              'mesa-aurora-fex-guest': '1:27.0-1.1', 'aurora-flatpak-gl': '1:27.0-1.1'}, 1),
+        ]
+        for versions, expected_rc in cases:
+            with self.subTest(versions=versions):
+                case_lines = '\n'.join(f'    {k}) printf "%s %s\\n" "$4" "{v}" ;;' for k, v in versions.items())
+                harness = (
+                    'set -euo pipefail\n'
+                    'mountroot=/dummy\n'
+                    'chroot() {\n'
+                    '  case "$4" in\n'
+                    f'{case_lines}\n'
+                    '    *) exit 2 ;;\n'
+                    '  esac\n'
+                    '}\n'
+                    f'{snippet}\n'
+                )
+                proc = subprocess.run(['bash', '-c', harness], capture_output=True, text=True)
+                self.assertEqual(proc.returncode, expected_rc, proc.stderr)
 
 
 if __name__ == '__main__':

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Check a finished mesa-aurora-fex-guest payload without running guest code."""
+"""Check a finished Mesa payload or the Arch guest's ldconfig without running guest code."""
 import argparse
 import json
 import os
@@ -71,18 +71,27 @@ class Payload:
         except (UnicodeError, json.JSONDecodeError) as error:
             raise ValueError(f'{name}: invalid JSON: {error}') from None
 
-    def elf(self, name, elf_class, machine):
-        with self.file(name).open('rb') as stream:
+    def elf(self, name, elf_class, machine, *, executable=False):
+        path = self.file(name)
+        if executable and not os.access(path, os.X_OK):
+            raise ValueError(f'{name}: not executable')
+        with path.open('rb') as stream:
             header = stream.read(64)
         size = 64 if elf_class == 2 else 52
+        # ldconfig can be ET_EXEC or a position-independent ET_DYN executable.
+        types = (2, 3) if executable else (3,)
+        entry = header[24:32] if elf_class == 2 else header[24:28]
         # Only ELF headers are inspected, not dynamic dependency closure.
         if (len(header) < size or header[:7] != b'\x7fELF' + bytes((elf_class, 1, 1))
-                or struct.unpack_from('<HHI', header, 16) != (3, machine, 1)
+                or struct.unpack_from('<H', header, 16)[0] not in types
+                or struct.unpack_from('<HI', header, 18) != (machine, 1)
+                or (executable and not any(entry))
                 or struct.unpack_from('<H', header, 52 if elf_class == 2 else 40)[0] != size):
             arch = 'x86_64 (EM_X86_64=62)' if machine == 62 else 'i686 (EM_386=3)'
             bits = 64 if elf_class == 2 else 32
+            kind = 'executable with an entry point' if executable else 'ET_DYN library'
             raise ValueError(f'{name}: expected little-endian ELF{bits} '
-                             f'ET_DYN library for {arch}; invalid or wrong-architecture ELF header')
+                             f'{kind} for {arch}; invalid or wrong-architecture ELF header')
 
 
 def check_provider(payload):
@@ -224,6 +233,7 @@ def validate_payload(root):
     check(check_lib64)
     check(check_provider)
     check(check_locale)
+    check(lambda layer: layer.elf('usr/bin/ldconfig', 2, 62, executable=True))
     for _, arch, libdir, elf_class, machine in ARCHITECTURES:
         check(check_icd, arch, libdir, elf_class, machine)
         for library in ('libdisplay-info.so.4', 'libEGL_mesa.so.0', 'libGLX_mesa.so.0',
@@ -249,8 +259,13 @@ def main(argv=None):
     roots = parser.add_mutually_exclusive_group(required=True)
     roots.add_argument('--package-root', type=Path, help='extracted finished package root (not srcdir or pkgdir parent)')
     roots.add_argument('--layer-root', type=Path, help='finished aurora-fex-mesa-layer directory itself')
+    roots.add_argument('--guest-root', type=Path, help='check only usr/bin/ldconfig in the mounted Arch guest')
     args = parser.parse_args(argv)
     try:
+        if args.guest_root is not None:
+            Payload(args.guest_root).elf('usr/bin/ldconfig', 2, 62, executable=True)
+            print('FEX guest ldconfig: OK (Arch usr/bin/ldconfig is executable x86_64)')
+            return 0
         if args.package_root is not None:
             package = Payload(args.package_root)
             root = package.path(LAYER)
