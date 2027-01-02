@@ -57,11 +57,11 @@
   },
   "mesa-aurora": {
     "repository": "https://github.com/aurora-silicon/mesa",
-    "commit": "2529224ca88b352f41c25ad49548e920925b78aa",
+    "commit": "c02d7c4a01a7f87b29bde87e1fc36e3c0fe4c433",
     "version": "27.0.0",
-    "source_url": "https://codeload.github.com/aurora-silicon/mesa/tar.gz/2529224ca88b352f41c25ad49548e920925b78aa",
-    "archive_root": "mesa-2529224ca88b352f41c25ad49548e920925b78aa",
-    "sha256": "ea96137f7f17e4f28707d7701710b51a568bca38aa07e8d349600fae3e835150"
+    "source_url": "https://codeload.github.com/aurora-silicon/mesa/tar.gz/c02d7c4a01a7f87b29bde87e1fc36e3c0fe4c433",
+    "archive_root": "mesa-c02d7c4a01a7f87b29bde87e1fc36e3c0fe4c433",
+    "sha256": "b638017c19bc2505c726fb3f4047bc8640f39ab4dd79524568087cd9d8e483aa"
   },
   "speakerguardd-v2": {
     "repository": "https://github.com/aurora-silicon/speakerguardd",
@@ -193,11 +193,11 @@
   },
   "mesa-aurora-fex-guest": {
     "repository": "https://github.com/aurora-silicon/mesa",
-    "commit": "2529224ca88b352f41c25ad49548e920925b78aa",
+    "commit": "c02d7c4a01a7f87b29bde87e1fc36e3c0fe4c433",
     "version": "27.0.0",
-    "source_url": "https://codeload.github.com/aurora-silicon/mesa/tar.gz/2529224ca88b352f41c25ad49548e920925b78aa",
-    "archive_root": "mesa-2529224ca88b352f41c25ad49548e920925b78aa",
-    "sha256": "ea96137f7f17e4f28707d7701710b51a568bca38aa07e8d349600fae3e835150"
+    "source_url": "https://codeload.github.com/aurora-silicon/mesa/tar.gz/c02d7c4a01a7f87b29bde87e1fc36e3c0fe4c433",
+    "archive_root": "mesa-c02d7c4a01a7f87b29bde87e1fc36e3c0fe4c433",
+    "sha256": "b638017c19bc2505c726fb3f4047bc8640f39ab4dd79524568087cd9d8e483aa"
   },
   "alsa-utils": {
     "repository": "https://github.com/alsa-project/alsa-utils",
