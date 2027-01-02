@@ -115,6 +115,15 @@ class FexSteamTests(unittest.TestCase):
                 self.assertNotIn(name.lower(), names, f'{name} and {names.get(name.lower())}')
                 names[name.lower()] = name
 
+    def test_steam_installs_what_the_client_takes_from_the_host(self):
+        # Without the first four the client's own libraries do not load;
+        # it opens or runs the others.
+        depends = field('aurora-steam-native', 'package_aurora-steam-native', 'depends')
+        for name in ('libice', 'libnm', 'libsm', 'nss', 'libxss', 'lsb-release', 'lsof',
+                     'usbutils', 'xdg-user-dirs', 'xdg-utils', 'zenity'):
+            with self.subTest(package=name):
+                self.assertIn(name, depends)
+
     def test_remote_play_dependencies_and_install_path(self):
         name = 'aurora-steam-native'
         self.assertEqual(field(name, None, 'arch'), ['aarch64'])

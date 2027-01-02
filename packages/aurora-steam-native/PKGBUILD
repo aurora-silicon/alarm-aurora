@@ -5,7 +5,7 @@ pkgbase=aurora-steam-native
 pkgname=(aurora-steam-native steam)
 epoch=1
 pkgver=0.r202612290830.4d4e948f911
-pkgrel=4
+pkgrel=5
 pkgdesc="Valve's native ARM64 Steam client in a 4 KiB page process tree"
 arch=('aarch64')
 url='https://github.com/aurora-silicon/aurora-steam-native'
@@ -71,11 +71,13 @@ check() {
 }
 
 package_aurora-steam-native() {
-  # Valve's runtime bundles libibus and lsof for x86 only; the ARM64 client
-  # takes them from the host (steamwebhelper links libibus-1.0.so.5, the
-  # client runs lsof for its web UI transport).
+  # The ARM64 client runs outside Valve's runtime, so the host supplies what
+  # it links (libibus, libnm, libICE, libSM, NSS), opens (libXss) and runs
+  # (lsof, lsb_release, lsusb, xdg-open, xdg-user-dir, zenity).
   depends=('aurora-userpages' 'python' 'gtk2' 'openal' 'fex-emu' 'libibus' 'lsof'
-           'python-gobject' 'gtk4' 'libadwaita' 'ffmpeg' 'libva' 'mesa-aurora-fex-guest')
+           'python-gobject' 'gtk4' 'libadwaita' 'ffmpeg' 'libva' 'mesa-aurora-fex-guest'
+           'libice' 'libnm' 'libsm' 'libxss' 'nss'
+           'lsb-release' 'usbutils' 'xdg-user-dirs' 'xdg-utils' 'zenity')
   optdepends=('vulkan-aurora: Vulkan for Steam and native titles'
               'aurora-proton: native ARM64 GE-Proton for Steam and Play, prepared on first launch (~620 MiB download)'
               'mangohud: optional native Vulkan statistics in Aurora Play'
